@@ -108,6 +108,19 @@ async def get_network(request: Request, region: str = "burgas_south", if_none_ma
     return Response(text, media_type="application/json", headers={"ETag": etag, "Cache-Control": "public, max-age=300"})
 
 
+@app.get("/v1/priority")
+async def get_priority(region: str = "gabrovo"):
+    """Repair prioritisation (hybrid F) precomputed by scripts/repair_priority.py for one region.
+
+    Static, offline result of a MODELLED scenario: it is not part of the live feeds."""
+    if region not in network.NETWORKS:
+        raise HTTPException(404, f"Unknown region '{region}'.")
+    path = config.ROOT / "data" / f"{region}_priority.json"
+    if not path.is_file():
+        raise HTTPException(404, f"No repair prioritisation for '{region}': run scripts/repair_priority.py --region {region}.")
+    return FileResponse(path, media_type="application/json", headers={"Cache-Control": "public, max-age=300"})
+
+
 @app.get("/v1/situation")
 async def get_situation(request: Request):
     return _engine(request).snapshot

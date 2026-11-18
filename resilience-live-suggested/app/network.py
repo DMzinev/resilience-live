@@ -16,6 +16,7 @@ NETWORKS = {
     "burgas_south_4x4_tracks": DATA.parent / "burgas_south_4x4_tracks.json",
     "burgas_south_all_roads": DATA.parent / "burgas_south_all_roads.json",
     "emsr738": DATA.parent / "emsr738_yambol_burgas.json",
+    "gabrovo": DATA.parent / "gabrovo.json",
 }
 REGIONAL_HOSPITAL = "УМБАЛ Бургас"
 
@@ -34,7 +35,8 @@ class Network:
             if not e["oneway"]:
                 self.forward[e["b"]].append((e["a"], i))
                 self.backward[e["a"]].append((e["b"], i))
-        self.regional = [h for h in data["hospitals"] if h["name"] == REGIONAL_HOSPITAL]
+        regional_name = data.get("regional_hospital", REGIONAL_HOSPITAL)
+        self.regional = [h for h in data["hospitals"] if h["name"] == regional_name]
 
     def times(self, sources, closed=frozenset(), reverse=True):
         """Minutes from every node to the nearest source (reverse graph) or from sources outward."""

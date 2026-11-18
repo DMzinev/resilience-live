@@ -74,7 +74,7 @@ Detection depends on the publishers and takes minutes to hours. Recalculation ta
 - **`app/agent/`** (`tools.py`, `validator.py`, `analyst.py`): deterministic **Rule-based analyst** tool contract and adversarial guardrail validator (rejects ungrounded digits/scaled numbers/word-numbers/comparative approximations, unsupported percentages/units/dates/causes, ungrounded village/facility names, unconditional safety claims, unknown `evidence_ids`, inverted P10–P90 ranges, and injection leaks). The demo runs strictly deterministically without any live LLM API calls.
 - **`app/galileo.py`**: design prototype generating non-operational mock CAP 1.2 payloads for Galileo EWSS (`status=Test`).
 - **`scripts/backtest.py` & `docs/backtest.md`**: three-bound S1 Tsarevo flood backtest, `2 day / 22 day` duration scenarios with primary BNT/BTA sources, `1,000/2,500/5,000` veh/day tornado, and `EMSR738` CEMS/EFFIS validation.
-- **License & Attribution:** MIT ([LICENSE](LICENSE)). © European Union, Copernicus Emergency Management Service; © OpenStreetMap contributors (ODbL).
+- **License & Attribution:** MIT ([LICENSE](../LICENSE)). © European Union, Copernicus Emergency Management Service; © OpenStreetMap contributors (ODbL).
 
 ## Run locally
 
@@ -90,7 +90,7 @@ Without `DATABASE_URL`, the service uses SQLite (`live.db`).
 ## Deploy (Render)
 
 1. In Render, choose **New → Blueprint** and pick this repository (`DMzinev/resilience-live`, branch `main`). `render.yaml` creates a free web service and a free Postgres in Frankfurt.
-2. **Automatic updates:** Keep **Auto-Deploy** enabled on `DMzinev/resilience-live` (`main`) in Render **Settings → Build & Deploy**. As a CI/CD option, [.github/workflows/deploy.yml](.github/workflows/deploy.yml) also runs `pytest` on every push to `main` and calls the GitHub Actions secret `RENDER_DEPLOY_HOOK` if set. Locally, `py -3 scripts/update_online.py` runs tests, pushes `main`, and triggers `RENDER_DEPLOY_HOOK` (env var or gitignored `.render_hook` file) in one step.
+2. **Automatic updates:** Keep **Auto-Deploy** enabled on `DMzinev/resilience-live` (`main`) in Render **Settings → Build & Deploy**. As a CI/CD option, [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) also runs `pytest` on every push to `main` and calls the GitHub Actions secret `RENDER_DEPLOY_HOOK` if set. Locally, `py -3 scripts/update_online.py` runs tests, pushes `main`, and triggers `RENDER_DEPLOY_HOOK` (env var or gitignored `.render_hook` file) in one step.
 3. `OPERATOR_KEY` is generated for you. Copy it from the service's **Environment** tab.
 4. The service pings itself every 10 minutes to stay awake. As a backup, add a repository variable `PUBLIC_URL`, which the `keep-alive` workflow pings.
 

@@ -8,7 +8,18 @@ python3 -m venv .venv
 POLLING=0 OPERATOR_KEY=local-key .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8090
 ```
 
-На Windows: `set OPERATOR_KEY=local-key` и `uvicorn app.main:app --port 8090`.
+На Windows (PowerShell):
+
+```powershell
+py -m venv .venv
+.venv\Scripts\pip install -r requirements.txt pytest
+$env:POLLING = "0"; $env:OPERATOR_KEY = "local-key"
+.venv\Scripts\uvicorn app.main:app --port 8090
+```
+
+Стъпка по стъпка за начинаещи, с разходка в интерфейса и често срещани проблеми: [README.md](../README.md). Ако портът е зает, сменете `--port`.
+
+Сървърът **не изисква** пакетите от `scripts/requirements-gabrovo.txt`: те са само за преизчисляване на данните за Габрово.
 
 ## Тестове
 
@@ -16,7 +27,7 @@ POLLING=0 OPERATOR_KEY=local-key .venv/bin/uvicorn app.main:app --host 127.0.0.1
 .venv/bin/python -m pytest tests
 ```
 
-Очаквани: 21 успешни теста.
+Очаквани: 36 успешни теста (21 оригинални + 15 за Габрово). Последните изискват `pip install -r scripts/requirements-gabrovo.txt` и пакетираните файлове в `data/`; иначе се пропускат.
 
 ## Внедряване в Render
 

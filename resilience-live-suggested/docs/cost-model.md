@@ -47,6 +47,10 @@ C1 = пътувания × (часове / 24) × запълване × макс
 
 Всяко число е **Observed** (наблюдавано), **Modelled** (моделирано) или **Assumed** (допускане). Регистърът на допусканията е в `app/assumptions.py` и се връща от `GET /v1/assumptions`.
 
-## Приоритет на ремонтите (текущо състояние)
+## Приоритет на ремонтите
 
-`situation._repair()` подрежда само по `reconnects_people` и `restores_access_people`. **Няма** цена, време, последователност (greedy) и времева ос. Вижте [comparison-hybrid-F.md](comparison-hybrid-F.md).
+Оригиналният код (`situation._repair()`) подрежда ремонтите само по `reconnects_people` и `restores_access_people`: без цена, време и последователност.
+
+В това копие има **отделен модел за Габрово** (`scripts/repair_priority.py`), който добавя цена, време, оценка F, greedy последователност и времева ос. Той **не променя** `situation._repair()` и не влияе на разходите C1–C6 за Бургас. Вижте [gabrovo-nach-repair.md](gabrovo-nach-repair.md) и [comparison-hybrid-F.md](comparison-hybrid-F.md).
+
+Връзка с този документ: компонент **C** на оценката F ползва същите нива на услуги, прагове (30/45/60 мин) и тегла (1,0/0,5/0,2) като C2 по-горе (`app/assumptions.py`).
