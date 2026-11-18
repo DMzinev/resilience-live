@@ -174,7 +174,7 @@ function initAnalyst() {
           <select id="anMode">
             <option value="crossing:X045">Flood closure: X045 (Tsarevo)</option>
             <option value="crossing:X027">Flood closure: X027 (Kiten/DATEX fixture)</option>
-            <option value="event:EMSR738">Fire replay: EMSR738 (CEMS Yambol)</option>
+            <option value="event:EMSR738|emsr738">Fire replay: EMSR738 (Gorska Polyana, Yambol-Burgas net)</option>
             ${opts ? `<optgroup label="Top crossings">${opts}</optgroup>` : ""}
           </select>
         </label>
@@ -204,8 +204,13 @@ async function runAnalyst() {
   const seasonal_multiplier = Number($("#anSeason").value || 1.0);
   const traffic_mode = $("#anTraffic").value;
   const payload = { hours, seasonal_multiplier, traffic_mode };
-  if (val.startsWith("event:")) { payload.event_id = val.slice(6); }
-  else { payload.crossings = [val.replace("crossing:", "")]; }
+  if (val.startsWith("event:")) {
+    const [ev, reg] = val.slice(6).split("|");
+    payload.event_id = ev;
+    if (reg) payload.region = reg;
+  } else {
+    payload.crossings = [val.replace("crossing:", "")];
+  }
   $("#anOut").innerHTML = '<p class="muted">Running deterministic engine and validating brief…</p>';
   const [costRes, briefRes] = await Promise.all([
     fetch("/v1/costs/scenario", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
@@ -217,14 +222,17 @@ async function runAnalyst() {
   }
   const cost = await costRes.json(), brief = await briefRes.json();
   const hl = cost.headline, comp = cost.components;
+  const det = hl.detour_delay, iso = hl.isolation_exposure;
   const tiers = Object.values(comp.C2_access_loss.tiers);
   $("#anOut").innerHTML = `
     <div class="kpis">
-      <div class="kpi wide"><b>${hl.person_hours_p50 == null ? "Unknown" : fmt(hl.person_hours_p50)}</b>
-        <small>Headline person-hours P50 (P10 ${fmt(hl.person_hours_p10)} – P90 ${fmt(hl.person_hours_p90)}) <span class="label">${esc(hl.label)}</span></small></div>
-      <div class="kpi"><b>${comp.C1_detour_delay.person_hours == null ? "Unknown" : fmt(comp.C1_detour_delay.person_hours)}</b><small>C1 Detour p-h <span class="label">${esc(comp.C1_detour_delay.label)}</span></small></div>
-      <div class="kpi"><b>${fmt(comp.C2_access_loss.life_critical_people)}</b><small>C2 Access loss</small></div>
-      <div class="kpi"><b>${fmt(comp.C3_isolation.people_isolated)}</b><small>C3 Isolated</small></div>
+      <div class="kpi wide"><b>${det.p50 == null ? "Unknown" : fmt(det.p50)}</b>
+        <small>C1 Detour delay P50 person-hours (P10 ${fmt(det.p10)} – P90 ${fmt(det.p90)}) <span class="label">${esc(comp.C1_detour_delay.label)}</span></small></div>
+      <div class="kpi wide"><b>${fmt(iso.person_hours_p50)}</b>
+        <small>C3 Wall-clock isolation P50 people × hours (P10 ${fmt(iso.person_hours_p10)} – P90 ${fmt(iso.person_hours_p90)}; ${fmt(comp.C3_isolation.people_isolated)} isolated) <span class="label">${esc(comp.C3_isolation.label)}</span></small></div>
+      <div class="kpi"><b>${fmt(comp.C2_access_loss.life_critical_people)}</b><small>C2 Access loss (T1)</small></div>
+      <div class="kpi"><b>${fmt(comp.C4_service_outage.facilities_closed)}</b><small>C4 Facilities out</small></div>
+      <div class="kpi"><b>${fmt(comp.C5_displacement.places_affected)}</b><small>C5 Places in footprint</small></div>
     </div>
     <div class="card"><b>AI Analyst Brief</b> <span class="pill st-${brief.confidence === "high" ? "reopened" : brief.confidence === "medium" ? "suspected" : "reported"}">${esc(brief.confidence)} confidence</span>
       <p style="margin:6px 0">${esc(brief.narrative)}</p>

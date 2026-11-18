@@ -2,11 +2,13 @@
 
 Computes C1-C5 (and optional C6) from a HazardFootprint (or explicit closed edges),
 with service-access tiers, seasonal demand scaling, and seeded Monte Carlo P10/P50/P90 ranges.
-Missing data is always reported as unknown, never as safe or zero.
+C1 (detour person-hours) and C3 (wall-clock isolation people x hours) are reported separately
+and never summed. Missing data is always reported as unknown, never as safe or zero.
 """
 from __future__ import annotations
 
 import random
+from datetime import datetime, timezone
 from typing import Any
 
 from . import assumptions
@@ -44,7 +46,6 @@ def _detour_stats(net, closed_indices: frozenset[int]) -> dict[str, Any]:
     reroutable = 0
     severed = 0
     road_classes: list[str] = []
-    # Deduplicate undirected pairs or evaluate representative closed edges (limit scan if large fire polygon)
     seen_pairs: set[tuple[int, int]] = set()
     for ei in sorted(closed_indices):
         e = net.edges[ei]
@@ -84,7 +85,6 @@ def _default_traffic_for_edges(net, closed_indices: frozenset[int]) -> int:
     best = 0
     for ei in closed_indices:
         road = str(net.edges[ei].get("road") or "")
-        # Numeric national roads (e.g. '9', '99') are primary/secondary in Bulgaria
         if road in assumptions.ROAD_CLASS_DEFAULT_TRAFFIC:
             val = assumptions.ROAD_CLASS_DEFAULT_TRAFFIC[road]
         elif road.isdigit() and len(road) == 1:
@@ -137,7 +137,7 @@ def evaluate(
         footprint = HazardFootprint(
             hazard="flood",
             event_id="manual-edges",
-            observed_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+            observed_at=datetime.now(timezone.utc),
             source="Manual scenario",
             geometry={"type": "FeatureCollection", "features": []},
             closed_edges=[EdgeRef(edge_index=ei) for ei in sorted(closed_edges or frozenset())],
@@ -152,9 +152,8 @@ def evaluate(
 
     data_gaps = list(footprint.data_gaps)
     if dur_hours is None:
-        data_gaps.append("Duration is unknown; time-integrated person-hours (C1, C3, C4, C5) cannot be computed.")
+        data_gaps.append("Duration is unknown; time-integrated C1, C3, C4, and C5 cannot be computed.")
 
-    # Resolve traffic & occupancy honestly
     traffic_source = "user"
     eff_journeys = journeys
     eff_occupancy = occupancy
@@ -166,17 +165,16 @@ def evaluate(
     elif eff_journeys is not None and eff_occupancy is None:
         eff_occupancy = assumptions.DEFAULT_OCCUPANCY
 
-    if eff_journeys is None:
+    if eff_journeys is None and edge_set:
         data_gaps.append("Daily traffic volume (journeys/day) not supplied; detour delay C1 is unknown.")
 
-    # Detour geometry
     detour_info = _detour_stats(net, edge_set)
 
     # Service-access tiers (C2 & C3)
     tiers_map = _facilities_by_tier(net)
     closed_fac_keys = {_facility_key(f) for f in footprint.closed_facilities}
     tier_results: dict[str, Any] = {}
-    tier_base_scen: dict[str, tuple[dict[int, float], dict[int, float], float]] = {}
+    t1_place_times: list[tuple[float, float | None, float | None]] = []
 
     for tier_key, spec in assumptions.SERVICE_TIERS.items():
         facs = tiers_map.get(tier_key) or []
@@ -204,20 +202,31 @@ def evaluate(
         open_nodes = list({f["node"] for f in open_facs})
         base_times = net.times(base_nodes)
         scen_times = net.times(open_nodes, edge_set) if open_nodes else {}
-        tier_base_scen[tier_key] = (base_times, scen_times, threshold)
 
         lost = 0.0
         isolated = 0.0
         cut_names: list[str] = []
+        unknown_iso_places: list[str] = []
         for p in net.data["places"]:
-            pop = (p.get("population") or 0) * seasonal_multiplier
+            raw_pop = p.get("population")
+            pop = (raw_pop or 0) * seasonal_multiplier
             tb = base_times.get(p["node"])
             ts = scen_times.get(p["node"])
+            if tier_key == "life_critical":
+                t1_place_times.append((pop, tb, ts))
             if tb is not None and tb <= threshold and (ts is None or ts > threshold):
                 lost += pop
             if tb is not None and ts is None:
                 isolated += pop
                 cut_names.append(p["name"])
+                if raw_pop is None:
+                    unknown_iso_places.append(p["name"])
+
+        if tier_key == "life_critical" and unknown_iso_places:
+            data_gaps.append(
+                f"{len(unknown_iso_places)} isolated settlement(s) lack OSM population tags "
+                f"({', '.join(unknown_iso_places)}): C3 isolated population is a lower bound."
+            )
 
         iso_ph = round(isolated * dur_hours) if dur_hours is not None else None
         tier_results[tier_key] = {
@@ -232,17 +241,18 @@ def evaluate(
             "people_isolated": round(isolated),
             "isolation_person_hours": iso_ph,
             "disconnected_settlements": cut_names,
+            "unknown_population_settlements": unknown_iso_places,
         }
 
     # C1 point estimate
     max_detour = detour_info["max_detour_min"]
     c1_ph: float | None = None
     c1_status = "unknown"
-    if eff_journeys is not None and eff_occupancy is not None and dur_hours is not None:
-        if not edge_set:
-            c1_ph = 0.0
-            c1_status = "modelled"
-        elif max_detour is not None:
+    if not edge_set:
+        c1_ph = 0.0
+        c1_status = "modelled"
+    elif eff_journeys is not None and eff_occupancy is not None and dur_hours is not None:
+        if max_detour is not None:
             c1_ph = round(eff_journeys * (dur_hours / 24.0) * eff_occupancy * max_detour / 60.0)
             c1_status = "assumed_fallback" if traffic_source == "road_class_default" else "modelled"
         else:
@@ -254,6 +264,7 @@ def evaluate(
     c2_people = t1["people_losing_access"]
     c3_people = t1["people_isolated"]
     c3_ph = t1["isolation_person_hours"]
+    t1_thresh = t1["threshold_min"]
 
     # C4 service outage
     unique_closed_facs = list({_facility_key(f): f for f in footprint.closed_facilities}.values())
@@ -262,13 +273,22 @@ def evaluate(
 
     # C5 displacement
     displaced_pop = sum((p.get("population") or 0) * seasonal_multiplier for p in footprint.displaced_places)
+    unknown_disp_places = [p["name"] for p in footprint.displaced_places if p.get("population") is None]
+    if unknown_disp_places:
+        data_gaps.append(
+            f"{len(unknown_disp_places)} displaced settlement(s) lack OSM population tags "
+            f"({', '.join(unknown_disp_places)}): C5 displacement is a lower bound (see CEMS estimate if available)."
+        )
     c5_person_days = round(displaced_pop * dur_hours / 24.0, 1) if dur_hours is not None else None
 
-    # Seeded Monte Carlo for P10 / P50 / P90 (Section 4.5, Acceptance Test 2)
+    # Seeded Monte Carlo varying: duration, population factor (census/seasonal), speed factor, traffic, occupancy
     rng = random.Random(seed)
     c1_samples: list[float] = []
-    c3_samples: list[float] = []
-    headline_samples: list[float] = []
+    c2_samples: list[float] = []
+    c3_pop_samples: list[float] = []
+    c3_ph_samples: list[float] = []
+    c4_samples: list[float] = []
+    c5_samples: list[float] = []
 
     if dur_hours is not None and draws > 0:
         for _ in range(draws):
@@ -277,54 +297,68 @@ def evaluate(
             else:
                 d_h = dur_hours * rng.uniform(*assumptions.DURATION_FACTOR_BOUNDS)
 
+            pop_factor = rng.uniform(*assumptions.POPULATION_FACTOR_BOUNDS)
             spd = rng.uniform(*assumptions.SPEED_FACTOR_BOUNDS)
-            # C3 isolation sample (Tier 1)
-            iso_pop_sample = float(c3_people or 0)
-            c3_draw = iso_pop_sample * d_h
-            c3_samples.append(c3_draw)
 
-            # C1 detour sample
-            if eff_journeys is not None and eff_occupancy is not None:
-                if not edge_set or max_detour is None:
-                    c1_draw = 0.0
+            # C3 isolation varies with BOTH duration and population uncertainty
+            iso_pop_draw = float(c3_people or 0) * pop_factor
+            c3_pop_samples.append(iso_pop_draw)
+            c3_ph_samples.append(iso_pop_draw * d_h)
+
+            # C2 access loss varies with speed factor (on travel time) and population uncertainty
+            lost_draw = 0.0
+            for pop, tb, ts in t1_place_times:
+                if tb is not None and (tb / spd) <= t1_thresh and (ts is None or (ts / spd) > t1_thresh):
+                    lost_draw += pop * pop_factor
+            c2_samples.append(lost_draw)
+
+            # C4 and C5 vary with duration (and population for C5)
+            c4_samples.append(float(c4_count) * d_h)
+            c5_samples.append(displaced_pop * pop_factor * d_h / 24.0)
+
+            # C1 detour varies with duration, traffic, occupancy, and speed factor
+            if not edge_set:
+                c1_samples.append(0.0)
+            elif eff_journeys is not None and eff_occupancy is not None:
+                if max_detour is None:
+                    c1_samples.append(0.0)
                 else:
                     tr = eff_journeys * rng.uniform(*assumptions.TRAFFIC_FACTOR_BOUNDS)
                     occ = min(
                         assumptions.OCCUPANCY_BOUNDS[1],
                         max(assumptions.OCCUPANCY_BOUNDS[0], eff_occupancy * rng.uniform(*assumptions.OCCUPANCY_JITTER_BOUNDS)),
                     )
-                    det_draw = max_detour / spd
-                    c1_draw = tr * (d_h / 24.0) * occ * det_draw / 60.0
-                c1_samples.append(c1_draw)
-                headline_samples.append(c1_draw + c3_draw)
-            else:
-                headline_samples.append(c3_draw)
+                    c1_samples.append(tr * (d_h / 24.0) * occ * (max_detour / spd) / 60.0)
 
-    def _range(samples: list[float]) -> dict[str, int | None]:
+    def _range(samples: list[float], ndigits: int = 0) -> dict[str, int | float | None]:
         if not samples:
             return {"p10": None, "p50": None, "p90": None}
+        fn = (lambda v: round(v)) if ndigits == 0 else (lambda v: round(v, ndigits))
         return {
-            "p10": round(percentile(samples, 10)),
-            "p50": round(percentile(samples, 50)),
-            "p90": round(percentile(samples, 90)),
+            "p10": fn(percentile(samples, 10)),
+            "p50": fn(percentile(samples, 50)),
+            "p90": fn(percentile(samples, 90)),
         }
 
-    headline_range = _range(headline_samples)
     c1_range = _range(c1_samples)
-    c3_range = _range(c3_samples)
+    c2_range = _range(c2_samples)
+    c3_pop_range = _range(c3_pop_samples)
+    c3_ph_range = _range(c3_ph_samples)
+    c4_range = _range(c4_samples)
+    c5_range = _range(c5_samples, ndigits=1)
 
-    # C6 optional EUR valuation
+    # C6 optional EUR valuation (applied to C1 active detour person-hours only, never C3 wall-clock exposure)
     c6 = None
-    if value_of_time is not None and headline_range["p50"] is not None:
+    if value_of_time is not None and c1_range["p50"] is not None:
         c6 = {
             "value_of_time_eur_per_hour": value_of_time,
-            "eur_p10": round(headline_range["p10"] * value_of_time),
-            "eur_p50": round(headline_range["p50"] * value_of_time),
-            "eur_p90": round(headline_range["p90"] * value_of_time),
+            "eur_p10": round(c1_range["p10"] * value_of_time),
+            "eur_p50": round(c1_range["p50"] * value_of_time),
+            "eur_p90": round(c1_range["p90"] * value_of_time),
+            "basis": "C1 active detour person-hours only (C3 wall-clock isolation is not monetized)",
             "label": "Assumed",
         }
 
-    # Weighted multi-tier access loss summary (only across known tiers)
     weighted_access_loss = sum(
         row["people_losing_access"] * row["weight"]
         for row in tier_results.values()
@@ -338,13 +372,23 @@ def evaluate(
         "closed_edge_count": len(edge_set),
         "affected_crossings": list(footprint.affected_crossings),
         "headline": {
-            "person_hours_p10": headline_range["p10"],
-            "person_hours_p50": headline_range["p50"],
-            "person_hours_p90": headline_range["p90"],
-            "unit": "person-hours",
-            "includes_c1_detour": bool(c1_samples),
-            "includes_c3_isolation": True,
-            "label": "Modelled (Monte Carlo P10-P90)" if not data_gaps else "Partial (see data_gaps)",
+            "detour_delay": {
+                "p10": c1_range["p10"],
+                "p50": c1_range["p50"],
+                "p90": c1_range["p90"],
+                "unit": "person-hours (active detour travel time)",
+                "status": c1_status,
+            },
+            "isolation_exposure": {
+                "people_p10": c3_pop_range["p10"],
+                "people_p50": c3_pop_range["p50"],
+                "people_p90": c3_pop_range["p90"],
+                "person_hours_p10": c3_ph_range["p10"],
+                "person_hours_p50": c3_ph_range["p50"],
+                "person_hours_p90": c3_ph_range["p90"],
+                "unit": "people x hours (wall-clock isolation exposure, includes nights; reported separately from C1)",
+            },
+            "label": "Modelled (split C1 detour vs C3 isolation, Monte Carlo P10-P90)" if not data_gaps else "Partial (see data_gaps)",
         },
         "components": {
             "C1_detour_delay": {
@@ -363,23 +407,33 @@ def evaluate(
             },
             "C2_access_loss": {
                 "life_critical_people": c2_people,
+                "p10": c2_range["p10"],
+                "p50": c2_range["p50"],
+                "p90": c2_range["p90"],
                 "weighted_people": round(weighted_access_loss),
                 "tiers": tier_results,
                 "label": "Modelled",
             },
             "C3_isolation": {
                 "people_isolated": c3_people,
+                "people_p10": c3_pop_range["p10"],
+                "people_p50": c3_pop_range["p50"],
+                "people_p90": c3_pop_range["p90"],
                 "person_hours": c3_ph,
-                "p10": c3_range["p10"],
-                "p50": c3_range["p50"],
-                "p90": c3_range["p90"],
+                "p10": c3_ph_range["p10"],
+                "p50": c3_ph_range["p50"],
+                "p90": c3_ph_range["p90"],
                 "disconnected_settlements": t1["disconnected_settlements"],
+                "unknown_population_settlements": t1["unknown_population_settlements"],
                 "label": "Modelled",
-                "note": "Reported separately; never treated as infinite detour hours.",
+                "note": "Wall-clock exposure (includes nights); reported separately from C1 detour time and never treated as infinite.",
             },
             "C4_service_outage": {
                 "facilities_closed": c4_count,
                 "service_hours": c4_service_hours,
+                "p10": c4_range["p10"],
+                "p50": c4_range["p50"],
+                "p90": c4_range["p90"],
                 "facilities": [{"name": f.get("name"), "kind": f.get("kind"), "tier": f.get("tier")} for f in unique_closed_facs],
                 "label": "Modelled",
             },
@@ -387,17 +441,30 @@ def evaluate(
                 "places_affected": len(footprint.displaced_places),
                 "population_displaced": round(displaced_pop),
                 "person_days": c5_person_days,
+                "p10": c5_range["p10"],
+                "p50": c5_range["p50"],
+                "p90": c5_range["p90"],
                 "places": [p["name"] for p in footprint.displaced_places],
+                "unknown_population_places": unknown_disp_places,
                 "label": "Assumed" if seasonal_multiplier != 1.0 else "Modelled",
             },
             "C6_economic_activity": c6,
         },
         "assumptions": {
             "duration_hours": dur_hours,
+            "duration_p10_hours": p10_h,
+            "duration_p90_hours": p90_h,
             "seasonal_multiplier": seasonal_multiplier,
             "traffic_mode": traffic_mode,
             "monte_carlo_draws": draws,
             "monte_carlo_seed": seed,
+            "monte_carlo_varied_inputs": [
+                "duration_hours",
+                "population_factor (C2, C3, C5)",
+                "speed_factor (C1 detour time, C2 access threshold)",
+                "traffic_volume (C1)",
+                "vehicle_occupancy (C1)",
+            ],
             "report": assumptions.assumptions_report({
                 "seasonal_multiplier": seasonal_multiplier,
                 "draws": draws,
