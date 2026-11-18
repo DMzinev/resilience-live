@@ -14,8 +14,10 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response, Streami
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, network
+from . import assumptions, config, costs, galileo, network
+from .agent import analyst, tools as agent_tools
 from .engine import Engine
+from .hazard_adapters import fire as fire_adapter, flood as flood_adapter
 from .sources import SLUG
 from .store import Store
 
@@ -44,6 +46,7 @@ def _network_payload(net):
     d = net.data
     ranked = network.bridges(net)
     body = {"region": d["region"], "bbox": d["bbox"], "built_at": d["built_at"], "source": d["source"],
+            "attribution": [assumptions.CEMS_ATTRIBUTION, assumptions.OSM_ATTRIBUTION],
             "crossings": ranked["crossings"], "ranking": ranked["ranking"], "note": ranked["note"],
             "places": [{k: p[k] for k in ("name", "kind", "population", "lat", "lon")} for p in d["places"]],
             "hospitals": [{k: h[k] for k in ("name", "lat", "lon")} for h in d["hospitals"]],
@@ -200,10 +203,127 @@ class Scenario(BaseModel):
 async def post_scenario(request: Request, body: Scenario):
     """What-if: model closing these crossings. Does not change the live situation."""
     try:
-        return await asyncio.to_thread(network.scenario, body.crossings, body.hours, body.threshold, body.journeys,
-                                       body.occupancy, body.value_of_time, request.app.state.net)
+        res = await asyncio.to_thread(network.scenario, body.crossings, body.hours, body.threshold, body.journeys,
+                                      body.occupancy, body.value_of_time, request.app.state.net)
+        res["attribution"] = [assumptions.CEMS_ATTRIBUTION, assumptions.OSM_ATTRIBUTION]
+        return res
     except ValueError as err:
         raise HTTPException(422, str(err))
+
+
+class CostScenario(BaseModel):
+    region: str = "burgas_south"
+    crossings: Optional[list[str]] = None
+    event_id: Optional[str] = None
+    hours: Optional[float] = 24
+    journeys: Optional[float] = None
+    occupancy: Optional[float] = None
+    traffic_mode: str = "user"
+    seasonal_multiplier: float = 1.0
+    value_of_time: Optional[float] = None
+    buffer_m: Optional[float] = None
+
+
+def _resolve_net_and_footprint(request: Request, region: str, crossings: list[str] | None,
+                               event_id: str | None, hours: float | None, buffer_m: float | None):
+    net = request.app.state.net if region == "burgas_south" else network.load_region(region)
+    if crossings:
+        fp = flood_adapter.from_closures(net, crossings, event_id=",".join(crossings), duration_hours=hours)
+        return net, fp
+    if event_id:
+        if event_id.upper().startswith("EMSR"):
+            path = agent_tools.REPLAY_DIR / f"{event_id.lower()}_fire.json"
+            if not path.exists():
+                raise ValueError(f"Unknown replay event_id: {event_id}")
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            fp = fire_adapter.from_replay(net, payload, buffer_m=buffer_m)
+            return net, fp
+        fp_dict = agent_tools.get_footprint(event_id, engine=_engine(request), net=net, hours=hours, buffer_m=buffer_m)
+        fp = flood_adapter.from_closures(net, fp_dict.get("affected_crossings") or [], event_id=event_id, duration_hours=hours)
+        return net, fp
+    raise ValueError("Provide either 'crossings' or 'event_id'.")
+
+
+@app.get("/v1/assumptions")
+async def get_assumptions():
+    """Return every assumed modelling constant with owner and provenance."""
+    return {
+        "assumptions": assumptions.assumptions_report(),
+        "attribution": [assumptions.CEMS_ATTRIBUTION, assumptions.OSM_ATTRIBUTION],
+    }
+
+
+@app.get("/v1/hazards")
+async def get_hazards(request: Request, status: Optional[str] = None):
+    """List live incidents and bundled multi-hazard replay footprints."""
+    return agent_tools.list_hazards(engine=_engine(request), net=request.app.state.net, status=status)
+
+
+@app.get("/v1/hazards/{event_id}/footprint")
+async def get_hazard_footprint(request: Request, event_id: str, region: str = "burgas_south",
+                               buffer_m: Optional[float] = None):
+    """Return the HazardFootprint for an incident or replay event."""
+    try:
+        net = request.app.state.net if region == "burgas_south" else network.load_region(region)
+        return await asyncio.to_thread(agent_tools.get_footprint, event_id, engine=_engine(request),
+                                       net=net, buffer_m=buffer_m)
+    except ValueError as err:
+        raise HTTPException(404, str(err))
+
+
+@app.post("/v1/costs/scenario")
+async def post_cost_scenario(request: Request, body: CostScenario):
+    """Multi-hazard indirect-cost model (C1-C6, service tiers, seasonal demand, Monte Carlo P10-P90)."""
+    try:
+        net, fp = _resolve_net_and_footprint(request, body.region, body.crossings, body.event_id, body.hours, body.buffer_m)
+        return await asyncio.to_thread(
+            costs.evaluate, net, fp, hours=body.hours, journeys=body.journeys, occupancy=body.occupancy,
+            traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
+            value_of_time=body.value_of_time,
+        )
+    except ValueError as err:
+        raise HTTPException(422, str(err))
+
+
+@app.post("/v1/analyst/explain")
+async def post_analyst_explain(request: Request, body: CostScenario):
+    """AI Analyst Agent briefing grounded strictly in deterministic tool outputs."""
+    try:
+        net = request.app.state.net if body.region == "burgas_south" else network.load_region(body.region)
+        return await asyncio.to_thread(
+            analyst.explain_scenario,
+            net=net,
+            engine=_engine(request),
+            crossings=body.crossings,
+            event_id=body.event_id,
+            hours=body.hours,
+            journeys=body.journeys,
+            occupancy=body.occupancy,
+            traffic_mode=body.traffic_mode,
+            seasonal_multiplier=body.seasonal_multiplier,
+            value_of_time=body.value_of_time,
+        )
+    except ValueError as err:
+        raise HTTPException(422, str(err))
+
+
+@app.get("/v1/galileo/cap/{crossing}")
+async def get_galileo_cap(request: Request, crossing: str):
+    """Mock CAP 1.2 alert payload demonstrating the Galileo EWSS output channel (prototype only)."""
+    net = request.app.state.net
+    if crossing not in net.crossings:
+        raise HTTPException(404, f"Unknown crossing: {crossing}")
+    c = net.crossings[crossing]
+    scen = await asyncio.to_thread(network.scenario, [crossing], 24, 30, None, None, None, net)
+    m = scen["modelled"]
+    return galileo.mock_cap_alert(
+        incident_id=f"CAP-{crossing}",
+        crossing_name=c["name"],
+        lat=c["lat"],
+        lon=c["lon"],
+        people_isolated=m["population_disconnected"],
+        people_losing_access=m["population_losing_access"],
+    )
 
 
 @app.post("/v1/admin/poll/{slug}")

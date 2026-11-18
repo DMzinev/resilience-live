@@ -38,6 +38,10 @@ button.ghost, .ops button { background:var(--bg); color:var(--text); border:1px 
 .ops { display:flex; flex-wrap:wrap; gap:5px; margin-top:8px; }
 .ops button:hover, button.ghost:hover { border-color:var(--blue); }
 .label { font-size:10.5px; padding:1px 5px; border-radius:4px; background:var(--line); color:var(--muted); margin-left:4px; }
+.form-row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px; }
+.form-row select, .form-row input { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 7px; font:inherit; font-size:12.5px; }
+.form-row label { font-size:12px; color:var(--muted); }
+pre.cap { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; font-size:11px; overflow:auto; max-height:180px; white-space:pre-wrap; }
 .leaflet-popup-content { font:13px/1.4 system-ui, sans-serif; min-width:240px; }
 .leaflet-popup-content .ops button { background:#f1f5f9; color:#0f172a; border-color:#cbd5e1; }
 .legend { background:rgba(22,33,45,.92); color:var(--text); padding:6px 9px; border-radius:6px; font-size:12px; line-height:1.7; }

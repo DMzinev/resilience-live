@@ -1,0 +1,203 @@
+"""Central registry of all assumed modelling constants and parameters.
+
+Every assumption used by hazard adapters, service-tier thresholds, demand scaling,
+and Monte Carlo uncertainty lives here and is exposed via `assumptions_report()`.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+# ---------------------------------------------------------------------------
+# Service-access tiers (WP3, Technical Proposal Section 4.3)
+# ---------------------------------------------------------------------------
+SERVICE_TIERS: dict[str, dict[str, Any]] = {
+    "life_critical": {
+        "tier": 1,
+        "label": "Life-critical",
+        "osm_tags": ["amenity=hospital", "amenity=clinic", "emergency=ambulance_station", "amenity=fire_station"],
+        "threshold_min": 30.0,
+        "weight": 1.0,
+        "owner": "team",
+        "source": "Technical Proposal Section 4.3 (assumption)",
+        "note": "Emergency medical and rescue access; 30-minute threshold is an engineering assumption.",
+    },
+    "essential": {
+        "tier": 2,
+        "label": "Essential",
+        "osm_tags": ["amenity=pharmacy", "amenity=school", "shop=supermarket", "amenity=fuel"],
+        "threshold_min": 45.0,
+        "weight": 0.5,
+        "owner": "team",
+        "source": "Technical Proposal Section 4.3 (assumption)",
+        "note": "Daily necessities and fuel; 45-minute threshold and 0.5 weight are non-empirical assumptions.",
+    },
+    "community": {
+        "tier": 3,
+        "label": "Community / economic",
+        "osm_tags": ["amenity=bank", "amenity=post_office", "amenity=townhall", "public_transport=station"],
+        "threshold_min": 60.0,
+        "weight": 0.2,
+        "owner": "team",
+        "source": "Technical Proposal Section 4.3 (assumption)",
+        "note": "Municipal, postal, banking and transit access; 60-minute threshold and 0.2 weight are assumptions.",
+    },
+}
+
+# ---------------------------------------------------------------------------
+# Spatial buffers for hazard footprints (WP1, Section 5.3 - 5.5)
+# ---------------------------------------------------------------------------
+FLOOD_BUFFER_M = 300.0       # Matches rule M3 in flood_extent.py (rivers masked as permanent water)
+FIRE_BUFFER_M = 500.0        # Configurable smoke/safety exclusion buffer around burnt perimeter
+EARTHQUAKE_BUFFER_M = 200.0  # Ground/structural clearance buffer around shaking/damage footprint
+
+# ---------------------------------------------------------------------------
+# Demand & traffic defaults (WP4, Section 4.4)
+# Only used when the user/caller explicitly opts into fallback defaults.
+# ---------------------------------------------------------------------------
+SEASONAL_MULTIPLIER_DEFAULT = 1.0
+SEASONAL_MULTIPLIER_PEAK_COASTAL = 2.5
+SEASONAL_MULTIPLIER_RANGE = (1.0, 5.0)
+
+DEFAULT_OCCUPANCY = 1.5
+OCCUPANCY_BOUNDS = (1.0, 5.0)
+
+# Assumed daily vehicles by OSM road class (used ONLY when traffic_mode='road_class_default')
+ROAD_CLASS_DEFAULT_TRAFFIC: dict[str, int] = {
+    "motorway": 8000,
+    "trunk": 4000,
+    "primary": 2500,
+    "secondary": 1200,
+    "tertiary": 600,
+    "unclassified": 250,
+    "fallback": 400,
+}
+
+# ---------------------------------------------------------------------------
+# Monte Carlo uncertainty parameters (WP2, Section 4.5)
+# ---------------------------------------------------------------------------
+MONTE_CARLO_DRAWS = 250
+MONTE_CARLO_SEED = 42
+DURATION_FACTOR_BOUNDS = (0.75, 1.35)   # +/-25..35% when no explicit P10/P90 bounds are supplied
+TRAFFIC_FACTOR_BOUNDS = (0.75, 1.25)    # +/-25% traffic uncertainty
+SPEED_FACTOR_BOUNDS = (0.85, 1.15)      # +/-15% free-flow vs disrupted speed factor
+OCCUPANCY_JITTER_BOUNDS = (0.85, 1.15)  # +/-15% occupancy jitter, clamped to OCCUPANCY_BOUNDS
+
+# ---------------------------------------------------------------------------
+# Standard attribution strings (Appendix A, rule 7)
+# ---------------------------------------------------------------------------
+CEMS_ATTRIBUTION = "© European Union, Copernicus Emergency Management Service"
+OSM_ATTRIBUTION = "© OpenStreetMap contributors (ODbL)"
+
+
+def assumptions_report(overrides: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Return every assumed constant with its current value, unit, owner, and provenance."""
+    ov = overrides or {}
+    rows: list[dict[str, Any]] = []
+    for key, spec in SERVICE_TIERS.items():
+        rows.append({
+            "name": f"service_tier.{key}.threshold_min",
+            "value": ov.get(f"threshold_{key}", spec["threshold_min"]),
+            "unit": "minutes",
+            "owner": spec["owner"],
+            "source": spec["source"],
+            "note": spec["note"],
+        })
+        rows.append({
+            "name": f"service_tier.{key}.weight",
+            "value": spec["weight"],
+            "unit": "dimensionless",
+            "owner": spec["owner"],
+            "source": spec["source"],
+            "note": f"Relative importance weight for {spec['label']} tier (not empirical).",
+        })
+    rows.extend([
+        {
+            "name": "hazard.flood.buffer_m",
+            "value": ov.get("flood_buffer_m", FLOOD_BUFFER_M),
+            "unit": "metres",
+            "owner": "team",
+            "source": "Rule M3 (app/sources/flood_extent.py)",
+            "note": "Distance from flood polygon within which crossings/roads are flagged.",
+        },
+        {
+            "name": "hazard.fire.buffer_m",
+            "value": ov.get("fire_buffer_m", FIRE_BUFFER_M),
+            "unit": "metres",
+            "owner": "team",
+            "source": "Technical Proposal Section 5.4 (assumption)",
+            "note": "Smoke and firefighting safety clearance buffer around burnt area perimeter.",
+        },
+        {
+            "name": "hazard.earthquake.buffer_m",
+            "value": ov.get("earthquake_buffer_m", EARTHQUAKE_BUFFER_M),
+            "unit": "metres",
+            "owner": "team",
+            "source": "Technical Proposal Section 5.5 (assumption)",
+            "note": "Clearance buffer around earthquake damage/shaking footprint.",
+        },
+        {
+            "name": "demand.seasonal_multiplier",
+            "value": ov.get("seasonal_multiplier", SEASONAL_MULTIPLIER_DEFAULT),
+            "unit": "multiplier",
+            "owner": "user" if "seasonal_multiplier" in ov else "team",
+            "source": "Technical Proposal Section 4.4",
+            "note": "Scales permanent OSM settlement population (1.0 = permanent; ~2.5 = summer coastal peak).",
+        },
+        {
+            "name": "demand.default_occupancy",
+            "value": ov.get("occupancy", DEFAULT_OCCUPANCY),
+            "unit": "people/vehicle",
+            "owner": "user" if "occupancy" in ov else "team",
+            "source": "app/static/app.js prompt default",
+            "note": "Used only if caller/operator supplies occupancy or explicitly requests default.",
+        },
+        {
+            "name": "demand.road_class_default_traffic",
+            "value": dict(ROAD_CLASS_DEFAULT_TRAFFIC),
+            "unit": "vehicles/day",
+            "owner": "team",
+            "source": "Technical Proposal Section 4.4 (unverified fallback)",
+            "note": "Never applied silently; only used when traffic_mode='road_class_default'.",
+        },
+        {
+            "name": "uncertainty.monte_carlo_draws",
+            "value": ov.get("draws", MONTE_CARLO_DRAWS),
+            "unit": "draws",
+            "owner": "team",
+            "source": "Technical Proposal Section 4.5",
+            "note": "Seeded Monte Carlo sample size for P10/P50/P90 indirect-cost ranges.",
+        },
+        {
+            "name": "uncertainty.monte_carlo_seed",
+            "value": ov.get("seed", MONTE_CARLO_SEED),
+            "unit": "integer",
+            "owner": "team",
+            "source": "Acceptance test 2 (reproducibility)",
+            "note": "Fixed seed guarantees identical P10/P50/P90 outputs for identical inputs.",
+        },
+        {
+            "name": "uncertainty.duration_factor_bounds",
+            "value": list(DURATION_FACTOR_BOUNDS),
+            "unit": "multiplier range",
+            "owner": "team",
+            "source": "Technical Proposal Section 4.5",
+            "note": "Applied when explicit P10/P90 duration bounds are not supplied.",
+        },
+        {
+            "name": "uncertainty.traffic_factor_bounds",
+            "value": list(TRAFFIC_FACTOR_BOUNDS),
+            "unit": "multiplier range",
+            "owner": "team",
+            "source": "Technical Proposal Section 4.5",
+            "note": "Symmetric +-25% uncertainty band around traffic count.",
+        },
+        {
+            "name": "uncertainty.speed_factor_bounds",
+            "value": list(SPEED_FACTOR_BOUNDS),
+            "unit": "multiplier range",
+            "owner": "team",
+            "source": "Technical Proposal Section 4.5",
+            "note": "Scales detour travel times (+-15%) to reflect congestion/weather uncertainty.",
+        },
+    ])
+    return rows

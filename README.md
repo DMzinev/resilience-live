@@ -54,6 +54,22 @@ Detection depends on the publishers and takes minutes to hours. Recalculation ta
 | `POST /v1/reports` | operator report; needs the `X-Operator-Key` header |
 | `POST /v1/scenario` | what-if for 1 to 20 crossings, e.g. `{"crossings":["X045"]}` |
 | `POST /v1/admin/poll/{source}` | force a poll; needs the key |
+| `GET /v1/assumptions` | registry of all assumed constants and provenance |
+| `GET /v1/hazards` | live incidents and bundled multi-hazard replay events |
+| `GET /v1/hazards/{event_id}/footprint` | `HazardFootprint` (closed edges, facilities, gaps) |
+| `POST /v1/costs/scenario` | C1–C6 indirect-cost engine with Monte Carlo P10–P90 |
+| `POST /v1/analyst/explain` | validated AI analyst brief grounded in tool outputs |
+| `GET /v1/galileo/cap/{crossing}` | mock CAP 1.2 alert prototype for Galileo EWSS (non-operational) |
+
+## Multi-hazard engine, analyst agent, and limitations
+
+- **`app/assumptions.py`**: holds every assumed threshold, buffer (`300 m` flood, `500 m` fire), demand multiplier, road-class traffic fallback, and Monte Carlo seed/draw count, returned by `assumptions_report()`.
+- **`app/hazard_adapters/`** (`base.py`, `flood.py`, `fire.py`): normalises closure-based floods, GeoJSON flood polygons, and wildfire burnt-area polygons (`data/replay/emsr738_fire.json` from CEMS `EMSR738`) into `HazardFootprint`. Missing inputs are reported as `unknown` (never safe or zero); non-overlapping footprints explicitly report `no_overlap`.
+- **`app/costs.py`**: computes `C1` detour delay, `C2` service-tier access loss, `C3` isolation (reported separately, never infinite), `C4` service outage, `C5` displacement, and optional `C6` EUR valuation with seeded Monte Carlo P10/P50/P90 ranges. **Limitation:** `data/burgas_south.json` currently maps Tier 1 `hospitals` only, so Tier 2 (`essential`) and Tier 3 (`community`) report `unknown` until `scripts/build_network.py --enrich-services` is run against Overpass.
+- **`app/agent/`** (`tools.py`, `validator.py`, `analyst.py`): deterministic tool contract and guardrail validator (rejects numbers absent from tool outputs, rejects `"safe"` claims when data gaps exist, requires `evidence_ids` per action). External LLM calls are off by default (`ANALYST_LLM_ENABLED=1` with `GEMINI_API_KEY`); otherwise a deterministic grounded explainer runs.
+- **`app/galileo.py`**: design prototype generating mock CAP 1.2 payloads for Galileo EWSS (non-operational, marked `status=Test`). Browser geolocation does not verify OSNMA authentication.
+- **`scripts/backtest.py` & `docs/backtest.md`**: S1 Tsarevo flood backtest (DATEX II precision/recall and sensitivity tornado table) and `EMSR738` overlap check.
+- **Attribution:** © European Union, Copernicus Emergency Management Service; © OpenStreetMap contributors (ODbL).
 
 ## Run locally
 

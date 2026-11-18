@@ -10,6 +10,10 @@ from functools import lru_cache
 from pathlib import Path
 
 DATA = Path(__file__).resolve().parent.parent / "data" / "burgas_south.json"
+NETWORKS = {
+    "burgas_south": DATA,
+    "emsr738": DATA.parent / "emsr738_yambol_burgas.json",
+}
 REGIONAL_HOSPITAL = "УМБАЛ Бургас"
 
 
@@ -86,12 +90,19 @@ class Network:
         return round(worst, 1)
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=4)
 def load(path=DATA):
     return Network(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
-@lru_cache(maxsize=1)
+def load_region(region_key: str = "burgas_south") -> Network:
+    path = NETWORKS.get(region_key)
+    if not path or not path.exists():
+        raise ValueError(f"Unknown or unavailable network extract: {region_key}")
+    return load(path)
+
+
+@lru_cache(maxsize=4)
 def _ranked(net):
     rows = []
     for c in net.data["crossings"]:

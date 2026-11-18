@@ -161,8 +161,99 @@ function renderLog() {
     ${SNAP.events.map((e) => `<tr><td>${local(e.at)}</td><td>${esc(e.note)}</td><td>${esc(e.from_status)} → <b>${esc(e.to_status)}</b><br><span class="muted">${esc(e.rule)}</span></td><td>${esc(e.by)}</td></tr>`).join("")}</table>`
     : '<p class="muted">No status changes yet.</p>';
 }
+let ANALYST_INIT = false;
+function initAnalyst() {
+  if (ANALYST_INIT || !NET) return;
+  ANALYST_INIT = true;
+  const opts = NET.crossings.slice(0, 20).map((c) => `<option value="${esc(c.id)}">${esc(c.id)} · ${esc(c.name)}</option>`).join("");
+  $("#analyst").innerHTML = `
+    <div class="card">
+      <b>Multi-Hazard Indirect-Cost &amp; AI Analyst</b> <span class="label">Modelled</span>
+      <div class="form-row" style="margin-top:8px">
+        <label>Scenario:
+          <select id="anMode">
+            <option value="crossing:X045">Flood closure: X045 (Tsarevo)</option>
+            <option value="crossing:X027">Flood closure: X027 (Kiten/DATEX fixture)</option>
+            <option value="event:EMSR738">Fire replay: EMSR738 (CEMS Yambol)</option>
+            ${opts ? `<optgroup label="Top crossings">${opts}</optgroup>` : ""}
+          </select>
+        </label>
+      </div>
+      <div class="form-row">
+        <label>Hours <input id="anHours" type="number" min="1" max="720" value="24" style="width:68px"></label>
+        <label>Season × <input id="anSeason" type="number" min="1" max="5" step="0.5" value="1.0" style="width:64px"></label>
+        <label>Traffic
+          <select id="anTraffic">
+            <option value="user">Unknown (require input)</option>
+            <option value="road_class_default">Road-class default (Assumed)</option>
+          </select>
+        </label>
+      </div>
+      <div class="ops">
+        <button id="anRunBtn">Run cost &amp; analyst brief</button>
+        <button id="anCapBtn">Mock Galileo CAP</button>
+      </div>
+    </div>
+    <div id="anOut"><p class="muted">Select a scenario and click "Run cost &amp; analyst brief" to compute C1–C5 with Monte Carlo P10–P90 ranges.</p></div>`;
+  $("#anRunBtn").addEventListener("click", runAnalyst);
+  $("#anCapBtn").addEventListener("click", runMockCap);
+}
+async function runAnalyst() {
+  const val = $("#anMode").value;
+  const hours = Number($("#anHours").value || 24);
+  const seasonal_multiplier = Number($("#anSeason").value || 1.0);
+  const traffic_mode = $("#anTraffic").value;
+  const payload = { hours, seasonal_multiplier, traffic_mode };
+  if (val.startsWith("event:")) { payload.event_id = val.slice(6); }
+  else { payload.crossings = [val.replace("crossing:", "")]; }
+  $("#anOut").innerHTML = '<p class="muted">Running deterministic engine and validating brief…</p>';
+  const [costRes, briefRes] = await Promise.all([
+    fetch("/v1/costs/scenario", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+    fetch("/v1/analyst/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+  ]);
+  if (!costRes.ok || !briefRes.ok) {
+    $("#anOut").innerHTML = `<div class="card">Error running scenario.</div>`;
+    return;
+  }
+  const cost = await costRes.json(), brief = await briefRes.json();
+  const hl = cost.headline, comp = cost.components;
+  const tiers = Object.values(comp.C2_access_loss.tiers);
+  $("#anOut").innerHTML = `
+    <div class="kpis">
+      <div class="kpi wide"><b>${hl.person_hours_p50 == null ? "Unknown" : fmt(hl.person_hours_p50)}</b>
+        <small>Headline person-hours P50 (P10 ${fmt(hl.person_hours_p10)} – P90 ${fmt(hl.person_hours_p90)}) <span class="label">${esc(hl.label)}</span></small></div>
+      <div class="kpi"><b>${comp.C1_detour_delay.person_hours == null ? "Unknown" : fmt(comp.C1_detour_delay.person_hours)}</b><small>C1 Detour p-h <span class="label">${esc(comp.C1_detour_delay.label)}</span></small></div>
+      <div class="kpi"><b>${fmt(comp.C2_access_loss.life_critical_people)}</b><small>C2 Access loss</small></div>
+      <div class="kpi"><b>${fmt(comp.C3_isolation.people_isolated)}</b><small>C3 Isolated</small></div>
+    </div>
+    <div class="card"><b>AI Analyst Brief</b> <span class="pill st-${brief.confidence === "high" ? "reopened" : brief.confidence === "medium" ? "suspected" : "reported"}">${esc(brief.confidence)} confidence</span>
+      <p style="margin:6px 0">${esc(brief.narrative)}</p>
+      ${(brief.priority_actions || []).map((a) => `<div class="act high"><b>${esc(a.action)}</b><br><span class="muted">${esc(a.reason)} · evidence: ${esc((a.evidence_ids || []).join(", "))}</span></div>`).join("")}
+      ${brief.data_gaps && brief.data_gaps.length ? `<div class="muted" style="margin-top:6px"><b>Data gaps (treated as unknown):</b> ${brief.data_gaps.map(esc).join(" · ")}</div>` : ""}
+    </div>
+    <h3>Service Tiers (C2 / C3)</h3>
+    <table><tr><th>Tier</th><th>Threshold</th><th>Lose access</th><th>Isolated</th></tr>
+      ${tiers.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.threshold_min} min</td><td>${t.people_losing_access == null ? "unknown" : fmt(t.people_losing_access)}</td><td>${t.people_isolated == null ? "unknown" : fmt(t.people_isolated)}</td></tr>`).join("")}
+    </table>
+    <p class="muted" style="margin-top:8px">${(cost.attribution || []).map(esc).join(" · ")}</p>`;
+}
+async function runMockCap() {
+  const val = $("#anMode").value;
+  if (val.startsWith("event:")) {
+    $("#anOut").innerHTML = '<div class="card">Select a crossing scenario to preview a crossing-level Mock Galileo EWSS CAP 1.2 alert.</div>';
+    return;
+  }
+  const cid = val.replace("crossing:", "");
+  const r = await fetch(`/v1/galileo/cap/${encodeURIComponent(cid)}`);
+  if (!r.ok) return;
+  const cap = await r.json();
+  $("#anOut").innerHTML = `<div class="card"><b>Galileo EWSS Mock CAP 1.2</b> <span class="label">Prototype only · not operational</span>
+    <p class="muted">${esc(cap.osnma_field_auth)}</p>
+    <pre class="cap">${esc(cap.cap_xml)}</pre></div>`;
+}
 function render() {
   if (!SNAP) return;
+  initAnalyst();
   renderSituation(); renderIncidents(); renderSources(); renderLog(); paintMarkers();
   $("#updated").textContent = "data " + ago(SNAP.generated_at);
 }

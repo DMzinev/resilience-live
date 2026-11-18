@@ -4,7 +4,7 @@ An area of interest is a requested area, not flooded ground (assumption W1): sus
 """
 import json
 
-from .. import http as feeds
+from .. import assumptions, http as feeds
 from ..geo import inside, iso, wkt_rings
 
 NAME = "Copernicus EMS"
@@ -30,5 +30,6 @@ async def poll(http, net, now, ctx):
             out.append({"id": f"cems-{code}", "source": NAME, "kind": "aoi", "confidence": "official", "crossings": hit,
                         "observed_at": iso(now), "valid_from": None, "valid_until": None,
                         "ref": f"https://rapidmapping.emergency.copernicus.eu/{code}",
-                        "note": f"{code} ({item.get('category', 'event')}): crossing inside the official area of interest."})
+                        "note": f"{code} ({item.get('category', 'event')}): crossing inside the official area of interest. "
+                                f"{assumptions.CEMS_ATTRIBUTION}."})
     return out, raws, []
