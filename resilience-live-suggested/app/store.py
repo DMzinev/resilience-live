@@ -1,0 +1,209 @@
+"""Persistence: SQLAlchemy 2 async Core. Postgres (asyncpg) in production, SQLite (aiosqlite) locally and in tests.
+
+Writes only on change. If the database is unreachable the service keeps running in memory and says so in /v1/health.
+"""
+import hashlib
+import json
+import logging
+import re
+from datetime import timedelta
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from sqlalchemy import (Column, Integer, MetaData, String, Table, Text, delete, insert, select, update)
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from . import config
+from .geo import iso, now
+
+log = logging.getLogger("store")
+meta = MetaData()
+raw_payloads = Table("raw_payloads", meta,
+                     Column("id", Integer, primary_key=True, autoincrement=True),
+                     Column("source", String(80), index=True), Column("url", Text),
+                     Column("sha256", String(64), index=True), Column("fetched_at", String(32), index=True),
+                     Column("body", Text))
+source_state = Table("source_state", meta,
+                     Column("source", String(80), primary_key=True), Column("signals", Text), Column("health", Text),
+                     Column("updated_at", String(32)))
+operator_actions = Table("operator_actions", meta,
+                         Column("id", Integer, primary_key=True, autoincrement=True),
+                         Column("crossing", String(16), index=True), Column("action", String(16)),
+                         Column("at", String(32)), Column("note", Text), Column("params", Text),
+                         Column("created_at", String(32)))
+incidents = Table("incidents", meta,
+                  Column("id", String(40), primary_key=True), Column("crossing", String(16), index=True),
+                  Column("status", String(16)), Column("peak", String(16)), Column("rule", Text),
+                  Column("opened_at", String(32)), Column("failed_at", String(32)), Column("closed_at", String(32)),
+                  Column("evidence", Text), Column("params", Text))
+events = Table("events", meta,
+               Column("id", Integer, primary_key=True, autoincrement=True), Column("at", String(32), index=True),
+               Column("crossing", String(16)), Column("incident", String(40)), Column("from_status", String(16)),
+               Column("to_status", String(16)), Column("rule", Text), Column("by", String(16)), Column("note", Text))
+kv = Table("kv", meta, Column("key", String(120), primary_key=True), Column("value", Text),
+           Column("updated_at", String(32)))
+
+
+def _engine_args(url):
+    """asyncpg does not accept libpq's sslmode/channel_binding query parameters: translate them."""
+    args = {"pool_pre_ping": True}
+    if url.startswith("postgresql+asyncpg://"):
+        parts = urlsplit(url)
+        query = dict(parse_qsl(parts.query))
+        ssl = query.pop("sslmode", None) or query.pop("ssl", None)
+        query.pop("channel_binding", None)
+        url = urlunsplit(parts._replace(query=urlencode(query)))
+        # statement_cache_size=0 keeps transaction-mode poolers (Supabase 6543, PgBouncer) working.
+        args["connect_args"] = {"statement_cache_size": 0} | ({"ssl": "require"} if ssl and ssl != "disable" else {})
+        args |= {"pool_size": 5, "max_overflow": 2, "pool_recycle": 1800}
+    return url, args
+
+
+def normalise(text):
+    """Payload text without the publication timestamp, so an unchanged feed is not stored again."""
+    return re.sub(r"<(\w+:)?publicationTime>[^<]*</(\w+:)?publicationTime>", "", text or "")
+
+
+class Store:
+    def __init__(self, url=None):
+        self.url, args = _engine_args(url or config.database_url())
+        self.engine = create_async_engine(self.url, **args)
+        self.ok = False
+        self.error = None
+        self._hashes = {}
+        self._kv = {}
+
+    @property
+    def kind(self):
+        return self.url.split(":", 1)[0]
+
+    async def start(self):
+        try:
+            async with self.engine.begin() as conn:
+                await conn.run_sync(meta.create_all)
+            self.ok, self.error = True, None
+        except Exception as e:  # keep serving from memory
+            self.ok, self.error = False, f"{type(e).__name__}: {str(e)[:160]}"
+            log.error("database unavailable: %s", self.error)
+
+    async def close(self):
+        await self.engine.dispose()
+
+    async def _run(self, fn):
+        if not self.ok:
+            return None
+        try:
+            async with self.engine.begin() as conn:
+                return await fn(conn)
+        except Exception as e:
+            self.error = f"{type(e).__name__}: {str(e)[:160]}"
+            log.error("database write failed: %s", self.error)
+            return None
+
+    async def save_raw(self, source, url, text):
+        digest = hashlib.sha256(normalise(text).encode("utf-8")).hexdigest()
+        if self._hashes.get(url) == digest:
+            return False
+
+        async def go(conn):
+            last = (await conn.execute(select(raw_payloads.c.sha256).where(raw_payloads.c.url == url)
+                                       .order_by(raw_payloads.c.id.desc()).limit(1))).scalar()
+            if last != digest:
+                await conn.execute(insert(raw_payloads).values(source=source, url=url, sha256=digest,
+                                                               fetched_at=iso(now()), body=text))
+            return last != digest
+        stored = await self._run(go)
+        self._hashes[url] = digest
+        return bool(stored)
+
+    async def raw(self, payload_id):
+        async def go(conn):
+            row = (await conn.execute(select(raw_payloads).where(raw_payloads.c.id == payload_id))).mappings().first()
+            return dict(row) if row else None
+        return await self._run(go)
+
+    async def raw_list(self, limit=50):
+        async def go(conn):
+            q = select(raw_payloads.c.id, raw_payloads.c.source, raw_payloads.c.url, raw_payloads.c.sha256,
+                       raw_payloads.c.fetched_at).order_by(raw_payloads.c.id.desc()).limit(limit)
+            return [dict(r) for r in (await conn.execute(q)).mappings()]
+        return await self._run(go) or []
+
+    async def prune(self):
+        cutoff = iso(now() - timedelta(days=config.RAW_RETENTION_DAYS))
+        await self._run(lambda conn: conn.execute(delete(raw_payloads).where(raw_payloads.c.fetched_at < cutoff)))
+
+    async def save_source(self, source, signals, health):
+        values = {"signals": json.dumps(signals, ensure_ascii=False), "health": json.dumps(health), "updated_at": iso(now())}
+
+        async def go(conn):
+            done = await conn.execute(update(source_state).where(source_state.c.source == source).values(**values))
+            if not done.rowcount:
+                await conn.execute(insert(source_state).values(source=source, **values))
+        await self._run(go)
+
+    async def load_sources(self):
+        async def go(conn):
+            return {r["source"]: (json.loads(r["signals"] or "[]"), json.loads(r["health"] or "{}"))
+                    for r in (await conn.execute(select(source_state))).mappings()}
+        return await self._run(go) or {}
+
+    async def add_action(self, row):
+        row = dict(row, params=json.dumps(row.get("params") or {}), created_at=iso(now()))
+        await self._run(lambda conn: conn.execute(insert(operator_actions).values(**row)))
+
+    async def load_actions(self):
+        async def go(conn):
+            rows = (await conn.execute(select(operator_actions).order_by(operator_actions.c.id))).mappings()
+            return [dict(r, params=json.loads(r["params"] or "{}")) for r in rows]
+        return await self._run(go) or []
+
+    async def save_incident(self, item):
+        values = {k: item.get(k) for k in ("crossing", "status", "peak", "rule", "opened_at", "failed_at", "closed_at")}
+        values |= {"evidence": json.dumps(item.get("evidence") or [], ensure_ascii=False),
+                   "params": json.dumps(item.get("params") or {})}
+
+        async def go(conn):
+            done = await conn.execute(update(incidents).where(incidents.c.id == item["id"]).values(**values))
+            if not done.rowcount:
+                await conn.execute(insert(incidents).values(id=item["id"], **values))
+        await self._run(go)
+
+    async def load_incidents(self, days=14):
+        cutoff = iso(now() - timedelta(days=days))
+
+        async def go(conn):
+            q = select(incidents).where((incidents.c.closed_at.is_(None)) | (incidents.c.closed_at >= cutoff))
+            return [dict(r, evidence=json.loads(r["evidence"] or "[]"), params=json.loads(r["params"] or "{}"))
+                    for r in (await conn.execute(q)).mappings()]
+        return await self._run(go) or []
+
+    async def add_event(self, row):
+        await self._run(lambda conn: conn.execute(insert(events).values(**row)))
+
+    async def load_events(self, limit=200):
+        async def go(conn):
+            q = select(events).order_by(events.c.id.desc()).limit(limit)
+            return [dict(r) for r in (await conn.execute(q)).mappings()]
+        return await self._run(go) or []
+
+    async def kv_get(self, key):
+        if key in self._kv:
+            return self._kv[key]
+
+        async def go(conn):
+            value = (await conn.execute(select(kv.c.value).where(kv.c.key == key))).scalar()
+            return json.loads(value) if value else None
+        value = await self._run(go)
+        if value is not None:
+            self._kv[key] = value
+        return value
+
+    async def kv_set(self, key, value):
+        self._kv[key] = value
+
+        async def go(conn):
+            text = json.dumps(value)
+            done = await conn.execute(update(kv).where(kv.c.key == key).values(value=text, updated_at=iso(now())))
+            if not done.rowcount:
+                await conn.execute(insert(kv).values(key=key, value=text, updated_at=iso(now())))
+        await self._run(go)

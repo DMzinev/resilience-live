@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resilience Watch Live: infrastructure failure console</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><strong>Resilience Watch</strong> <span>Live · Burgas south pilot</span></div>
+  <div class="status">
+    <span id="live" class="pill off">connecting…</span>
+    <span id="updated" class="muted"></span>
+    <button id="keyBtn" class="ghost">Operator key</button>
+  </div>
+</header>
+<main>
+  <section id="map"></section>
+  <aside>
+    <nav>
+      <button data-tab="situation" class="on">Situation</button>
+      <button data-tab="analyst">Rule-based analyst</button>
+      <button data-tab="incidents">Incidents <b id="nInc"></b></button>
+      <button data-tab="sources">Sources</button>
+      <button data-tab="log">Log</button>
+    </nav>
+    <div id="situation" class="tab on"></div>
+    <div id="analyst" class="tab"></div>
+    <div id="incidents" class="tab"></div>
+    <div id="sources" class="tab"></div>
+    <div id="log" class="tab"></div>
+    <footer class="muted">Status is set automatically from official feeds (rules F1–F5) and can be overridden by an
+      operator. Detection takes minutes to hours (feed cadence); recalculation takes milliseconds. Numbers are labelled
+      <i>Observed</i>, <i>Modelled</i> or <i>Assumed</i>. © European Union, Copernicus Emergency Management Service;
+      © OpenStreetMap contributors (ODbL). <a href="/docs" target="_blank">API</a></footer>
+  </aside>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

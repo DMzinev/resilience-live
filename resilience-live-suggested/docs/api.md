@@ -1,0 +1,42 @@
+# API v1
+
+Интерактивна документация при работещ сървър: `/docs`.
+
+| Метод и път | Предназначение |
+|---|---|
+| `GET /v1/health` | проверка на състоянието |
+| `GET /v1/network` | пътна мрежа по `?region=` (поддържа ETag) |
+| `GET /v1/situation` | текуща моментна картина |
+| `GET /v1/stream` | SSE поток от промени |
+| `GET /v1/sources` | състояние на източниците |
+| `GET /v1/incidents` | инциденти |
+| `GET /v1/signals` | сигнали (доказателства) |
+| `GET /v1/events` | журнал на събитията |
+| `GET /v1/raw`, `GET /v1/raw/{payload_id}` | архив на суровите отговори |
+| `POST /v1/reports` | доклад на оператор; изисква `X-Operator-Key` |
+| `POST /v1/scenario` | „какво ако“ за 1–20 преминавания, напр. `{"crossings":["X045"]}` |
+| `POST /v1/admin/poll/{slug}` | принудително запитване; изисква ключ |
+| `GET /v1/assumptions` | регистър на допусканията с произход |
+| `GET /v1/hazards` | живи инциденти и пакетирани реплей събития |
+| `GET /v1/hazards/{event_id}/footprint` | `HazardFootprint` (затворени ребра, обекти, пропуски) |
+| `POST /v1/costs/scenario` | разходи C1–C6 + картов слой с диапазон P10–P90 |
+| `POST /v1/analyst/explain` | валидирана справка на аналитика |
+| `GET /v1/galileo/cap/{crossing}` | макет на CAP 1.2 (неоперативен) |
+| `GET /` | конзола; `GET /robots.txt` |
+
+## Пример
+
+```bash
+curl -s -X POST http://127.0.0.1:8090/v1/scenario \
+  -H 'Content-Type: application/json' -d '{"crossings":["X045"]}'
+```
+
+При проверка с `POLLING=0` отговорът за `X045` показва 2415 откъснати и `detour_min: null` (липсват данни за трафик).
+
+## Операторски достъп
+
+```bash
+curl -X POST http://127.0.0.1:8090/v1/reports \
+  -H 'X-Operator-Key: local-key' -H 'Content-Type: application/json' \
+  -d '{...}'   # схемата е в /docs
+```

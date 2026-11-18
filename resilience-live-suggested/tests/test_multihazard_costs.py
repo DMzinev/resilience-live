@@ -1,0 +1,221 @@
+"""Unit and acceptance tests for WP1-WP4: HazardFootprint, flood/fire adapters, assumptions, and costs.py."""
+from __future__ import annotations
+
+import hashlib
+import heapq
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+from app import assumptions, costs, network
+from app.hazard_adapters import fire, flood
+from app.hazard_adapters.base import match_network_to_geometry
+
+ROOT = Path(__file__).resolve().parent.parent
+ORIGINAL_BURGAS_SOUTH_GRAPH_SHA256 = "5b0bac00535a4dd8c695b19463edce096e01c540c11683211e064f5d4d86c1d0"
+
+
+def _independent_dijkstra(net, source_nodes: list[int], closed_edges: frozenset[int]) -> dict[int, float]:
+    """Independent shortest-path computation to cross-check network/costs routing (Acceptance Test 1)."""
+    adj: list[list[tuple[int, float]]] = [[] for _ in net.nodes]
+    for ei, e in enumerate(net.edges):
+        if ei in closed_edges:
+            continue
+        adj[e["b"]].append((e["a"], e["min"]))
+        if not e["oneway"]:
+            adj[e["a"]].append((e["b"], e["min"]))
+    best = {s: 0.0 for s in source_nodes}
+    pq = [(0.0, s) for s in source_nodes]
+    heapq.heapify(pq)
+    while pq:
+        d, u = heapq.heappop(pq)
+        if d > best.get(u, math.inf):
+            continue
+        for v, w in adj[u]:
+            nd = d + w
+            if nd < best.get(v, math.inf):
+                best[v] = nd
+                heapq.heappush(pq, (nd, v))
+    return best
+
+
+def test_burgas_south_enrichment_leaves_existing_nodes_and_edges_unchanged():
+    """Item (10): Prove service-tier enrichment left original 3c04239 graph/crossings/places/hospitals byte-identical."""
+    data = json.loads((ROOT / "data" / "burgas_south.json").read_text(encoding="utf-8"))
+    keys = ("schema", "region", "bbox", "built_at", "source", "speeds_kmh", "nodes", "edges", "places", "hospitals", "crossings")
+    digest = hashlib.sha256(
+        json.dumps({k: data[k] for k in keys}, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    assert digest == ORIGINAL_BURGAS_SOUTH_GRAPH_SHA256
+    assert len(data["nodes"]) == 1854
+    assert len(data["edges"]) == 2219
+    assert len(data["crossings"]) == 74
+    assert len(data["services"]) > 0
+
+
+def test_acceptance_1_s1_bridge_closure_matches_independent_recompute_and_splits_c1_c3():
+    """Acceptance Test 1 + Item (11): Fails immediately if C1 detour and C3 isolation are summed again."""
+    net = network.load()
+    fp = flood.from_closures(net, ["X045"], event_id="S1-X045", duration_hours=24.0)
+    res = costs.evaluate(net, fp, hours=24.0, journeys=2000, occupancy=1.5)
+
+    # Strict separation: C1 and C3 must never be summed in headline
+    assert "detour_delay" in res["headline"]
+    assert "isolation_exposure" in res["headline"]
+    assert "person_hours_p50" not in res["headline"]
+    assert "assumption-sensitivity range" in res["headline"]["label"].lower()
+    assert res["headline"]["detour_delay"]["p50"] == res["components"]["C1_detour_delay"]["p50"]
+    assert res["headline"]["isolation_exposure"]["person_hours_p50"] == res["components"]["C3_isolation"]["p50"]
+    assert res["headline"]["detour_delay"]["base"] == res["components"]["C1_detour_delay"]["person_hours"]
+    assert res["headline"]["isolation_exposure"]["person_hours_base"] == res["components"]["C3_isolation"]["person_hours"]
+
+    tiers = res["components"]["C2_access_loss"]["tiers"]
+    for tier_key in ("life_critical", "essential", "community"):
+        assert tiers[tier_key]["status"] == "modelled"
+        assert tiers[tier_key]["facility_count"] > 0
+
+    t1 = tiers["life_critical"]
+    assert t1["people_isolated"] > 0
+
+    hosp_nodes = [f["node"] for f in net.data["services"] if f["tier"] == "life_critical"]
+    base = _independent_dijkstra(net, hosp_nodes, frozenset())
+    scen = _independent_dijkstra(net, hosp_nodes, fp.closed_edge_indices())
+    expected_iso = sum(p["population"] or 0 for p in net.data["places"] if p["node"] in base and p["node"] not in scen)
+    expected_lost = sum(
+        p["population"] or 0
+        for p in net.data["places"]
+        if (base.get(p["node"], math.inf) <= 30.0) and (scen.get(p["node"], math.inf) > 30.0)
+    )
+    assert t1["people_isolated"] == expected_iso
+    assert t1["people_losing_access"] == expected_lost
+
+
+def test_acceptance_2_seeded_monte_carlo_reproducible_and_symmetric_around_base():
+    net = network.load()
+    fp = flood.from_closures(net, ["X045", "X027"], event_id="S1-BOTH", duration_hours=48.0)
+    run1 = costs.evaluate(net, fp, hours=48.0, journeys=2500, occupancy=1.5, seed=42, draws=250)
+    run2 = costs.evaluate(net, fp, hours=48.0, journeys=2500, occupancy=1.5, seed=42, draws=250)
+    assert run1["headline"] == run2["headline"]
+    assert run1["components"]["C1_detour_delay"] == run2["components"]["C1_detour_delay"]
+    assert run1["components"]["C3_isolation"] == run2["components"]["C3_isolation"]
+
+    c1 = run1["components"]["C1_detour_delay"]
+    c3 = run1["components"]["C3_isolation"]
+    assert c1["p10"] < c1["p50"] < c1["p90"]
+    assert c3["people_p10"] < c3["people_p50"] < c3["people_p90"]
+    assert c3["p10"] < c3["p50"] < c3["p90"]
+    # With symmetric bands around 1.0, median P50 must stay within 5% of base point estimate
+    assert abs(c3["p50"] - c3["person_hours"]) / c3["person_hours"] < 0.05
+
+
+def test_acceptance_3_missing_inputs_reported_unknown_never_safe_or_zero():
+    net = network.load()
+    empty_fire = fire.from_geojson(net, None, event_id="missing-fire", duration_hours=None)
+    assert empty_fire.data_gaps
+    assert any("unknown" in n.lower() for n in empty_fire.notes)
+
+    empty_flood = flood.from_geojson(net, None, event_id="missing-flood", duration_hours=None)
+    assert empty_flood.data_gaps
+
+    res = costs.evaluate(net, empty_fire, hours=None, journeys=None)
+    assert res["headline"]["detour_delay"]["p50"] is None
+    assert res["headline"]["isolation_exposure"]["person_hours_p50"] is None
+
+    fp_x = flood.from_closures(net, ["X027"], duration_hours=None)
+    res_x = costs.evaluate(net, fp_x, hours=None, journeys=None)
+    assert res_x["components"]["C1_detour_delay"]["person_hours"] is None
+    assert res_x["components"]["C1_detour_delay"]["label"] == "Unknown"
+    assert res_x["data_gaps"]
+
+
+def test_acceptance_5_s2_emsr738_end_to_end_with_nsi_2021_and_cems_duration():
+    emsr_payload = json.loads((ROOT / "data" / "replay" / "emsr738_fire.json").read_text(encoding="utf-8"))
+    assert emsr_payload["duration_hours"] == 72.0
+    assert emsr_payload["p10_hours"] == 24.0
+    assert emsr_payload["p90_hours"] == 192.0
+
+    # 1) Against burgas_south.json -> honest no_overlap
+    net_bs = network.load()
+    fp_bs = fire.from_replay(net_bs, emsr_payload)
+    assert fp_bs.closed_edges == []
+    assert any("no_overlap" in n for n in fp_bs.notes)
+
+    # 2) Against Geofabrik emsr738_yambol_burgas.json -> NSI 2021 populated end-to-end S2 result
+    net_emsr = network.load_region("emsr738")
+    fp_emsr = fire.from_replay(net_emsr, emsr_payload)
+    assert len(fp_emsr.closed_edges) > 0
+    assert fp_emsr.to_dict()["has_overlap"] is True
+
+    res = costs.evaluate(net_emsr, fp_emsr, traffic_mode="road_class_default")
+    assert res["closed_edge_count"] == len(fp_emsr.closed_edges)
+    # Golyam Dervent (104) + 6 NSI-2021-matched Bolyarovo villages (448) = 552
+    assert res["components"]["C3_isolation"]["people_isolated"] == 552
+    assert res["components"]["C3_isolation"]["unknown_population_settlements"] == []
+    assert res["components"]["C4_service_outage"]["facilities_closed"] == 3
+    assert res["components"]["C5_displacement"]["population_displaced"] == 344
+    assert res["data_gaps"] == []
+
+
+def test_s1_three_road_bounds_including_rezovo():
+    net_bs = network.load()
+    target_ways = {net_bs.edges[ei]["way"] for cid in ("X045", "X027") for ei in net_bs.crossings[cid]["edges"]}
+
+    n_rez = network.load_region("burgas_south_rezovo")
+    n_4x4 = network.load_region("burgas_south_4x4_tracks")
+    n_all = network.load_region("burgas_south_all_roads")
+
+    r_upper = costs.evaluate(n_rez, closed_edges=frozenset(i for i, e in enumerate(n_rez.edges) if e["way"] in target_ways), hours=48.0, journeys=2500, occupancy=1.5)
+    r_4x4 = costs.evaluate(n_4x4, closed_edges=frozenset(i for i, e in enumerate(n_4x4.edges) if e["way"] in target_ways), hours=48.0, journeys=2500, occupancy=1.5)
+    r_lower = costs.evaluate(n_all, closed_edges=frozenset(i for i, e in enumerate(n_all.edges) if e["way"] in target_ways), hours=48.0, journeys=2500, occupancy=1.5)
+
+    assert "Rezovo" in r_upper["components"]["C3_isolation"]["disconnected_settlements"]
+    assert r_upper["components"]["C3_isolation"]["people_isolated"] == 2485
+    assert r_4x4["components"]["C3_isolation"]["people_isolated"] == 0
+    assert r_4x4["components"]["C2_access_loss"]["life_critical_people"] > 0
+    assert r_lower["components"]["C3_isolation"]["people_isolated"] == 0
+    assert r_lower["components"]["C1_detour_delay"]["max_detour_min"] < r_4x4["components"]["C1_detour_delay"]["max_detour_min"] < r_upper["components"]["C1_detour_delay"]["max_detour_min"]
+
+
+def test_exact_segment_intersection_when_no_vertex_inside_polygon():
+    fake_net = SimpleNamespace(
+        nodes=[[42.0, 27.0], [42.0, 27.10]],
+        edges=[{"a": 0, "b": 1, "road": "test", "shape": [[42.0, 27.0], [42.0, 27.10]]}],
+        crossings={},
+        data={"places": [], "hospitals": [], "services": []},
+    )
+    poly = {
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature",
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[27.01, 41.97], [27.04, 41.97], [27.04, 42.03], [27.01, 42.03], [27.01, 41.97]]],
+            },
+        }],
+    }
+    closed, _, _, _ = match_network_to_geometry(fake_net, poly, buffer_m=500.0)
+    assert len(closed) == 1 and closed[0].edge_index == 0
+
+
+def test_assumptions_report_and_c6_optional():
+    report = assumptions.assumptions_report({"seasonal_multiplier": 2.5})
+    names = {r["name"] for r in report}
+    for required in (
+        "service_tier.life_critical.threshold_min",
+        "hazard.fire.buffer_m",
+        "demand.settlement_population_source",
+        "demand.seasonal_multiplier",
+        "uncertainty.population_factor_bounds",
+        "uncertainty.monte_carlo_seed",
+    ):
+        assert required in names
+
+    net = network.load()
+    fp = flood.from_closures(net, ["X027"], duration_hours=24.0)
+    without_vot = costs.evaluate(net, fp, journeys=1000, occupancy=1.5)
+    assert without_vot["components"]["C6_economic_activity"] is None
+
+    with_vot = costs.evaluate(net, fp, journeys=1000, occupancy=1.5, value_of_time=12.0)
+    assert with_vot["components"]["C6_economic_activity"]["eur_p50"] > 0

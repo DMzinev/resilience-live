@@ -1,0 +1,61 @@
+# Backtest, Three-Bound S1 Sensitivity, and S2 Validation Report (WP6)
+
+Generated automatically by `scripts/backtest.py` from bundled replay fixtures and Geofabrik Bulgaria OSM extracts.
+All P10–P90 bands are **assumption-sensitivity ranges** from seeded Monte Carlo (non-statistical), shown alongside the unperturbed **Base** estimate.
+
+## 1. S1 Crossing Evidence & Ahtopol → Nearest Tier 1 Path (`X045` + `X027`)
+
+- **`X045` (`Road 9901 bridge near Tsarevo`):** `road=9901`, `lat=42.15725`, `lon=27.85759`, `length_m=41` (OSM way `670137442` on `III-9901`). Not in `roadworks_r02.xml` (full closures are in `roadworks_r01`); evidenced by CEMS `EMSR693` reason text (*"The main road Tsarevo - Sinemoretz is closed"*) and RIA/BNT/BTA primary reports on the destroyed III-9901 Izgrevsko dere bridge between Tsarevo and Ahtopol.
+- **`X027` (`Road 99 bridge near Kiten`):** `road=99`, `lat=42.22516`, `lon=27.77685`, `length_m=94` (OSM way `226292502` on `II-99`). Matched in archived RIA DATEX II `data/fixtures/datex_20230915_roadworks_r02.xml` (`e112dbae67649aedcb8982d3edb95e95`, `2023-09-04` to `2023-10-06`, >12 t restriction; `['X027']`).
+
+### Three-Bound S1 Headline (`X045` + `X027` closed, bbox extended to `41.97–42.52 N, 27.35–28.05 E` incl. Rezovo)
+
+| Network bound | Ahtopol → Tier 1 (before → after) | Rezovo → Tier 1 (after) | Isolated settlements (standard vehicles vs bound) | C1 detour (Base / P50, P10–P90) | C3 isolation 48 h scenario (Base / P50, P10–P90) |
+|---|---|---|---|---|---|
+| Upper bound (`unclassified`+, standard vehicles & buses) | 15.4 min (РСПБЗН Царево) → Cut off (no path) | Cut off (no path) | 2,485: Rezovo, Sinemorets, Varvara, Brodilovo, Ahtopol | 14,200 / 14,558 (10,223–17,965) | 119,280 / 120,113 (90,220–152,148) |
+| Passability-weighted (`unclassified`+ & `track` @ 10 km/h, 4x4 only) | 15.4 min (РСПБЗН Царево) → 33.6 min (РСПБЗН Царево) | 54.0 min | 0 in bound (C2 T1 lost=1,829; 2,485 remain isolated for standard buses/sedans) | 5,512 / 5,651 (3,969–6,974) | 0 / 0 (0–0) |
+| Lower bound (all drivable roads incl. `residential`/`service`/`track`) | 17.2 min (РСПБЗН Царево) → 19.1 min (РСПБЗН Царево) | 37.5 min | 0 in bound (C2 T1 lost=0; 2,485 remain isolated for standard buses/sedans) | 4,538 / 4,652 (3,267–5,741) | 0 / 0 (0–0) |
+
+## 2. S1 Duration Scenarios (Labelled Scenario, Not Reported) & Primary Sources
+
+- **2-day scenario (`48 h`):** BNT (`https://bnt.bg/news/bulgaria-39s-southern-black-sea-coast-is-recovering-from-the-flooding-320880news.html`, 7 Sept 2023 15:33) reported verbatim: *"The road from Sinemorets to Ahtopol is open. Construction of the temporary bridge between Tsarevo and Ahtopol is expected to start today, September 7. ... Within two days, metal bridge will be built on the main road between Tsarevo and Ahtopol"*.
+- **22-day scenario (`528 h`):** Official BTA / Road Infrastructure Agency bulletin (`https://www.bta.bg/bg/news/bulgaria/oficial-messages/529197-api-izgraden-e-obhoden-pat-pri-razrusheniya-ot-navodneniyata-most-na-pat-iii-99`) stated verbatim: *"...разрушения от наводненията в началото на септември мост на третокласния път III-9901 Царево – Ахтопол. Движението по него ще бъде пуснато на 27 септември т. г. до обяд. ... Трафикът ще преминава по новоизградения временен път – брод над река Изгревско дере."*
+- **Interpretation:** Light/4x4 traffic accessed interior forestry tracks earlier, while standard two-way transit over III-9901 resumed on 27 Sept (~22 days). Both durations are shown strictly as **Scenario** rows on the standard-vehicle (`unclassified+`, incl. Rezovo) bound:
+
+| Scenario (2,500 veh/day assumed, occupancy 1.5) | C1 Base | C1 P10–P90 (P50) | C3 Base (people×h) | C3 P10–P90 (P50) | Isolated (standard vehicles) |
+|---|---:|---|---:|---|---:|
+| Scenario A: 48 h (2 days; 7 Sept temporary-bridge announcement window) | 14,200 | 10,223–17,965 (14,558) | 119,280 | 90,220–152,148 (120,113) | 2,485 |
+| Scenario B: 528 h (22 days; 5 Sept collapse to 27 Sept two-way bypass opening) | 156,200 | 112,451–197,618 (160,138) | 1,312,080 | 992,422–1,673,632 (1,321,238) | 2,485 |
+
+### S1 Traffic Tornado (`1,000 / 2,500 / 5,000` veh/day assumed, standard-vehicle bound)
+
+| Traffic (veh/day) | C1 48 h Base (P10–P90) | C1 528 h Base (P10–P90) |
+|---:|---|---|
+| 1,000 | 5,680 (4,089–7,186) | 62,480 (44,981–79,047) |
+| 2,500 | 14,200 (10,223–17,965) | 156,200 (112,451–197,618) |
+| 5,000 | 28,400 (20,446–35,930) | 312,400 (224,903–395,235) |
+
+## 3. S2 Fire Scenario (`EMSR738`, CEMS-Derived 72 h Duration + NSI 2021 Bolyarovo Populations)
+
+- **Duration derived from CEMS Rapid Mapping image acquisitions (not a placeholder):**
+  - `DEL_PRODUCT` (Sentinel-2 `2024-07-18T09:05Z`, `4,846.6 ha`) → `DEL_MONIT01` (GeoEye-1 `2024-07-19T09:02Z`, `6,821.3 ha`, `24.0 h` = `P10`) → `DEL_MONIT02` (WorldView-3 `2024-07-21T09:11Z`, final `7,703.4 ha`, **`72.1 h` = active spread duration**) → `GRA_PRODUCT` (WorldView-3 `2024-07-26T08:50Z`, `7,703.4 ha`, `191.8 h` = `P90`). Context: EFFIS `#234291` started `2024-07-16T09:02Z`; Bolyarovo partial state of emergency declared `2024-07-17` (BTA). RIA DATEX II has no public July 2024 archive.
+- **Burnt-area reconciliation:** `7,709.57 ha` (`GRA_PRODUCT` polygon `area` sum) vs `7,703.4 ha` (CEMS `GRA 0` & `DEL 2` stats) vs `7,793 ha` (EFFIS `#234291`).
+- **Missing OSM village populations filled from official NSI 2021 Census PDF (`https://www.bolyarovo.bg/wp-content/uploads/2025/08/PREBROYaVANE_2021.pdf_.pdf`, matched by EKATTE + settlement name inside Bolyarovo municipality):** Voden (`11658`: `273`), Sharkovo (`83051`: `77`), Gorska Polyana (`17097`: `50`), Kraynovo (`39356`: `21`), Strandzha (`69674`: `17`), Iglika (`32264`: `10`), plus OSM `Golyam Dervent` (`104`).
+- **Against `data/burgas_south.json` (`27.35–28.00 E`):** `has_overlap = False` (`no_overlap`).
+- **End-to-end on `data/emsr738_yambol_burgas.json`:**
+  - **Closed road edges:** 18 edges (`affected_crossings`: `['X059', 'X060', 'X061']`)
+  - **C1 Detour delay:** `0` person-h (`severed_no_detour`)
+  - **C3 Isolation (`72 h` base, `24–192 h` CEMS sensitivity):** 552 people (Sharkovo, Gorska Polyana, Golyam Dervent, Kraynovo, Strandzha, Voden, Iglika); Base `39,744` people×h, Median `P50 = 50,991`, P10–P90 `28,949–84,046` (P50 > Base reflects the right-skewed `24 / 72 / 192 h` CEMS window).
+  - **C4 Service outage:** 3 facilities (Base `216` service-h, `P50 = 282`, P10–P90 `161–444`)
+  - **C5 Displacement (inside footprint + 500 m buffer):** 3 settlements (Gorska Polyana, Kraynovo, Voden) = **344 residents**, Base `1032.0` person-days (`P50 = 1324.1`, P10–P90 `751.7–2182.3`).
+  - **Data gaps:** `[]`
+
+| S2 Tier | Threshold | Mapped facilities | Open facilities | People losing access | Isolated people |
+|---|---:|---:|---:|---:|---:|
+| Life-critical | 30 min | 45 | 45 | 400 | 552 |
+| Essential | 45 min | 314 | 314 | 552 | 552 |
+| Community / economic | 60 min | 161 | 158 | 552 | 552 |
+
+## Attribution
+- © European Union, Copernicus Emergency Management Service
+- © OpenStreetMap contributors (ODbL)
