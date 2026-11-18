@@ -426,7 +426,7 @@ async def post_cost_scenario(request: Request, body: CostScenario):
             value_of_time=body.value_of_time,
         )
         res["map_overlay"] = await asyncio.to_thread(
-            _build_map_overlay, request.app.state.net, net, fp, res, mapped_crossings or body.crossings
+            _build_map_overlay, request.app.state.net, net, fp, res, body.crossings
         )
         return res
     except ValueError as err:

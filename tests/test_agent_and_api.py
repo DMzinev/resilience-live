@@ -237,8 +237,10 @@ def test_v1_endpoints_and_timing(client):
         "region": "burgas_south_rezovo", "crossings": ["X045", "X027"], "hours": 48, "journeys": 2500, "occupancy": 1.5
     })
     assert r_s1_rez.status_code == 200
-    assert r_s1_rez.json()["map_overlay"]["interim_route"]["passability"] == "4x4_tracks_only"
-    assert len(r_s1_rez.json()["map_overlay"]["interim_route"]["coords"]) >= 2
+    ir = r_s1_rez.json()["map_overlay"]["interim_route"]
+    assert ir["passability"] == "4x4_tracks_only"
+    assert ir["minutes"] == 33.6
+    assert len(ir["coords"]) >= 2
 
     r_exp = client.post("/v1/analyst/explain", json={
         "region": "emsr738", "event_id": "EMSR738", "traffic_mode": "road_class_default"
