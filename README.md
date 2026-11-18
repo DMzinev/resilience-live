@@ -89,9 +89,9 @@ Without `DATABASE_URL`, the service uses SQLite (`live.db`).
 
 ## Deploy (Render)
 
-1. In Render, choose **New → Blueprint** and pick `DMzinev/resilience-live` (`main`). `render.yaml` creates a free web service and a free Postgres in Frankfurt.
-2. **Automatic updates:** Enable **Auto-Deploy** (`After CI Checks Pass` or `On Commit`) on `DMzinev/resilience-live` (`main`). [.github/workflows/deploy.yml](.github/workflows/deploy.yml) runs `pytest` on every push to `main` (and optionally calls `RENDER_DEPLOY_HOOK` if set). Locally, `py -3 scripts/update_online.py` runs `pytest` and pushes `main` cleanly.
-3. `OPERATOR_KEY` is generated for you. Copy it from the service's **Environment** tab.
-4. The service pings itself every 10 minutes to stay awake. As a backup, add a repository variable `PUBLIC_URL`, which the `keep-alive` workflow pings.
+1. **Autonomous GitHub → Render pipeline:** Render is configured with **Auto-Deploy: After CI Checks Pass** on `DMzinev/resilience-live` (`main`). Pushing any commit runs [.github/workflows/deploy.yml](.github/workflows/deploy.yml) (`pytest tests -v`), and once CI passes Render automatically builds and updates the live service from [render.yaml](render.yaml).
+2. **One-command update:** Locally, run `py -3 scripts/update_online.py -m "describe change"` to run all tests, commit, and push `main`.
+3. **Blueprint setup:** In Render, **New → Blueprint** on `DMzinev/resilience-live` (`main`) provisions the free Python web service and Postgres DB in Frankfurt (`OPERATOR_KEY` is generated in **Environment**).
+4. **Keep-alive:** The service pings `RENDER_EXTERNAL_URL/v1/health` every 10 minutes, and [.github/workflows/keepalive.yml](.github/workflows/keepalive.yml) pings `${{ vars.PUBLIC_URL }}/v1/health` every 14 minutes when repository variable `PUBLIC_URL` is set.
 
 Render's free Postgres expires 30 days after it is created. If the database is unavailable, the service keeps running in memory.
