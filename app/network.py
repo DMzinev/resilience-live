@@ -12,6 +12,9 @@ from pathlib import Path
 DATA = Path(__file__).resolve().parent.parent / "data" / "burgas_south.json"
 NETWORKS = {
     "burgas_south": DATA,
+    "burgas_south_rezovo": DATA.parent / "burgas_south_rezovo.json",
+    "burgas_south_4x4_tracks": DATA.parent / "burgas_south_4x4_tracks.json",
+    "burgas_south_all_roads": DATA.parent / "burgas_south_all_roads.json",
     "emsr738": DATA.parent / "emsr738_yambol_burgas.json",
 }
 REGIONAL_HOSPITAL = "УМБАЛ Бургас"

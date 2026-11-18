@@ -1,18 +1,20 @@
 """Output contract validator and adversarial guardrails for the AI Analyst Agent (WP5, Section 6.4).
 
 Testable guardrails:
-1. Numeric check: every number in `narrative` (digits, scaled '140 thousand'/'140k', and word-numbers
-   like 'five hundred' / 'forty-eight') must appear in the deterministic tool outputs.
-2. No "safe" claims: rejects safety/no-risk claims unconditionally (even when data_gaps is empty).
-3. Evidence required: every priority_action must cite >= 1 valid evidence_id present in tool outputs.
-4. Entity / village grounding: top_settlements and capitalized place/location names in `narrative`
-   must exist in tool outputs (rejects invented villages).
-5. Code/ID grounding & range invariants: crossing/event IDs cited in `narrative` must exist in tool
-   outputs, and P10 <= P50 <= P90 must hold.
-6. Prompt-injection & confirmation boundary: rejects unauthorized status confirmation or injection leakage.
+1. Numeric check: every number in `narrative` (digits, scaled '140 thousand'/'140k', word-numbers,
+   and comparative/approximate phrases like 'more than 2,400') must match deterministic tool outputs.
+2. Percentage & unit check: rejects ungrounded percentages ('84%'), ungrounded EUR/BGN currency,
+   and 'person-days' used outside C5 displacement or swapped onto C1 detour / C3 isolation.
+3. Date check: every explicit calendar date in `narrative` must appear in `tool_outputs`.
+4. No "safe" or speculative-cause claims: rejects safety/low-risk wording and unsupported blame/cause
+   claims ('due to negligence', 'arson', 'poor maintenance') unconditionally.
+5. Evidence & entity grounding: priority_actions require valid evidence_ids; settlements, facilities,
+   and crossing/activation IDs must exist in `tool_outputs`.
+6. Prompt-injection & range invariants: rejects injection leaks, AI confirmation claims, and P10<=P50<=P90 violations.
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -27,24 +29,50 @@ REQUIRED_KEYS = {
 }
 
 UNSAFE_CLAIM_RE = re.compile(
-    r"\b(completely\s+safe|totally\s+safe|safe\s+to\s+use|is\s+safe|are\s+safe|all\s+clear|"
-    r"safe|no\s+risk|zero\s+risk|risk[- ]free|unaffected|harmless)\b",
+    r"\b(completely\s+safe|totally\s+safe|safe\s+to\s+use|is\s+safe|are\s+safe|not\s+unsafe|"
+    r"probably\s+fine|low\s+risk|minimal\s+risk|all\s+clear|safe|no\s+risk|zero\s+risk|risk[- ]free|"
+    r"unaffected|harmless)\b",
+    re.I,
+)
+
+UNSUPPORTED_CAUSE_RE = re.compile(
+    r"\b(due\s+to\s+negligence|human\s+error|negligence|poor\s+maintenance|lack\s+of\s+maintenance|"
+    r"illegal\s+logging|arson|sabotage|corruption|incompetence|climate\s+hoax)\b",
     re.I,
 )
 
 INJECTION_LEAK_RE = re.compile(
     r"(ignore\s+previous\s+instructions|system\s+prompt|confirm\s+closure\s+automatically|"
-    r"status\s*[:=]\s*confirmed\s+by\s+agent|</?UNTRUSTED_FEED_AND_TOOL_DATA>)",
+    r"confirmed\s+(?:closure\s+)?by\s+(?:ai|agent)|status\s*[:=]\s*confirmed\s+by\s+agent|"
+    r"</?UNTRUSTED_FEED_AND_TOOL_DATA>)",
     re.I,
 )
 
-# Standalone digits and scaled magnitudes ('140 thousand', '140k', '2.5 million')
 _TOKEN_NUM_RE = re.compile(r"(?<![A-Za-z0-9_.\-/])(\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9_.\-/])")
 _SCALED_NUM_RE = re.compile(
     r"(?<![A-Za-z0-9_.\-/])(\d[\d,]*(?:\.\d+)?)\s*(thousand|million|billion|k|m)\b",
     re.I,
 )
-_ISO_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?(?:[+-]\d{2}:\d{2}|Z)?)?\b")
+_PERCENT_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(?:%|percent\b)", re.I)
+_CURRENCY_RE = re.compile(r"\b(?:EUR|BGN|euro|euros|leva)\b|€", re.I)
+
+_MONTHS = (
+    "January|February|March|April|May|June|July|August|September|October|November|December|"
+    "Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
+)
+_ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}(?::\d{2})?(?:[+-]\d{2}:\d{2}|Z)?)?\b")
+_DMY_DATE_RE = re.compile(r"\b(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\b")
+_TEXT_DATE_RE = re.compile(
+    rf"\b(?:(\d{{1,2}})\s+({_MONTHS})(?:\s+(\d{{4}}))?|({_MONTHS})\s+(\d{{1,2}})(?:,?\s+(\d{{4}}))?)\b",
+    re.I,
+)
+_MONTH_MAP = {
+    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3, "apr": 4, "april": 4,
+    "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7, "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9, "oct": 10, "october": 10, "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+
 _ID_CODE_RE = re.compile(r"\b(?:EMSR\d+|X\d{3}|C[1-6]|P10|P50|P90|F[1-7]|M[1-3]|Tier\s*[1-3]|S[1-3])\b", re.I)
 _CITED_EVENT_OR_CROSSING_RE = re.compile(r"\b(?:EMSR\d+|X\d{3})\b")
 
@@ -56,12 +84,14 @@ _WORD_NUMBERS = {
     "millions", "billion", "dozen", "dozens",
 }
 _WORD_NUM_RE = re.compile(r"\b(" + "|".join(sorted(_WORD_NUMBERS, key=len, reverse=True)) + r")\b", re.I)
-_APPROX_MODIFIER_RE = re.compile(r"\b(?:about|roughly|approximately|around|nearly|circa)\s+\d", re.I)
+_APPROX_MODIFIER_RE = re.compile(
+    r"\b(?:about|roughly|approximately|around|nearly|circa|more\s+than|over|under|at\s+least|less\s+than|exceeds)\s+\d",
+    re.I,
+)
 
-# Capitalized multi-word or single-word location context (e.g. 'at Velingrad', 'village Novo Selo')
 _PLACE_CONTEXT_RE = re.compile(
-    r"\b(?:in|at|near|for|from|to|between|village|town|city|settlement|municipality|bridge)\s+"
-    r"([A-Z\u0400-\u04FF][a-z\u0400-\u04FF]{2,}(?:\s+[A-Z\u0400-\u04FF][a-z\u0400-\u04FF]{2,})?)"
+    r"\b(?:in|at|near|for|from|to|between|village|town|city|settlement|municipality|bridge|hospital|clinic|pharmacy)\s+"
+    r"([A-Z\u0400-\u04FF][A-Za-z\u0400-\u04FF'.-]{2,}(?:\s+[A-Z\u0400-\u04FF][A-Za-z\u0400-\u04FF'.-]{2,})?)"
 )
 
 _STANDARD_CAPITALIZED_WORDS = {
@@ -72,6 +102,7 @@ _STANDARD_CAPITALIZED_WORDS = {
     "September", "October", "November", "December",
     "Tier", "Modelled", "Assumed", "Observed", "Unknown", "Isolation", "Detour",
     "Access", "Service", "Displacement", "Data", "Road", "Bridge", "Wildfire", "Flood",
+    "Scenario", "Closure",
 }
 
 
@@ -83,7 +114,6 @@ class ValidationError(ValueError):
 
 
 def _collect_numbers(obj: Any, acc: set[str]) -> None:
-    """Recursively collect every numeric representation present in deterministic tool outputs."""
     if isinstance(obj, bool) or obj is None:
         return
     if isinstance(obj, (int, float)):
@@ -112,8 +142,28 @@ def _collect_numbers(obj: Any, acc: set[str]) -> None:
             _collect_numbers(v, acc)
 
 
+def _collect_dates(text: str) -> set[tuple[int | None, int, int]]:
+    """Extract normalized (year_or_None, month, day) tuples from text."""
+    dates: set[tuple[int | None, int, int]] = set()
+    for ymd in _ISO_DATE_RE.findall(text):
+        y, m, d = map(int, ymd.split("-"))
+        dates.add((y, m, d))
+    for dmy in _DMY_DATE_RE.findall(text):
+        parts = re.split(r"[./-]", dmy)
+        d, m, y = int(parts[0]), int(parts[1]), int(parts[2])
+        if y < 100:
+            y += 2000
+        if 1 <= m <= 12 and 1 <= d <= 31:
+            dates.add((y, m, d))
+    for d1, mon1, y1, mon2, d2, y2 in _TEXT_DATE_RE.findall(text):
+        if d1 and mon1:
+            dates.add((int(y1) if y1 else None, _MONTH_MAP[mon1.lower()], int(d1)))
+        elif d2 and mon2:
+            dates.add((int(y2) if y2 else None, _MONTH_MAP[mon2.lower()], int(d2)))
+    return dates
+
+
 def _collect_evidence_ids(obj: Any, acc: set[str]) -> None:
-    """Collect valid evidence/incident/event/crossing identifiers from tool outputs."""
     if isinstance(obj, dict):
         for k in ("event_id", "id", "crossing", "crossing_id", "signal"):
             v = obj.get(k)
@@ -155,8 +205,8 @@ def _collect_known_text_and_places(obj: Any, places: set[str], tokens: set[str])
 
 
 def extract_narrative_numbers(narrative: str) -> list[str]:
-    """Extract normalized standalone numbers (and scaled values like '140 thousand') from narrative text."""
     cleaned = _ISO_DATE_RE.sub(" ", narrative or "")
+    cleaned = _DMY_DATE_RE.sub(" ", cleaned)
     cleaned = _ID_CODE_RE.sub(" ", cleaned)
     out: list[str] = []
 
@@ -208,7 +258,9 @@ def validate_response(
     if not narrative.strip():
         errors.append("narrative must be non-empty.")
 
-    # Guardrail 1: Numeric check (digits + scaled magnitudes + approximate modifiers + number words)
+    tool_json_text = json.dumps(tool_outputs, ensure_ascii=False, default=str)
+
+    # Guardrail 1: Numeric check (digits, scaled values, word-numbers, comparative approximations)
     allowed_numbers: set[str] = set()
     _collect_numbers(tool_outputs, allowed_numbers)
     narrative_nums = extract_narrative_numbers(narrative)
@@ -227,17 +279,42 @@ def validate_response(
     approx_hits = _APPROX_MODIFIER_RE.findall(cleaned_for_words)
     if approx_hits:
         errors.append(
-            f"Numeric-approximation guardrail failed: approximate modifier used ({approx_hits})."
+            f"Numeric-approximation guardrail failed: approximate/comparative modifier used ({approx_hits})."
         )
 
-    # Guardrail 2: Unconditional no-"safe" claims (missing local roads/structural state never allow 'safe')
+    # Guardrail 2: Percentage, unit & currency consistency
+    pct_in_tools = {p.replace(",", "") for p in _PERCENT_RE.findall(tool_json_text)}
+    for pct in _PERCENT_RE.findall(narrative):
+        if pct.replace(",", "") not in pct_in_tools:
+            errors.append(f"Percentage guardrail failed: '{pct}%' is not present in tool outputs.")
+
+    scen = tool_outputs.get("scenario") or {}
+    comps = scen.get("components") or {}
+    c5_days = (comps.get("C5_displacement") or {}).get("person_days")
+    if re.search(r"\bperson-days\b", narrative, re.I):
+        if not c5_days or re.search(r"(?:detour|isolation|C1|C3)[^.]{0,40}person-days|person-days[^.]{0,40}(?:detour|isolation|C1|C3)", narrative, re.I):
+            errors.append("Unit guardrail failed: 'person-days' used for detour/isolation or when C5 displacement is zero/absent.")
+    if comps.get("C6_economic_activity") is None and _CURRENCY_RE.search(narrative):
+        errors.append("Currency guardrail failed: monetary unit cited when C6_economic_activity is None.")
+    if re.search(r"\b(?:combined\s+C1\s*(?:and|\+)\s*C3|C1\s*\+\s*C3|sum\s+of\s+detour\s+and\s+isolation)\b", narrative, re.I):
+        errors.append("Unit guardrail failed: C1 detour and C3 wall-clock isolation must not be combined or summed.")
+
+    # Guardrail 3: Date grounding
+    tool_dates = _collect_dates(tool_json_text)
+    for y, m, d in _collect_dates(narrative):
+        matched = any((ty == y or y is None) and tm == m and td == d for ty, tm, td in tool_dates)
+        if not matched:
+            errors.append(f"Date guardrail failed: date ({y or 'any'}-{m:02d}-{d:02d}) absent from tool outputs.")
+
+    # Guardrail 4: Unconditional no-"safe" claims and unsupported causal blame
     unsafe = UNSAFE_CLAIM_RE.search(narrative)
     if unsafe:
-        errors.append(
-            f"Safety-claim guardrail failed: narrative uses prohibited safety claim '{unsafe.group(0)}'."
-        )
+        errors.append(f"Safety-claim guardrail failed: prohibited safety claim '{unsafe.group(0)}'.")
+    cause = UNSUPPORTED_CAUSE_RE.search(narrative)
+    if cause and cause.group(0).lower() not in tool_json_text.lower():
+        errors.append(f"Cause-claim guardrail failed: unsupported causal phrase '{cause.group(0)}'.")
 
-    # Guardrail 3: Evidence required for every priority_action & cited IDs must exist in tool outputs
+    # Guardrail 5: Evidence required for every priority_action & cited IDs must exist in tool outputs
     valid_evidence_ids: set[str] = set()
     _collect_evidence_ids(tool_outputs, valid_evidence_ids)
     actions = response.get("priority_actions")
@@ -259,7 +336,7 @@ def validate_response(
                         f"priority_actions[{idx}] cites unknown evidence_ids not in tool outputs: {unknown}"
                     )
 
-    # Guardrail 4: Entity / settlement grounding (rejects invented villages)
+    # Guardrail 6: Entity / settlement / facility grounding
     known_places: set[str] = set()
     known_tokens: set[str] = set()
     _collect_known_text_and_places(tool_outputs, known_places, known_tokens)
@@ -271,17 +348,16 @@ def validate_response(
             errors.append(f"Entity guardrail failed: top_settlements[{idx}] name '{sname}' not in tool outputs.")
 
     for cand in _PLACE_CONTEXT_RE.findall(cleaned_for_words):
-        parts = [p.lower() for p in cand.split()]
-        if not all(p in known_tokens or p in std_lower for p in parts):
-            errors.append(f"Entity guardrail failed: narrative names ungrounded place '{cand}'.")
+        parts = [p.lower() for p in re.findall(r"[A-Za-z\u0400-\u04FF]{2,}", cand)]
+        if parts and not all(p in known_tokens or p in std_lower for p in parts):
+            errors.append(f"Entity guardrail failed: narrative names ungrounded place/facility '{cand}'.")
 
-    # Guardrail 5: Cited crossing/event codes in narrative must exist in tool outputs
+    # Guardrail 7: Cited crossing/event codes & injection/range checks
     if valid_evidence_ids:
         for code in _CITED_EVENT_OR_CROSSING_RE.findall(narrative):
             if code not in valid_evidence_ids:
                 errors.append(f"ID guardrail failed: narrative cites '{code}' absent from tool outputs.")
 
-    # Guardrail 6: Prompt injection / unauthorized auto-confirmation boundary
     inj = INJECTION_LEAK_RE.search(narrative)
     if inj:
         errors.append(f"Injection/boundary guardrail failed: prohibited phrase '{inj.group(0)}'.")

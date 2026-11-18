@@ -1,9 +1,12 @@
 """Build or enrich bundled road & service-tier network JSONs from a local Geofabrik OSM PBF.
 
 Usage (requires `osmium` via `uv run --with osmium python scripts/build_from_pbf.py ...`):
-  1. Enrich data/burgas_south.json with Tier 1/2/3 OSM services (preserving existing nodes/edges/crossings).
-  2. Build data/emsr738_yambol_burgas.json covering EMSR738 (Gorska Polyana / Bolyarovo / Elhovo / Burgas).
-  3. Build data/burgas_south_all_roads.json including tracks and local roads for Question 7 sensitivity.
+  1. Enrich data/burgas_south.json with Tier 1/2/3 OSM services ONLY (preserving existing nodes/edges/crossings/places/hospitals).
+  2. Build data/burgas_south_rezovo.json (unclassified+ roads, bbox extended to include Rezovo).
+  3. Build data/burgas_south_4x4_tracks.json (unclassified+ plus track=10 km/h passability-weighted variant, incl. Rezovo).
+  4. Build data/burgas_south_all_roads.json (all drivable roads incl. residential/service/track, incl. Rezovo).
+  5. Build data/emsr738_yambol_burgas.json covering EMSR738 + Burgas, filling missing Bolyarovo village
+     populations from NSI 2021 Census (bolyarovo.bg PREBROYaVANE_2021.pdf_.pdf, matched by EKATTE/name).
 
 Data (c) OpenStreetMap contributors (ODbL), extracted from Geofabrik bulgaria-latest.osm.pbf.
 """
@@ -33,6 +36,10 @@ BASE_SPEED_KMH: dict[str, int] = {
     "tertiary_link": 30,
 }
 
+TRACK_4X4_SPEED_KMH: dict[str, int] = BASE_SPEED_KMH | {
+    "track": 10,  # 4x4 / emergency off-road passability only; impassable to tourist buses & standard sedans
+}
+
 LOCAL_TRACK_SPEED_KMH: dict[str, int] = BASE_SPEED_KMH | {
     "residential": 25,
     "living_street": 15,
@@ -41,7 +48,54 @@ LOCAL_TRACK_SPEED_KMH: dict[str, int] = BASE_SPEED_KMH | {
 }
 
 BURGAS_BBOX = (42.0, 27.35, 42.52, 28.0)
-YAMBOL_BURGAS_BBOX = (41.90, 26.68, 42.54, 28.02)
+BURGAS_REZOVO_BBOX = (41.97, 27.35, 42.52, 28.05)
+YAMBOL_BURGAS_BBOX = (41.90, 26.68, 42.54, 28.05)
+
+# Official NSI 2021 Census figures for Bolyarovo Municipality (JAM03), matched from:
+# https://www.bolyarovo.bg/wp-content/uploads/2025/08/PREBROYaVANE_2021.pdf_.pdf
+BOLYAROVO_NSI_2021_URL = "https://www.bolyarovo.bg/wp-content/uploads/2025/08/PREBROYaVANE_2021.pdf_.pdf"
+BOLYAROVO_NSI_2021: dict[str, tuple[str, int]] = {
+    "болярово": ("05284", 1029),
+    "bolyarovo": ("05284", 1029),
+    "воден": ("11658", 273),
+    "voden": ("11658", 273),
+    "вълчи извор": ("12588", 25),
+    "valchi izvor": ("12588", 25),
+    "голямо крушево": ("15881", 149),
+    "golyamo krushevo": ("15881", 149),
+    "горска поляна": ("17097", 50),
+    "gorska polyana": ("17097", 50),
+    "денница": ("20657", 35),
+    "denitsa": ("20657", 35),
+    "дъбово": ("24356", 19),
+    "dabovo": ("24356", 19),
+    "златиница": ("31019", 19),
+    "zlatinitsa": ("31019", 19),
+    "иглика": ("32264", 10),
+    "iglika": ("32264", 10),
+    "камен връх": ("35756", 24),
+    "kamen vrah": ("35756", 24),
+    "крайново": ("39356", 21),
+    "kraynovo": ("39356", 21),
+    "малко шарково": ("46704", 190),
+    "malko sharkovo": ("46704", 190),
+    "мамарчево": ("46958", 325),
+    "mamarchevo": ("46958", 325),
+    "оман": ("53504", 54),
+    "oman": ("53504", 54),
+    "попово": ("57652", 229),
+    "popovo": ("57652", 229),
+    "ружица": ("63272", 92),
+    "ruzhitsa": ("63272", 92),
+    "ситово": ("66679", 70),
+    "sitovo": ("66679", 70),
+    "стефан караджово": ("69208", 410),
+    "stefan karadzhovo": ("69208", 410),
+    "странджа": ("69674", 17),
+    "strandzha": ("69674", 17),
+    "шарково": ("83051", 77),
+    "sharkovo": ("83051", 77),
+}
 
 
 def km(a: tuple[float, float] | list[float], b: tuple[float, float] | list[float]) -> float:
@@ -128,8 +182,6 @@ def extract_bbox_from_pbf(
     bboxes: list[tuple[float, float, float, float]],
     allowed_highways: set[str],
 ) -> dict[str, Any]:
-    """Single-pass extraction with C++ Entity+Key filters? No: pass 1 gets tagged items + all needed way node refs;
-    wait: with_locations() in FileProcessor resolves all way node locations in C++ automatically."""
     s_min = min(b[0] for b in bboxes)
     w_min = min(b[1] for b in bboxes)
     n_max = max(b[2] for b in bboxes)
@@ -160,8 +212,10 @@ def extract_bbox_from_pbf(
                 pop = tags.get("population", "")
                 places.append({
                     "name": tags.get("name:en") or tags.get("name") or "Unnamed",
+                    "name_bg": tags.get("name:bg") or tags.get("name") or "",
                     "kind": tags["place"],
                     "population": int(pop) if str(pop).isdigit() else None,
+                    "population_source": "OSM population tag" if str(pop).isdigit() else None,
                     "lat": round(lat, 5),
                     "lon": round(lon, 5),
                 })
@@ -195,7 +249,6 @@ def extract_bbox_from_pbf(
                 if any_in and len(pts) >= 2:
                     ways.append({"id": obj.id, "tags": tags, "pts": pts})
             else:
-                # Way-mapped facility or place centroid
                 svc = classify_service(tags)
                 if svc or tags.get("amenity") == "hospital":
                     valid_pts = [(nd.location.lat, nd.location.lon) for nd in obj.nodes if nd.location.valid()]
@@ -221,11 +274,28 @@ def extract_bbox_from_pbf(
     return {"ways": ways, "places": places, "hospitals": hospitals, "services": services}
 
 
+def _apply_nsi_2021_bolyarovo(place: dict[str, Any]) -> dict[str, Any]:
+    """Fill missing OSM population for Bolyarovo municipality settlements from official NSI 2021 census."""
+    out = dict(place)
+    bg_key = str(out.pop("name_bg", "")).strip().lower()
+    en_key = str(out.get("name") or "").strip().lower()
+    # Restrict match to Bolyarovo municipality footprint (41.95..42.26 N, 26.70..27.08 E) to prevent name collisions
+    if out["population"] is None and 41.95 <= out["lat"] <= 42.26 and 26.70 <= out["lon"] <= 27.08:
+        hit = BOLYAROVO_NSI_2021.get(bg_key) or BOLYAROVO_NSI_2021.get(en_key)
+        if hit:
+            ekatte, pop = hit
+            out["population"] = pop
+            out["population_source"] = f"NSI 2021 Census (EKATTE {ekatte}, {BOLYAROVO_NSI_2021_URL})"
+    return out
+
+
 def build_network_dict(
     extracted: dict[str, Any],
     bbox: tuple[float, float, float, float],
     speeds_kmh: dict[str, int],
     region: str,
+    *,
+    apply_nsi_bolyarovo: bool = False,
 ) -> dict[str, Any]:
     s, w, n, e = bbox
     ways = [
@@ -277,7 +347,11 @@ def build_network_dict(
                 start, length, shape = i, 0.0, [pts[i]]
 
     main = largest_component(len(nodes), edges)
-    main_coords = [(n_idx, nodes[n_idx][0], nodes[n_idx][1]) for n_idx in main]
+    classified_nodes = {
+        idx for e in edges if e.get("highway") in BASE_SPEED_KMH for idx in (e["a"], e["b"])
+    } & set(main)
+    snap_pool = classified_nodes if classified_nodes else set(main)
+    main_coords = [(n_idx, nodes[n_idx][0], nodes[n_idx][1]) for n_idx in snap_pool]
 
     def snap(lat: float, lon: float) -> tuple[int, float]:
         best_idx = min(main_coords, key=lambda item: (item[1] - lat) ** 2 + ((item[2] - lon) * 0.743) ** 2)[0]
@@ -286,8 +360,9 @@ def build_network_dict(
     places = []
     for p in extracted["places"]:
         if s <= p["lat"] <= n and w <= p["lon"] <= e:
-            nd, d = snap(p["lat"], p["lon"])
-            places.append(p | {"node": nd, "snap_km": d})
+            row = _apply_nsi_2021_bolyarovo(p) if apply_nsi_bolyarovo else {k: v for k, v in p.items() if k != "name_bg"}
+            nd, d = snap(row["lat"], row["lon"])
+            places.append(row | {"node": nd, "snap_km": d})
 
     hospitals = []
     for h in extracted["hospitals"]:
@@ -323,7 +398,6 @@ def build_network_dict(
 
 
 def enrich_existing_services(existing_path: Path, extracted: dict[str, Any]) -> int:
-    """Attach Tier 1/2/3 OSM services onto existing burgas_south.json without altering nodes/edges/crossings/places/hospitals."""
     data = json.loads(existing_path.read_text(encoding="utf-8"))
     s, w, n, e = data["bbox"]
     nodes = data["nodes"]
@@ -356,46 +430,31 @@ def main():
     args = parser.parse_args()
 
     t0 = time.monotonic()
-    extracted = extract_bbox_from_pbf(args.pbf, [BURGAS_BBOX, YAMBOL_BURGAS_BBOX], set(LOCAL_TRACK_SPEED_KMH.keys()))
-    print(
-        f"Extracted in {time.monotonic() - t0:.2f}s: {len(extracted['ways'])} ways, "
-        f"{len(extracted['places'])} places, {len(extracted['services'])} services"
+    extracted = extract_bbox_from_pbf(
+        args.pbf,
+        [BURGAS_REZOVO_BBOX, YAMBOL_BURGAS_BBOX],
+        set(LOCAL_TRACK_SPEED_KMH.keys()),
     )
+    print(f"Extracted in {time.monotonic() - t0:.2f}s: {len(extracted['ways'])} ways, {len(extracted['places'])} places")
 
-    # 1) Enrich existing data/burgas_south.json with Tier 1-3 services only
-    bs_path = args.data_dir / "burgas_south.json"
-    n_svc = enrich_existing_services(bs_path, extracted)
-    print(f"Enriched {bs_path} with {n_svc} Tier 1/2/3 services.")
+    n_svc = enrich_existing_services(args.data_dir / "burgas_south.json", extracted)
+    print(f"Enriched data/burgas_south.json with {n_svc} services.")
 
-    # 2) Build EMSR738 Yambol-Burgas extract (unclassified and above)
-    emsr_net = build_network_dict(
-        extracted,
-        YAMBOL_BURGAS_BBOX,
-        BASE_SPEED_KMH,
-        "Yambol-Bolyarovo-Burgas southeast corridor, Bulgaria (EMSR738 + Burgas)",
-    )
-    emsr_path = args.data_dir / "emsr738_yambol_burgas.json"
-    emsr_path.write_text(json.dumps(emsr_net, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    print(
-        f"Wrote {emsr_path} ({emsr_path.stat().st_size / 1e6:.2f} MB): "
-        f"{len(emsr_net['nodes'])} nodes, {len(emsr_net['edges'])} edges, "
-        f"{len(emsr_net['places'])} places, {len(emsr_net['services'])} services"
-    )
-
-    # 3) Build Burgas south including tracks & local roads for Question 7 sensitivity
-    bs_all = build_network_dict(
-        extracted,
-        BURGAS_BBOX,
-        LOCAL_TRACK_SPEED_KMH,
-        "Burgas south coast, Bulgaria (all drivable roads incl. residential/service/track)",
-    )
-    bs_all_path = args.data_dir / "burgas_south_all_roads.json"
-    bs_all_path.write_text(json.dumps(bs_all, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    print(
-        f"Wrote {bs_all_path} ({bs_all_path.stat().st_size / 1e6:.2f} MB): "
-        f"{len(bs_all['nodes'])} nodes, {len(bs_all['edges'])} edges, "
-        f"{len(bs_all['places'])} places, {len(bs_all['services'])} services"
-    )
+    specs = [
+        ("burgas_south_rezovo.json", BURGAS_REZOVO_BBOX, BASE_SPEED_KMH,
+         "Burgas south coast incl. Rezovo (unclassified+ standard-vehicle roads)", False),
+        ("burgas_south_4x4_tracks.json", BURGAS_REZOVO_BBOX, TRACK_4X4_SPEED_KMH,
+         "Burgas south coast incl. Rezovo (unclassified+ plus 4x4 tracks at 10 km/h)", False),
+        ("burgas_south_all_roads.json", BURGAS_REZOVO_BBOX, LOCAL_TRACK_SPEED_KMH,
+         "Burgas south coast incl. Rezovo (all drivable roads incl. residential/service/track)", False),
+        ("emsr738_yambol_burgas.json", YAMBOL_BURGAS_BBOX, BASE_SPEED_KMH,
+         "Yambol-Bolyarovo-Burgas southeast corridor, Bulgaria (EMSR738 + NSI 2021 Bolyarovo populations)", True),
+    ]
+    for fname, bbox, speeds, region, use_nsi in specs:
+        net = build_network_dict(extracted, bbox, speeds, region, apply_nsi_bolyarovo=use_nsi)
+        out = args.data_dir / fname
+        out.write_text(json.dumps(net, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        print(f"Wrote {out} ({out.stat().st_size / 1e6:.2f} MB): {len(net['nodes'])} nodes, {len(net['edges'])} edges, {len(net['places'])} places")
 
 
 if __name__ == "__main__":

@@ -84,11 +84,11 @@ ROAD_CLASS_DEFAULT_TRAFFIC: dict[str, int] = {
 # ---------------------------------------------------------------------------
 MONTE_CARLO_DRAWS = 250
 MONTE_CARLO_SEED = 42
-DURATION_FACTOR_BOUNDS = (0.75, 1.35)     # Team assumption when explicit P10/P90 duration bounds are absent
-POPULATION_FACTOR_BOUNDS = (0.85, 1.25)   # Team assumption for census lag / unregistered coastal presence
-TRAFFIC_FACTOR_BOUNDS = (0.75, 1.25)      # Team assumption: +/-25% daily traffic uncertainty
-SPEED_FACTOR_BOUNDS = (0.85, 1.15)        # Team assumption: +/-15% effective speed / detour-time uncertainty
-OCCUPANCY_JITTER_BOUNDS = (0.85, 1.15)    # Team assumption: +/-15% occupancy uncertainty, clamped to [1.0, 5.0]
+DURATION_FACTOR_BOUNDS = (0.75, 1.25)     # Symmetric +-25% team band when explicit P10/P90 bounds are absent
+POPULATION_FACTOR_BOUNDS = (0.80, 1.20)   # Symmetric +-20% team band for census lag / seasonal presence
+TRAFFIC_FACTOR_BOUNDS = (0.75, 1.25)      # Symmetric +-25% team band around daily traffic volume
+SPEED_FACTOR_BOUNDS = (0.85, 1.15)        # Symmetric +-15% team band for effective speed / detour time
+OCCUPANCY_JITTER_BOUNDS = (0.85, 1.15)    # Symmetric +-15% team band for vehicle occupancy, clamped to [1.0, 5.0]
 
 # ---------------------------------------------------------------------------
 # Standard attribution strings (Appendix A, rule 7)

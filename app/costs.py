@@ -373,22 +373,30 @@ def evaluate(
         "affected_crossings": list(footprint.affected_crossings),
         "headline": {
             "detour_delay": {
+                "base": round(c1_ph) if c1_ph is not None else None,
                 "p10": c1_range["p10"],
                 "p50": c1_range["p50"],
                 "p90": c1_range["p90"],
                 "unit": "person-hours (active detour travel time)",
                 "status": c1_status,
+                "range_kind": "assumption-sensitivity range (seeded Monte Carlo P10-P90, non-statistical)",
             },
             "isolation_exposure": {
+                "people_base": c3_people,
                 "people_p10": c3_pop_range["p10"],
                 "people_p50": c3_pop_range["p50"],
                 "people_p90": c3_pop_range["p90"],
+                "person_hours_base": c3_ph,
                 "person_hours_p10": c3_ph_range["p10"],
                 "person_hours_p50": c3_ph_range["p50"],
                 "person_hours_p90": c3_ph_range["p90"],
                 "unit": "people x hours (wall-clock isolation exposure, includes nights; reported separately from C1)",
+                "range_kind": "assumption-sensitivity range (seeded Monte Carlo P10-P90, non-statistical)",
             },
-            "label": "Modelled (split C1 detour vs C3 isolation, Monte Carlo P10-P90)" if not data_gaps else "Partial (see data_gaps)",
+            "label": (
+                "Assumption-sensitivity range (split C1 detour vs C3 isolation, seeded Monte Carlo, non-statistical)"
+                if not data_gaps else "Partial assumption-sensitivity range (see data_gaps)"
+            ),
         },
         "components": {
             "C1_detour_delay": {
