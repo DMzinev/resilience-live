@@ -43,7 +43,7 @@ Detection depends on the publishers and takes minutes to hours. Recalculation ta
 | Method and path | Purpose |
 |---|---|
 | `GET /v1/health` | health check |
-| `GET /v1/network` | road network (supports ETag) |
+| `GET /v1/network` | road network by `?region=` (supports ETag) |
 | `GET /v1/situation` | current snapshot |
 | `GET /v1/stream` | server-sent events (SSE) |
 | `GET /v1/sources` | source status |
@@ -57,21 +57,21 @@ Detection depends on the publishers and takes minutes to hours. Recalculation ta
 | `GET /v1/assumptions` | registry of all assumed constants and provenance |
 | `GET /v1/hazards` | live incidents and bundled multi-hazard replay events |
 | `GET /v1/hazards/{event_id}/footprint` | `HazardFootprint` (closed edges, facilities, gaps) |
-| `POST /v1/costs/scenario` | C1–C6 indirect-cost engine with Monte Carlo P10–P90 |
-| `POST /v1/analyst/explain` | validated AI analyst brief grounded in tool outputs |
+| `POST /v1/costs/scenario` | C1–C6 indirect-cost engine + map overlay with P10–P90 sensitivity range |
+| `POST /v1/analyst/explain` | validated rule-based analyst brief grounded in tool outputs |
 | `GET /v1/galileo/cap/{crossing}` | mock CAP 1.2 alert prototype for Galileo EWSS (non-operational) |
 
-## Multi-hazard engine, analyst agent, and limitations
+## Multi-hazard engine, rule-based analyst, and limitations
 
 - **Canonical repository:** `DMzinev/resilience-live` (FastAPI + pytest + `/v1/` routes) is the active canonical codebase; `DimMiz1/resilience-watch` was the earlier stdlib/unittest prototype.
 - **`app/assumptions.py`**: holds every assumed threshold, buffer (`300 m` flood, `500 m` fire), demand multiplier, road-class traffic fallback, and Monte Carlo seed/draw count with provenance status, returned by `assumptions_report()`.
 - **`app/hazard_adapters/`** (`base.py`, `flood.py`, `fire.py`): normalises closure-based floods, GeoJSON flood polygons, and wildfire burnt-area polygons (`data/replay/emsr738_fire.json` from CEMS `EMSR738`) into `HazardFootprint` with exact 2D segment-segment intersection and local equirectangular degree-to-metre padding. Missing inputs are reported as `unknown`; non-overlapping footprints report `no_overlap`.
-- **`app/costs.py`**: computes `C1` detour delay (person-hours), `C2` service-tier access loss, `C3` wall-clock isolation (`people × hours`, reported separately from `C1` and never summed with it), `C4` service outage, `C5` displacement, and optional `C6` EUR valuation with seeded Monte Carlo `P10`/`P50`/`P90` ranges varying duration, population factor, speed factor, traffic, and occupancy.
+- **`app/costs.py`**: computes `C1` detour delay (person-hours), `C2` service-tier access loss, `C3` wall-clock isolation (`people × hours`, reported separately from `C1` and never summed with it), `C4` service outage, `C5` displacement, and optional `C6` EUR valuation with seeded Monte Carlo `P10`/`P50`/`P90` assumption-sensitivity ranges varying duration, population factor, speed factor, traffic, and occupancy.
 - **Bundled OSM extracts (from Geofabrik `bulgaria-latest.osm.pbf` via `scripts/build_from_pbf.py`):**
   - `data/burgas_south.json`: `unclassified` and above roads (original `1,854` nodes / `2,219` edges / `74` crossings unchanged) + `397` Tier 1/2/3 OSM services.
   - `data/burgas_south_rezovo.json`, `data/burgas_south_4x4_tracks.json`, `data/burgas_south_all_roads.json`: extended south/east to include Rezovo (`41.97–42.52 N, 27.35–28.05 E`) for the three-bound S1 road-completeness comparison (standard vehicles `2,485` isolated vs 4x4 tracks `@ 10 km/h` vs all drivable roads).
   - `data/emsr738_yambol_burgas.json`: Yambol–Bolyarovo–Burgas extract (`2,794` nodes, `3,280` edges, `517` Tier 1/2/3 services) running `EMSR738` end-to-end with `72 h` (`24–192 h`) duration from CEMS monitoring acquisitions and official NSI 2021 Bolyarovo census village populations (`bolyarovo.bg PREBROYaVANE_2021.pdf`).
-- **`app/agent/`** (`tools.py`, `validator.py`, `analyst.py`): deterministic tool contract, `<UNTRUSTED_FEED_AND_TOOL_DATA>` prompt isolation, and adversarial guardrail validator (rejects ungrounded digits/scaled numbers/word-numbers/comparative approximations, unsupported percentages/units/dates/causes, ungrounded village/facility names, unconditional safety claims, unknown `evidence_ids`, inverted P10–P90 ranges, and injection leaks). Live Gemini calls (`ANALYST_LLM_ENABLED=1`, `GEMINI_API_KEY`) are off by default; tested via `httpx` transport mocks when no `GEMINI_API_KEY` is set.
+- **`app/agent/`** (`tools.py`, `validator.py`, `analyst.py`): deterministic **Rule-based analyst** tool contract and adversarial guardrail validator (rejects ungrounded digits/scaled numbers/word-numbers/comparative approximations, unsupported percentages/units/dates/causes, ungrounded village/facility names, unconditional safety claims, unknown `evidence_ids`, inverted P10–P90 ranges, and injection leaks). The demo runs strictly deterministically without any live LLM API calls.
 - **`app/galileo.py`**: design prototype generating non-operational mock CAP 1.2 payloads for Galileo EWSS (`status=Test`).
 - **`scripts/backtest.py` & `docs/backtest.md`**: three-bound S1 Tsarevo flood backtest, `2 day / 22 day` duration scenarios with primary BNT/BTA sources, `1,000/2,500/5,000` veh/day tornado, and `EMSR738` CEMS/EFFIS validation.
 - **License & Attribution:** MIT ([LICENSE](LICENSE)). © European Union, Copernicus Emergency Management Service; © OpenStreetMap contributors (ODbL).

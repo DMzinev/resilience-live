@@ -1,9 +1,11 @@
 """HTTP API v1 and the operator console. Run: uvicorn app.main:app"""
 import asyncio
 import hashlib
+import heapq
 import hmac
 import json
 import logging
+import math
 import time
 from contextlib import asynccontextmanager
 from typing import Optional
@@ -36,6 +38,7 @@ async def lifespan(app):
     app.state.engine, app.state.net, app.state.store = engine, net, store
     app.state.started = time.time()
     app.state.network = await asyncio.to_thread(_network_payload, net)
+    app.state.networks = {"burgas_south": app.state.network}
     engine.start()
     yield
     await engine.stop()
@@ -91,8 +94,15 @@ async def health(request: Request):
 
 
 @app.get("/v1/network")
-async def get_network(request: Request, if_none_match: Optional[str] = Header(None)):
-    text, etag = request.app.state.network
+async def get_network(request: Request, region: str = "burgas_south", if_none_match: Optional[str] = Header(None)):
+    cache = request.app.state.networks
+    if region not in cache:
+        try:
+            net = network.load_region(region)
+        except ValueError as err:
+            raise HTTPException(404, str(err))
+        cache[region] = await asyncio.to_thread(_network_payload, net)
+    text, etag = cache[region]
     if if_none_match == etag:
         return Response(status_code=304)
     return Response(text, media_type="application/json", headers={"ETag": etag, "Cache-Control": "public, max-age=300"})
@@ -215,7 +225,7 @@ class CostScenario(BaseModel):
     region: str = "burgas_south"
     crossings: Optional[list[str]] = None
     event_id: Optional[str] = None
-    hours: Optional[float] = 24
+    hours: Optional[float] = None
     journeys: Optional[float] = None
     occupancy: Optional[float] = None
     traffic_mode: str = "user"
@@ -224,12 +234,144 @@ class CostScenario(BaseModel):
     buffer_m: Optional[float] = None
 
 
+def _map_crossings_by_way(base_net: network.Network, target_net: network.Network, crossing_ids: list[str]) -> list[str]:
+    """Map burgas_south crossing IDs onto any extended/track network via shared OSM way IDs."""
+    if target_net is base_net:
+        return crossing_ids
+    target_ways = set()
+    for cid in crossing_ids:
+        if cid not in base_net.crossings:
+            raise ValueError(f"Unknown crossing id: {cid}")
+        for ei in base_net.crossings[cid]["edges"]:
+            target_ways.add(base_net.edges[ei]["way"])
+    mapped = [
+        c["id"] for c in target_net.data["crossings"]
+        if any(target_net.edges[ei]["way"] in target_ways for ei in c["edges"])
+    ]
+    return mapped or crossing_ids
+
+
+def _trace_tier1_polyline(net: network.Network, place_name: str, closed: frozenset[int]) -> tuple[float | None, str | None, list[list[float]]]:
+    place = next((p for p in net.data["places"] if p["name"] == place_name), None)
+    if not place:
+        return None, None, []
+    services = net.data.get("services") or []
+    t1 = {f["node"]: f["name"] for f in services if f["tier"] == "life_critical"}
+    if not t1:
+        t1 = {h["node"]: h["name"] for h in net.data.get("hospitals", [])}
+    best = {place["node"]: 0.0}
+    prev: dict[int, tuple[int, int]] = {}
+    pq = [(0.0, place["node"])]
+    while pq:
+        d, u = heapq.heappop(pq)
+        if u in t1:
+            seq: list[tuple[int, int]] = []
+            cur = u
+            while cur in prev:
+                p_nd, ei = prev[cur]
+                seq.append((p_nd, ei))
+                cur = p_nd
+            seq.reverse()
+            coords: list[list[float]] = []
+            for p_nd, ei in seq:
+                e = net.edges[ei]
+                shp = list(e.get("shape") or [net.nodes[e["a"]], net.nodes[e["b"]]])
+                if net.nodes[p_nd] != shp[0] and e["b"] == p_nd:
+                    shp.reverse()
+                coords.extend(shp[1:] if coords else shp)
+            return round(d, 1), t1[u], coords
+        if d > best.get(u, math.inf):
+            continue
+        for v, ei in net.forward[u]:
+            if ei in closed:
+                continue
+            nd = d + net.edges[ei]["min"]
+            if nd < best.get(v, math.inf):
+                best[v] = nd
+                prev[v] = (u, ei)
+                heapq.heappush(pq, (nd, v))
+    return None, None, []
+
+
+def _build_map_overlay(base_net: network.Network, net: network.Network, fp, res: dict, crossings: list[str] | None) -> dict:
+    closed_edge_shapes = []
+    for ref in fp.closed_edges:
+        e = net.edges[ref.edge_index]
+        closed_edge_shapes.append({
+            "edge": ref.edge_index,
+            "road": ref.road,
+            "shape": e.get("shape") or [net.nodes[e["a"]], net.nodes[e["b"]]],
+        })
+    closed_crossings = [
+        {k: net.crossings[cid][k] for k in ("id", "name", "road", "lat", "lon")}
+        for cid in fp.affected_crossings if cid in net.crossings
+    ]
+    closed_facilities = [
+        {"name": f.get("name"), "kind": f.get("kind"), "tier": f.get("tier"), "lat": f["lat"], "lon": f["lon"]}
+        for f in fp.closed_facilities
+    ]
+    iso_names = set(res["components"]["C3_isolation"]["disconnected_settlements"])
+    disp_names = set(res["components"]["C5_displacement"]["places"])
+    affected_places = []
+    for p in net.data["places"]:
+        if p["name"] in iso_names or p["name"] in disp_names:
+            affected_places.append({
+                "name": p["name"],
+                "population": p.get("population"),
+                "lat": p["lat"],
+                "lon": p["lon"],
+                "status": "isolated" if p["name"] in iso_names else "in_footprint",
+            })
+
+    interim_route = None
+    if fp.hazard == "flood" and crossings:
+        mins, target_name, coords = _trace_tier1_polyline(net, "Ahtopol", fp.closed_edge_indices())
+        if coords:
+            interim_route = {
+                "from": "Ahtopol",
+                "to": target_name,
+                "minutes": mins,
+                "passability": "open_in_selected_bound",
+                "label": f"Detour route from Ahtopol to {target_name} ({mins} min)",
+                "coords": coords,
+            }
+        else:
+            # Show the 4x4 forestry track interim route when standard roads are severed
+            try:
+                net_4x4 = network.load_region("burgas_south_4x4_tracks")
+                c4 = _map_crossings_by_way(base_net, net_4x4, crossings)
+                m4, t4, coords4 = _trace_tier1_polyline(net_4x4, "Ahtopol", net_4x4.closed_edges(c4))
+                if coords4:
+                    interim_route = {
+                        "from": "Ahtopol",
+                        "to": t4,
+                        "minutes": m4,
+                        "passability": "4x4_tracks_only",
+                        "label": f"Interim 4x4 forestry track bypass from Ahtopol to {t4} ({m4} min; impassable to standard buses/sedans)",
+                        "coords": coords4,
+                    }
+            except ValueError:
+                pass
+
+    return {
+        "burnt_geojson": fp.geometry if fp.hazard == "fire" else None,
+        "closed_edges": closed_edge_shapes,
+        "closed_crossings": closed_crossings,
+        "closed_facilities": closed_facilities,
+        "affected_places": affected_places,
+        "interim_route": interim_route,
+    }
+
+
 def _resolve_net_and_footprint(request: Request, region: str, crossings: list[str] | None,
                                event_id: str | None, hours: float | None, buffer_m: float | None):
-    net = request.app.state.net if region == "burgas_south" else network.load_region(region)
+    base_net = request.app.state.net
+    net = base_net if region == "burgas_south" else network.load_region(region)
     if crossings:
-        fp = flood_adapter.from_closures(net, crossings, event_id=",".join(crossings), duration_hours=hours)
-        return net, fp
+        mapped = _map_crossings_by_way(base_net, net, crossings)
+        eff_hours = hours if hours is not None else 24.0
+        fp = flood_adapter.from_closures(net, mapped, event_id=",".join(crossings), duration_hours=eff_hours)
+        return net, fp, mapped
     if event_id:
         if event_id.upper().startswith("EMSR"):
             path = agent_tools.REPLAY_DIR / f"{event_id.lower()}_fire.json"
@@ -237,10 +379,10 @@ def _resolve_net_and_footprint(request: Request, region: str, crossings: list[st
                 raise ValueError(f"Unknown replay event_id: {event_id}")
             payload = json.loads(path.read_text(encoding="utf-8"))
             fp = fire_adapter.from_replay(net, payload, buffer_m=buffer_m)
-            return net, fp
+            return net, fp, None
         fp_dict = agent_tools.get_footprint(event_id, engine=_engine(request), net=net, hours=hours, buffer_m=buffer_m)
         fp = flood_adapter.from_closures(net, fp_dict.get("affected_crossings") or [], event_id=event_id, duration_hours=hours)
-        return net, fp
+        return net, fp, None
     raise ValueError("Provide either 'crossings' or 'event_id'.")
 
 
@@ -275,26 +417,34 @@ async def get_hazard_footprint(request: Request, event_id: str, region: str = "b
 async def post_cost_scenario(request: Request, body: CostScenario):
     """Multi-hazard indirect-cost model (C1-C6, service tiers, seasonal demand, Monte Carlo P10-P90)."""
     try:
-        net, fp = _resolve_net_and_footprint(request, body.region, body.crossings, body.event_id, body.hours, body.buffer_m)
-        return await asyncio.to_thread(
+        net, fp, mapped_crossings = _resolve_net_and_footprint(
+            request, body.region, body.crossings, body.event_id, body.hours, body.buffer_m
+        )
+        res = await asyncio.to_thread(
             costs.evaluate, net, fp, hours=body.hours, journeys=body.journeys, occupancy=body.occupancy,
             traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
             value_of_time=body.value_of_time,
         )
+        res["map_overlay"] = await asyncio.to_thread(
+            _build_map_overlay, request.app.state.net, net, fp, res, mapped_crossings or body.crossings
+        )
+        return res
     except ValueError as err:
         raise HTTPException(422, str(err))
 
 
 @app.post("/v1/analyst/explain")
 async def post_analyst_explain(request: Request, body: CostScenario):
-    """AI Analyst Agent briefing grounded strictly in deterministic tool outputs."""
+    """Rule-based analyst briefing grounded strictly in deterministic tool outputs."""
     try:
-        net = request.app.state.net if body.region == "burgas_south" else network.load_region(body.region)
+        base_net = request.app.state.net
+        net = base_net if body.region == "burgas_south" else network.load_region(body.region)
+        mapped = _map_crossings_by_way(base_net, net, body.crossings) if body.crossings else None
         return await asyncio.to_thread(
             analyst.explain_scenario,
             net=net,
             engine=_engine(request),
-            crossings=body.crossings,
+            crossings=mapped,
             event_id=body.event_id,
             hours=body.hours,
             journeys=body.journeys,

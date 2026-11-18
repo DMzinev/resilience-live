@@ -225,6 +225,20 @@ def test_v1_endpoints_and_timing(client):
     assert b2["closed_edge_count"] > 0
     assert b2["components"]["C3_isolation"]["people_isolated"] == 552
     assert b2["components"]["C4_service_outage"]["facilities_closed"] == 3
+    assert b2["map_overlay"]["burnt_geojson"] is not None
+    assert len(b2["map_overlay"]["closed_edges"]) == b2["closed_edge_count"]
+    assert len(b2["map_overlay"]["closed_facilities"]) == 3
+    assert len(b2["map_overlay"]["affected_places"]) >= 7
+
+    r_net_emsr = client.get("/v1/network?region=emsr738")
+    assert r_net_emsr.status_code == 200 and r_net_emsr.json()["crossings"]
+
+    r_s1_rez = client.post("/v1/costs/scenario", json={
+        "region": "burgas_south_rezovo", "crossings": ["X045", "X027"], "hours": 48, "journeys": 2500, "occupancy": 1.5
+    })
+    assert r_s1_rez.status_code == 200
+    assert r_s1_rez.json()["map_overlay"]["interim_route"]["passability"] == "4x4_tracks_only"
+    assert len(r_s1_rez.json()["map_overlay"]["interim_route"]["coords"]) >= 2
 
     r_exp = client.post("/v1/analyst/explain", json={
         "region": "emsr738", "event_id": "EMSR738", "traffic_mode": "road_class_default"

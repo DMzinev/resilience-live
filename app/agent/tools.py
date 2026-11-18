@@ -164,6 +164,7 @@ def run_scenario(
     scen_h, scen_origin, scen_via = net.tree(hospitals, eff_edges)
     hosp_names = {h["node"]: h["name"] for h in net.data["hospitals"]}
 
+    eff_hours = float(cost_out["assumptions"].get("duration_hours") or 0)
     top_settlements: list[dict[str, Any]] = []
     for p in net.data["places"]:
         tb = base_h.get(p["node"])
@@ -174,7 +175,7 @@ def run_scenario(
                 "name": p["name"],
                 "population": pop,
                 "status": "isolated",
-                "hours": round(hours or 0, 1),
+                "hours": round(eff_hours, 1),
                 "hospital_before_min": round(tb, 1),
                 "hospital_after_min": None,
                 "delta_min": None,
@@ -184,7 +185,7 @@ def run_scenario(
                 "name": p["name"],
                 "population": pop,
                 "status": "detour",
-                "hours": round(hours or 0, 1),
+                "hours": round(eff_hours, 1),
                 "hospital_before_min": round(tb, 1),
                 "hospital_after_min": round(ts, 1),
                 "delta_min": round(ts - tb, 1),
