@@ -59,6 +59,7 @@ Detection depends on the publishers and takes minutes to hours. Recalculation ta
 | `GET /v1/hazards/{event_id}/footprint` | `HazardFootprint` (closed edges, facilities, gaps) |
 | `POST /v1/costs/scenario` | C1–C6 indirect-cost engine + map overlay with P10–P90 sensitivity range |
 | `POST /v1/analyst/explain` | validated rule-based analyst brief grounded in tool outputs |
+| `GET /v1/priority` | precomputed hybrid-F repair order by `?region=` (e.g. `gabrovo`) |
 | `GET /v1/galileo/cap/{crossing}` | mock CAP 1.2 alert prototype for Galileo EWSS (non-operational) |
 
 ## Multi-hazard engine, rule-based analyst, and limitations
@@ -74,6 +75,7 @@ Detection depends on the publishers and takes minutes to hours. Recalculation ta
 - **`app/agent/`** (`tools.py`, `validator.py`, `analyst.py`): deterministic **Rule-based analyst** tool contract and adversarial guardrail validator (rejects ungrounded digits/scaled numbers/word-numbers/comparative approximations, unsupported percentages/units/dates/causes, ungrounded village/facility names, unconditional safety claims, unknown `evidence_ids`, inverted P10–P90 ranges, and injection leaks). The demo runs strictly deterministically without any live LLM API calls.
 - **`app/galileo.py`**: design prototype generating non-operational mock CAP 1.2 payloads for Galileo EWSS (`status=Test`).
 - **`scripts/backtest.py` & `docs/backtest.md`**: three-bound S1 Tsarevo flood backtest, `2 day / 22 day` duration scenarios with primary BNT/BTA sources, `1,000/2,500/5,000` veh/day tornado, and `EMSR738` CEMS/EFFIS validation.
+- **Gabrovo repair-order extension (`Repair order` tab, `GET /v1/priority?region=gabrovo`):** integrates `data/gabrovo.json` (`12,424` nodes, `376` crossings), Space Syntax NACH (`scripts/nach.py`), JRC/EFAS RP100 modelled flood scenario (`data/replay/gabrovo_flood_rp100.json`), and hybrid score `F = (0.4·B + 0.4·C + 0.2·A) / effort` repair ordering (`scripts/repair_priority.py`, optional offline deps in `scripts/requirements-gabrovo.txt`). Full Bulgarian user guide & methodology: [docs/README.bg.md](docs/README.bg.md), [docs/gabrovo-nach-repair.md](docs/gabrovo-nach-repair.md), [docs/glossary.md](docs/glossary.md).
 - **License & Attribution:** MIT ([LICENSE](LICENSE)). © European Union, Copernicus Emergency Management Service; © OpenStreetMap contributors (ODbL).
 
 ## Run locally

@@ -5,6 +5,7 @@ All numbers are produced here via network.py, costs.py, assumptions.py, and haza
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -14,14 +15,30 @@ from ..hazard_adapters import fire, flood
 from ..hazard_adapters.base import DurationEstimate, EdgeRef, HazardFootprint
 
 REPLAY_DIR = config.ROOT / "data" / "replay"
+_REPLAY_FIRE_CACHE: dict[tuple[int, int, int, str | None, str, float | None], HazardFootprint] = {}
+_REPLAY_FIRE_LOCK = threading.Lock()
+
+
+def load_replay_fire(net, event_id: str, buffer_m: float | None = None) -> HazardFootprint | None:
+    """Load and spatially match a replay fire footprint once per (network, event, buffer)."""
+    key_id = event_id.lower()
+    eff_buf = None if buffer_m is None else float(buffer_m)
+    key = (id(net), len(net.nodes), len(net.edges), net.data.get("region"), key_id, eff_buf)
+    with _REPLAY_FIRE_LOCK:
+        cached = _REPLAY_FIRE_CACHE.get(key)
+        if cached is not None:
+            return cached
+        path = REPLAY_DIR / f"{key_id}_fire.json"
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        fp = fire.from_replay(net, payload, buffer_m=eff_buf)
+        _REPLAY_FIRE_CACHE[key] = fp
+        return fp
 
 
 def _load_replay_fire(net, event_id: str) -> HazardFootprint | None:
-    path = REPLAY_DIR / f"{event_id.lower()}_fire.json"
-    if not path.exists():
-        return None
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    return fire.from_replay(net, payload)
+    return load_replay_fire(net, event_id)
 
 
 def list_hazards(
@@ -109,11 +126,8 @@ def get_footprint(
                 )
                 return fp.to_dict()
 
-    replay_fp = _load_replay_fire(net, event_id)
+    replay_fp = load_replay_fire(net, event_id, buffer_m=buffer_m)
     if replay_fp is not None:
-        if buffer_m is not None:
-            payload = json.loads((REPLAY_DIR / f"{event_id.lower()}_fire.json").read_text(encoding="utf-8"))
-            replay_fp = fire.from_replay(net, payload, buffer_m=buffer_m)
         return replay_fp.to_dict()
 
     raise ValueError(f"Unknown event_id: {event_id}")

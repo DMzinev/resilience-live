@@ -6,6 +6,7 @@ import hmac
 import json
 import logging
 import math
+import threading
 import time
 from contextlib import asynccontextmanager
 from typing import Optional
@@ -30,6 +31,8 @@ HEARTBEAT_S = 15
 
 @asynccontextmanager
 async def lifespan(app):
+    with _COST_SCENARIO_LOCK:
+        _COST_SCENARIO_CACHE.clear()
     net = network.load()
     store = Store()
     await store.start()
@@ -106,6 +109,19 @@ async def get_network(request: Request, region: str = "burgas_south", if_none_ma
     if if_none_match == etag:
         return Response(status_code=304)
     return Response(text, media_type="application/json", headers={"ETag": etag, "Cache-Control": "public, max-age=300"})
+
+
+@app.get("/v1/priority")
+async def get_priority(region: str = "gabrovo"):
+    """Repair prioritisation (hybrid F) precomputed by scripts/repair_priority.py for one region.
+
+    Static, offline result of a MODELLED scenario: it is not part of the live feeds."""
+    if region not in network.NETWORKS:
+        raise HTTPException(404, f"Unknown region '{region}'.")
+    path = config.ROOT / "data" / f"{region}_priority.json"
+    if not path.is_file():
+        raise HTTPException(404, f"No repair prioritisation for '{region}': run scripts/repair_priority.py --region {region}.")
+    return FileResponse(path, media_type="application/json", headers={"Cache-Control": "public, max-age=300"})
 
 
 @app.get("/v1/situation")
@@ -363,9 +379,12 @@ def _build_map_overlay(base_net: network.Network, net: network.Network, fp, res:
     }
 
 
-def _resolve_net_and_footprint(request: Request, region: str, crossings: list[str] | None,
+_COST_SCENARIO_CACHE: dict[tuple, dict] = {}
+_COST_SCENARIO_LOCK = threading.Lock()
+
+
+def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: str, crossings: list[str] | None,
                                event_id: str | None, hours: float | None, buffer_m: float | None):
-    base_net = request.app.state.net
     net = base_net if region == "burgas_south" else network.load_region(region)
     if crossings:
         mapped = _map_crossings_by_way(base_net, net, crossings)
@@ -374,16 +393,52 @@ def _resolve_net_and_footprint(request: Request, region: str, crossings: list[st
         return net, fp, mapped
     if event_id:
         if event_id.upper().startswith("EMSR"):
-            path = agent_tools.REPLAY_DIR / f"{event_id.lower()}_fire.json"
-            if not path.exists():
+            fp = agent_tools.load_replay_fire(net, event_id, buffer_m=buffer_m)
+            if fp is None:
                 raise ValueError(f"Unknown replay event_id: {event_id}")
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            fp = fire_adapter.from_replay(net, payload, buffer_m=buffer_m)
             return net, fp, None
-        fp_dict = agent_tools.get_footprint(event_id, engine=_engine(request), net=net, hours=hours, buffer_m=buffer_m)
+        fp_dict = agent_tools.get_footprint(event_id, engine=eng, net=net, hours=hours, buffer_m=buffer_m)
         fp = flood_adapter.from_closures(net, fp_dict.get("affected_crossings") or [], event_id=event_id, duration_hours=hours)
         return net, fp, None
     raise ValueError("Provide either 'crossings' or 'event_id'.")
+
+
+def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostScenario) -> dict:
+    is_replay = bool(body.event_id and body.event_id.upper().startswith("EMSR"))
+    eng_ver = eng.version if (not body.crossings and not is_replay) else 0
+    cache_key = (
+        id(base_net),
+        eng_ver,
+        body.region,
+        tuple(body.crossings) if body.crossings else None,
+        body.event_id,
+        body.hours,
+        body.journeys,
+        body.occupancy,
+        body.traffic_mode,
+        body.seasonal_multiplier,
+        body.value_of_time,
+        body.buffer_m,
+    )
+    with _COST_SCENARIO_LOCK:
+        cached = _COST_SCENARIO_CACHE.get(cache_key)
+    if cached is not None:
+        return dict(cached)
+
+    net, fp, _ = _resolve_net_and_footprint(
+        base_net, eng, body.region, body.crossings, body.event_id, body.hours, body.buffer_m
+    )
+    res = costs.evaluate(
+        net, fp, hours=body.hours, journeys=body.journeys, occupancy=body.occupancy,
+        traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
+        value_of_time=body.value_of_time,
+    )
+    res["map_overlay"] = _build_map_overlay(base_net, net, fp, res, body.crossings)
+    with _COST_SCENARIO_LOCK:
+        if len(_COST_SCENARIO_CACHE) >= 32:
+            _COST_SCENARIO_CACHE.clear()
+        _COST_SCENARIO_CACHE[cache_key] = res
+    return dict(res)
 
 
 @app.get("/v1/assumptions")
@@ -417,18 +472,7 @@ async def get_hazard_footprint(request: Request, event_id: str, region: str = "b
 async def post_cost_scenario(request: Request, body: CostScenario):
     """Multi-hazard indirect-cost model (C1-C6, service tiers, seasonal demand, Monte Carlo P10-P90)."""
     try:
-        net, fp, mapped_crossings = _resolve_net_and_footprint(
-            request, body.region, body.crossings, body.event_id, body.hours, body.buffer_m
-        )
-        res = await asyncio.to_thread(
-            costs.evaluate, net, fp, hours=body.hours, journeys=body.journeys, occupancy=body.occupancy,
-            traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
-            value_of_time=body.value_of_time,
-        )
-        res["map_overlay"] = await asyncio.to_thread(
-            _build_map_overlay, request.app.state.net, net, fp, res, body.crossings
-        )
-        return res
+        return await asyncio.to_thread(_compute_cost_scenario, request.app.state.net, _engine(request), body)
     except ValueError as err:
         raise HTTPException(422, str(err))
 

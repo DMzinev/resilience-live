@@ -15,10 +15,11 @@ from typing import Any, Callable
 
 import httpx
 
-from .. import assumptions
+from .. import assumptions, network
 from . import tools, validator
 
 _CACHE: dict[str, dict[str, Any]] = {}
+_INPUT_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _TAG_ESCAPE_RE = re.compile(r"</?(?:UNTRUSTED_FEED_AND_TOOL_DATA|system|assistant|user)[^>]*>", re.I)
 
 
@@ -185,19 +186,43 @@ def explain_scenario(
     use_cache: bool = True,
 ) -> dict[str, Any]:
     """Run deterministic tools, optionally call an LLM explainer, and enforce all guardrails."""
+    eff_net = net or (engine.net if engine else None) or network.load()
+    llm_enabled = os.environ.get("ANALYST_LLM_ENABLED", "0").strip().lower() in ("1", "true", "yes")
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    is_replay = bool(event_id and event_id.upper().startswith("EMSR"))
+    eng_ver = engine.version if (engine is not None and not crossings and not is_replay) else 0
+    input_key = (
+        id(eff_net),
+        eng_ver,
+        tuple(crossings) if crossings else None,
+        event_id,
+        hours,
+        journeys,
+        occupancy,
+        traffic_mode,
+        seasonal_multiplier,
+        value_of_time,
+        bool(llm_enabled and api_key),
+    )
+    if use_cache and llm_fn is None and input_key in _INPUT_CACHE:
+        return dict(_INPUT_CACHE[input_key])
+
     fp_dict = None
     fp_obj = None
     if event_id and not crossings:
-        fp_dict = tools.get_footprint(event_id, engine=engine, net=net, hours=hours)
-        if event_id.upper().startswith("EMSR"):
-            fp_obj = tools._load_replay_fire(net or engine.net, event_id)
+        if is_replay:
+            fp_obj = tools.load_replay_fire(eff_net or network.load(), event_id)
+            if fp_obj is None:
+                raise ValueError(f"Unknown event_id: {event_id}")
+            fp_dict = fp_obj.to_dict()
         else:
+            fp_dict = tools.get_footprint(event_id, engine=engine, net=net, hours=hours)
             from ..hazard_adapters import flood
             cids = fp_dict.get("affected_crossings") or []
-            fp_obj = flood.from_closures(net or engine.net, cids, event_id=event_id, duration_hours=hours)
+            fp_obj = flood.from_closures(eff_net, cids, event_id=event_id, duration_hours=hours)
 
     scen = tools.run_scenario(
-        net=net or (engine.net if engine else None),
+        net=eff_net,
         crossings=crossings,
         footprint=fp_obj,
         hours=hours,
@@ -208,7 +233,7 @@ def explain_scenario(
         value_of_time=value_of_time,
     )
     hazards = tools.list_hazards(engine=engine, net=net)
-    ranked = tools.rank_crossings(hazard=scen["hazard"], top_n=5, net=net or (engine.net if engine else None))
+    ranked = tools.rank_crossings(hazard=scen["hazard"], top_n=5, net=eff_net)
 
     tool_outputs = {
         "scenario": scen,
@@ -246,8 +271,6 @@ def explain_scenario(
         parsed["mode"] = "llm_validated"
         return parsed
 
-    llm_enabled = os.environ.get("ANALYST_LLM_ENABLED", "0").strip().lower() in ("1", "true", "yes")
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if llm_enabled and api_key:
         try:
             parsed = _call_gemini(prompt, api_key)
@@ -256,6 +279,7 @@ def explain_scenario(
             parsed["attribution"] = scen.get("attribution")
             if use_cache:
                 _CACHE[cache_key] = parsed
+                _INPUT_CACHE[input_key] = parsed
             return parsed
         except Exception as exc:
             result = _deterministic_brief(tool_outputs)
@@ -266,4 +290,5 @@ def explain_scenario(
     validator.validate_response(result, tool_outputs)
     if use_cache:
         _CACHE[cache_key] = result
+        _INPUT_CACHE[input_key] = result
     return result

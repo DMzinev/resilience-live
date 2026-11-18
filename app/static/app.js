@@ -11,7 +11,10 @@ const ago = (iso) => {
 const local = (iso) => (iso ? new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "–");
 
 let NET = null, SNAP = null, markers = {}, networkLayer = null, settlementLayer = null, scenarioLayer = null, lastMsg = 0;
-let ACTIVE_MODE = "live"; // "live" | "s1" | "s2"
+const NET_CACHE = {};
+const SCEN_CACHE = {};
+let netReqSeq = 0, scenReqSeq = 0;
+let ACTIVE_MODE = "live"; // "live" | "s1" | "s2" | "repair" | "custom"
 let ACTIVE_REGION = "burgas_south";
 let SCEN_STATE = {
   s1Region: "burgas_south_rezovo",
@@ -75,8 +78,15 @@ const opsButtons = (id) => key() ? `<div class="ops">
 
 // ---------------------------------------------------------------- map
 async function loadNetwork(region = "burgas_south", fit = true) {
+  const mySeq = ++netReqSeq;
+  let data = NET_CACHE[region];
+  if (!data) {
+    data = await (await fetch(`/v1/network?region=${encodeURIComponent(region)}`)).json();
+    NET_CACHE[region] = data;
+  }
+  if (mySeq !== netReqSeq) return;
   ACTIVE_REGION = region;
-  NET = await (await fetch(`/v1/network?region=${encodeURIComponent(region)}`)).json();
+  NET = data;
   if (networkLayer) networkLayer.remove();
   networkLayer = L.layerGroup().addTo(map);
   markers = {};
@@ -204,26 +214,28 @@ window.whatIf = async (id) => {
 
 // ---------------------------------------------------------------- scenario runner (first screen + rule-based tab)
 async function selectMode(mode) {
+  const mySeq = ++scenReqSeq;
+  clearRepair();
   ACTIVE_MODE = mode;
   SCEN_STATE.error = null;
   if (mode === "live") {
+    SCEN_STATE.loading = false;
     SCEN_STATE.cost = null;
     SCEN_STATE.brief = null;
     if (ACTIVE_REGION !== "burgas_south") await loadNetwork("burgas_south", true);
     else paintMarkers();
+    if (mySeq !== scenReqSeq) return;
     paintScenarioOverlay();
     renderSituation();
     renderAnalystTab();
     return;
   }
-  await runSelectedScenario();
+  await runSelectedScenario(mySeq);
 }
 
-async function runSelectedScenario() {
-  SCEN_STATE.loading = true;
+async function runSelectedScenario(seqOverride) {
+  const mySeq = seqOverride ?? ++scenReqSeq;
   SCEN_STATE.error = null;
-  renderSituation();
-  renderAnalystTab();
 
   let targetRegion = "burgas_south";
   let payload = {};
@@ -250,26 +262,59 @@ async function runSelectedScenario() {
     };
   }
 
-  try {
+  const cacheKey = JSON.stringify({ mode: ACTIVE_MODE, targetRegion, payload });
+  const cached = SCEN_CACHE[cacheKey];
+  if (cached && NET_CACHE[targetRegion]) {
     if (ACTIVE_REGION !== targetRegion) {
       await loadNetwork(targetRegion, true);
     }
-    const [costRes, briefRes] = await Promise.all([
-      fetch("/v1/costs/scenario", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
-      fetch("/v1/analyst/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
-    ]);
-    if (!costRes.ok || !briefRes.ok) {
-      throw new Error(`HTTP ${costRes.status} / ${briefRes.status}`);
-    }
-    SCEN_STATE.cost = await costRes.json();
-    SCEN_STATE.brief = await briefRes.json();
-  } catch (err) {
-    SCEN_STATE.error = String(err);
-  } finally {
+    if (mySeq !== scenReqSeq) return;
     SCEN_STATE.loading = false;
+    SCEN_STATE.cost = cached.cost;
+    SCEN_STATE.brief = cached.brief;
     paintScenarioOverlay();
     renderSituation();
     renderAnalystTab();
+    return;
+  }
+
+  SCEN_STATE.loading = true;
+  renderSituation();
+  renderAnalystTab();
+
+  try {
+    if (cached) {
+      if (ACTIVE_REGION !== targetRegion) await loadNetwork(targetRegion, true);
+      if (mySeq !== scenReqSeq) return;
+      SCEN_STATE.cost = cached.cost;
+      SCEN_STATE.brief = cached.brief;
+      return;
+    }
+    const netPromise = ACTIVE_REGION !== targetRegion ? loadNetwork(targetRegion, true) : Promise.resolve();
+    const [costRes, briefRes] = await Promise.all([
+      fetch("/v1/costs/scenario", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+      fetch("/v1/analyst/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+      netPromise,
+    ]);
+    if (mySeq !== scenReqSeq) return;
+    if (!costRes.ok || !briefRes.ok) {
+      throw new Error(`HTTP ${costRes.status} / ${briefRes.status}`);
+    }
+    const [costJson, briefJson] = await Promise.all([costRes.json(), briefRes.json()]);
+    if (mySeq !== scenReqSeq) return;
+    SCEN_CACHE[cacheKey] = { cost: costJson, brief: briefJson };
+    SCEN_STATE.cost = costJson;
+    SCEN_STATE.brief = briefJson;
+  } catch (err) {
+    if (mySeq !== scenReqSeq) return;
+    SCEN_STATE.error = String(err);
+  } finally {
+    if (mySeq === scenReqSeq) {
+      SCEN_STATE.loading = false;
+      paintScenarioOverlay();
+      renderSituation();
+      renderAnalystTab();
+    }
   }
 }
 
@@ -457,8 +502,12 @@ function renderLog() {
 }
 
 function renderAnalystTab() {
-  if (!NET) return;
-  const opts = NET.crossings.slice(0, 20).map((c) => `<option value="${esc(c.id)}">${esc(c.id)} · ${esc(c.name)}</option>`).join("");
+  const pilotNet = NET_CACHE["burgas_south"] || NET;
+  if (!pilotNet) return;
+  const prevCid = $("#anCustomCross")?.value;
+  const opts = pilotNet.crossings.slice(0, 20).map((c) =>
+    `<option value="${esc(c.id)}" ${c.id === prevCid ? "selected" : ""}>${esc(c.id)} · ${esc(c.name)}</option>`
+  ).join("");
   $("#analyst").innerHTML = `
     <div class="card">
       <b>Rule-based analyst</b> <span class="label">Deterministic</span>
@@ -475,24 +524,58 @@ function renderAnalystTab() {
         <button class="ghost" id="anCustomRun">Run crossing</button>
       </div>
     </div>
-    <div id="anOut">${SCEN_STATE.cost ? costCardsHtml(SCEN_STATE.cost, SCEN_STATE.brief) : '<p class="muted">Select S1 Flood or S2 Fire EMSR738 above (or on the Situation tab) to view the rule-based analyst brief.</p>'}</div>`;
+    <div id="anOut">${SCEN_STATE.loading || SCEN_STATE.error || SCEN_STATE.cost ? costCardsHtml(SCEN_STATE.cost, SCEN_STATE.brief) : '<p class="muted">Select S1 Flood or S2 Fire EMSR738 above (or on the Situation tab) to view the rule-based analyst brief.</p>'}</div>`;
   $("#anTabS1")?.addEventListener("click", () => selectMode("s1"));
   $("#anTabS2")?.addEventListener("click", () => selectMode("s2"));
   $("#anTabLive")?.addEventListener("click", () => selectMode("live"));
   $("#anCustomRun")?.addEventListener("click", async () => {
     const cid = $("#anCustomCross").value;
+    const mySeq = ++scenReqSeq;
+    clearRepair();
     ACTIVE_MODE = "custom";
-    if (ACTIVE_REGION !== "burgas_south") await loadNetwork("burgas_south", true);
+    SCEN_STATE.error = null;
     const payload = { region: "burgas_south", crossings: [cid], hours: 24, traffic_mode: "road_class_default", seasonal_multiplier: 1.0 };
-    const [cr, br] = await Promise.all([
-      fetch("/v1/costs/scenario", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
-      fetch("/v1/analyst/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
-    ]);
-    SCEN_STATE.cost = await cr.json();
-    SCEN_STATE.brief = await br.json();
-    paintScenarioOverlay();
+    const cacheKey = JSON.stringify({ mode: "custom", targetRegion: "burgas_south", payload });
+    const cached = SCEN_CACHE[cacheKey];
+    if (cached && NET_CACHE["burgas_south"]) {
+      if (ACTIVE_REGION !== "burgas_south") await loadNetwork("burgas_south", true);
+      if (mySeq !== scenReqSeq) return;
+      SCEN_STATE.loading = false;
+      SCEN_STATE.cost = cached.cost;
+      SCEN_STATE.brief = cached.brief;
+      paintScenarioOverlay();
+      renderSituation();
+      renderAnalystTab();
+      return;
+    }
+    SCEN_STATE.loading = true;
     renderSituation();
     renderAnalystTab();
+    try {
+      const netPromise = ACTIVE_REGION !== "burgas_south" ? loadNetwork("burgas_south", true) : Promise.resolve();
+      const [cr, br] = await Promise.all([
+        fetch("/v1/costs/scenario", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+        fetch("/v1/analyst/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+        netPromise,
+      ]);
+      if (mySeq !== scenReqSeq) return;
+      if (!cr.ok || !br.ok) throw new Error(`HTTP ${cr.status} / ${br.status}`);
+      const [costJson, briefJson] = await Promise.all([cr.json(), br.json()]);
+      if (mySeq !== scenReqSeq) return;
+      SCEN_CACHE[cacheKey] = { cost: costJson, brief: briefJson };
+      SCEN_STATE.cost = costJson;
+      SCEN_STATE.brief = briefJson;
+    } catch (err) {
+      if (mySeq !== scenReqSeq) return;
+      SCEN_STATE.error = String(err);
+    } finally {
+      if (mySeq === scenReqSeq) {
+        SCEN_STATE.loading = false;
+        paintScenarioOverlay();
+        renderSituation();
+        renderAnalystTab();
+      }
+    }
   });
 }
 
@@ -525,4 +608,129 @@ setInterval(async () => {
   if ($("#live").textContent === "live") return;
   try { SNAP = await (await fetch("/v1/situation")).json(); render(); } catch (e) { /* offline */ }
 }, 30000);
+
+// ---------------------------------------------------------------- repair order (precomputed hybrid-F result, Gabrovo)
+let REPAIR = null, REPAIR_CACHE = null, repairLayer = null, nachLayer = null, repairAll = false, repairError = null, repairLoading = false;
+const REPAIR_REGION = "gabrovo";
+const DEPTH_COLORS = { shallow: "#93c5fd", moderate: "#3b82f6", deep: "#1e3a8a", unknown: "#60a5fa" };
+const stepColor = (n) => (n <= 10 ? "#dc2626" : n <= 30 ? "#f97316" : "#eab308");
+
+function clearRepair() {
+  [repairLayer, nachLayer].forEach((l) => l && l.remove());
+  repairLayer = nachLayer = null;
+  if (REPAIR) { REPAIR = null; renderRepairTab(); }
+}
+
+async function loadRepair(force = false) {
+  const mySeq = ++scenReqSeq;
+  repairLoading = true; repairError = null; renderRepairTab();
+  try {
+    if (!force && REPAIR_CACHE) {
+      REPAIR = REPAIR_CACHE;
+    } else {
+      const r = await fetch(`/v1/priority?region=${REPAIR_REGION}`);
+      if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+      REPAIR_CACHE = await r.json();
+      REPAIR = REPAIR_CACHE;
+    }
+    if (mySeq !== scenReqSeq) return;
+    ACTIVE_MODE = "repair";
+    SCEN_STATE.cost = null; SCEN_STATE.brief = null;
+    if (scenarioLayer) { scenarioLayer.remove(); scenarioLayer = null; }
+    await loadNetwork(REPAIR_REGION, true);
+    if (mySeq !== scenReqSeq) return;
+    paintRepair();
+    renderSituation();
+    renderAnalystTab();
+  } catch (err) {
+    if (mySeq === scenReqSeq) repairError = String(err);
+  } finally {
+    if (mySeq === scenReqSeq) {
+      repairLoading = false;
+      renderRepairTab();
+    }
+  }
+}
+
+function paintRepair() {
+  [repairLayer, nachLayer].forEach((l) => l && l.remove());
+  repairLayer = L.layerGroup().addTo(map);
+  nachLayer = L.layerGroup();
+  const hz = REPAIR.hazard;
+  L.geoJSON(hz.geometry, {
+    style: (f) => ({ color: DEPTH_COLORS[f.properties.depth_class] || "#60a5fa", weight: 0, fillColor: DEPTH_COLORS[f.properties.depth_class] || "#60a5fa", fillOpacity: 0.35 }),
+  }).bindTooltip(esc(hz.label || "Modelled flood scenario")).addTo(repairLayer);
+  REPAIR.units.forEach((u) => {
+    L.polyline(u.shape, { color: stepColor(u.greedy_step), weight: 6, opacity: 0.9 })
+      .bindTooltip(`#${u.greedy_step} ${esc(u.name)} · ${fmt(u.cost_eur)} EUR (assumed) · ${u.time_days} d`)
+      .on("click", () => openRepairUnit(u.id)).addTo(repairLayer);
+  });
+  REPAIR.nach_top_segments.forEach((s) => L.polyline(s.shape, { color: "#7c3aed", weight: 3, dashArray: "2 5" })
+    .bindTooltip(`NACH ${s.nach} · ${esc(s.road)}`).addTo(nachLayer));
+}
+
+function openRepairUnit(id) {
+  const u = REPAIR.units.find((x) => x.id === id);
+  const s = u.sensitivity;
+  const html = `<b>#${u.greedy_step} ${esc(u.name)}</b><br>
+    <span class="muted">${esc(u.id)} · ${fmt(u.length_m)} m closed, ${fmt(u.flooded_m)} m flooded${u.bridge ? " · includes bridge" : ""}</span><br>
+    Standalone share (from all-closed state): link criticality ${(u.share_b * 100).toFixed(1)} % · access ${(u.share_c * 100).toFixed(1)} % · NACH ${(u.share_a * 100).toFixed(1)} %<br>
+    Repair <span class="label">Assumed</span>: ${fmt(u.cost_eur)} EUR · ${u.time_days} days<br>
+    Rank under assumption changes: P10 ${s.rank_p10} · P50 ${s.rank_p50} · P90 ${s.rank_p90} (top-10 in ${Math.round(s.prob_top10 * 100)} % of draws)`;
+  L.popup({ maxWidth: 380 }).setLatLng([u.lat, u.lon]).setContent(html).openOn(map);
+}
+window.repairFocus = (id) => {
+  const u = REPAIR.units.find((x) => x.id === id);
+  map.fitBounds(L.polyline(u.shape).getBounds().pad(1.5), { maxZoom: 15 });
+  openRepairUnit(id);
+};
+
+function repairCurveSvg(curve) {
+  const w = 300, h = 54, maxDay = curve[curve.length - 1].day || 1;
+  const pts = curve.map((c) => `${(c.day / maxDay * w).toFixed(1)},${(h - c.harm * (h - 4) - 2).toFixed(1)}`).join(" ");
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" role="img" aria-label="Remaining harm over repair days"><polyline points="${pts}" fill="none" stroke="#3b82f6" stroke-width="1.5"/></svg>
+    <div class="muted">Remaining harm (1 = all sections closed) over ${fmt(maxDay)} working days, ${REPAIR.totals.crews} crew(s)</div>`;
+}
+
+function renderRepairTab() {
+  const box = $("#repair");
+  if (!box) return;
+  if (!REPAIR) {
+    box.innerHTML = `<div class="card"><b>Repair order</b> <span class="label">Modelled</span>
+      <p class="muted" style="margin:6px 0">Which flood-damaged road sections to repair first (Gabrovo, Tryavna, Dryanovo, Sevlievo): hybrid score F
+      = (link criticality + access loss + NACH) / repair effort, greedy order. Precomputed offline by <code>scripts/repair_priority.py</code>.</p>
+      <div class="ops"><button id="repairLoad">${repairLoading ? "Loading…" : "Load Gabrovo scenario"}</button></div>
+      ${repairError ? `<p class="muted">Error: ${esc(repairError)}</p>` : ""}</div>`;
+    $("#repairLoad")?.addEventListener("click", () => loadRepair(false));
+    return;
+  }
+  const t = REPAIR.totals, ex = REPAIR.exact_check, rows = repairAll ? REPAIR.sequence : REPAIR.sequence.slice(0, 15);
+  const w = REPAIR.weights, hz = REPAIR.hazard, shown = nachLayer && map.hasLayer(nachLayer);
+  box.innerHTML = `
+    <div class="card"><b>Repair order · ${esc(REPAIR.region)}</b> <span class="label">Modelled</span>
+      <p class="muted" style="margin:6px 0"><b>${esc(hz.label)}</b> (${esc(hz.source || "")}). ${esc(hz.event_id)}; no observed flood extent exists for this area.</p>
+      <div class="ops"><button id="repairReload" class="ghost">Reload</button>
+        <label><input type="checkbox" id="repairNach" ${shown ? "checked" : ""}> NACH top segments</label></div></div>
+    <div class="kpis">
+      <div class="kpi"><b>${fmt(t.repair_sections)}</b><small>damaged sections (${t.closed_km} km)</small></div>
+      <div class="kpi"><b>${(t.cost_eur / 1e6).toFixed(1)} M€</b><small>repair cost <span class="label">Assumed</span></small></div>
+      <div class="kpi"><b>${fmt(t.finish_day)} d</b><small>all repaired, ${t.crews} crew <span class="label">Assumed</span></small></div>
+      <div class="kpi wide"><b>${fmt(t.people_without_life_critical_access_at_start)}</b><small>people outside the 30-min hospital access at start <span class="label">Modelled</span></small></div>
+    </div>
+    <div class="card">${repairCurveSvg(REPAIR.curve)}</div>
+    <h3>Repair sequence</h3>
+    <table><tr><th>#</th><th>Section</th><th>F</th><th>Cost € (assumed)</th><th>Days</th></tr>
+      ${rows.map((r) => `<tr style="cursor:pointer" onclick="repairFocus('${esc(r.unit)}')"><td>${r.step}</td><td>${r.name}</td><td>${r.F.toFixed(3)}</td>
+        <td>${fmt(r.cost_eur)}</td><td>${r.start_day}–${r.end_day}</td></tr>`).join("")}</table>
+    <div class="ops" style="margin-top:6px"><button id="repairMore" class="ghost">${repairAll ? "Show top 15" : `Show all ${REPAIR.sequence.length}`}</button></div>
+    <p class="muted" style="margin-top:8px">F = (${w.B_link_criticality}·B + ${w.C_access_loss}·C + ${w.A_nach}·A) / effort; weights, costs and times are team assumptions.
+      ${ex ? `Greedy vs exhaustive order on the top ${ex.units.length} sections: ${ex.greedy_gap_pct} % gap.` : ""}</p>
+    <details><summary class="muted">Limitations (${REPAIR.limitations.length})</summary>
+      <ul class="muted">${REPAIR.limitations.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>`;
+  $("#repairReload")?.addEventListener("click", () => loadRepair(true));
+  $("#repairMore")?.addEventListener("click", () => { repairAll = !repairAll; renderRepairTab(); });
+  $("#repairNach")?.addEventListener("change", (e) => { e.target.checked ? nachLayer.addTo(map) : nachLayer.remove(); });
+}
+
+renderRepairTab();
 loadNetwork("burgas_south", true).then(connect);

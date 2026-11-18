@@ -16,6 +16,7 @@ NETWORKS = {
     "burgas_south_4x4_tracks": DATA.parent / "burgas_south_4x4_tracks.json",
     "burgas_south_all_roads": DATA.parent / "burgas_south_all_roads.json",
     "emsr738": DATA.parent / "emsr738_yambol_burgas.json",
+    "gabrovo": DATA.parent / "gabrovo.json",
 }
 REGIONAL_HOSPITAL = "УМБАЛ Бургас"
 
@@ -34,7 +35,8 @@ class Network:
             if not e["oneway"]:
                 self.forward[e["b"]].append((e["a"], i))
                 self.backward[e["a"]].append((e["b"], i))
-        self.regional = [h for h in data["hospitals"] if h["name"] == REGIONAL_HOSPITAL]
+        regional_name = data.get("regional_hospital", REGIONAL_HOSPITAL)
+        self.regional = [h for h in data["hospitals"] if h["name"] == regional_name]
 
     def times(self, sources, closed=frozenset(), reverse=True):
         """Minutes from every node to the nearest source (reverse graph) or from sources outward."""
@@ -93,7 +95,7 @@ class Network:
         return round(worst, 1)
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=8)
 def load(path=DATA):
     return Network(json.loads(Path(path).read_text(encoding="utf-8")))
 
@@ -105,15 +107,65 @@ def load_region(region_key: str = "burgas_south") -> Network:
     return load(path)
 
 
-@lru_cache(maxsize=4)
+def _trace_used_edges(places, via):
+    used = set()
+    seen = set()
+    for p in places:
+        n = p["node"]
+        while n in via and n not in seen:
+            seen.add(n)
+            edge, n = via[n]
+            used.add(edge)
+    return used
+
+
+@lru_cache(maxsize=8)
 def _ranked(net):
+    """Rank crossings by 24h closure impact, computing baseline trees once and pruning unused crossings."""
+    hospitals = [h["node"] for h in net.data["hospitals"]]
+    regional = [h["node"] for h in net.regional]
+    base_h, _, via_h = net.tree(hospitals)
+    base_r, _, via_r = net.tree(regional)
+    places = net.data["places"]
+    used_h = _trace_used_edges(places, via_h)
+    used_r = _trace_used_edges(places, via_r)
+
+    def minutes(table, node):
+        value = table.get(node)
+        return None if value is None else round(value, 1)
+
+    base_rows = [
+        (p["node"], p["population"] or 0, minutes(base_h, p["node"]), minutes(base_r, p["node"]))
+        for p in places
+    ]
+
     rows = []
     for c in net.data["crossings"]:
-        m = scenario([c["id"]], net=net)["modelled"]
+        closed = net.closed_edges([c["id"]])
+        need_h = any(i in used_h for i in closed)
+        need_r = any(i in used_r for i in closed)
+        if not need_h and not need_r:
+            lost = cut = affected = 0
+        else:
+            scen_h = net.times(hospitals, closed) if need_h else base_h
+            scen_r = net.times(regional, closed) if need_r else base_r
+            lost = cut = affected = 0
+            for node, pop, a, ra in base_rows:
+                b = minutes(scen_h, node) if need_h else a
+                rb = minutes(scen_r, node) if need_r else ra
+                disc = b is None and a is not None
+                hd = None if b is None or a is None else round(b - a, 1)
+                rd = None if rb is None or ra is None else round(rb - ra, 1)
+                if a is not None and a <= 30 and (b is None or b > 30) and pop:
+                    lost += pop
+                if disc:
+                    cut += pop
+                if disc or (hd or 0) >= 1 or (rd or 0) >= 1:
+                    affected += 1
         rows.append({k: c[k] for k in ("id", "name", "road", "lat", "lon", "length_m")} |
-                    {"population_losing_access": m["population_losing_access"],
-                     "population_disconnected": m["population_disconnected"],
-                     "settlements_affected": m["settlements_affected"]})
+                    {"population_losing_access": lost,
+                     "population_disconnected": cut,
+                     "settlements_affected": affected})
     return sorted(rows, key=lambda r: (-r["population_disconnected"], -r["population_losing_access"],
                                        -r["settlements_affected"], r["id"]))
 

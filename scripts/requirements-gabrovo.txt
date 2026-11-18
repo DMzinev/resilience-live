@@ -1,0 +1,6 @@
+# Optional dependencies for the offline Gabrovo / hybrid-F scripts (NOT needed to run the app).
+osmium>=4.0        # build_gabrovo.py: read the Geofabrik PBF
+numpy>=1.26        # nach.py, repair_priority.py
+scipy>=1.11        # repair_priority.py: fast shortest paths (csgraph)
+rasterio>=1.3      # build_gabrovo_flood.py: clip the JRC/Copernicus flood-hazard GeoTIFF
+shapely>=2.0       # build_gabrovo_flood.py: polygonise and simplify
