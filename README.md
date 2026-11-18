@@ -63,7 +63,7 @@ Detection depends on the publishers and takes minutes to hours. Recalculation ta
 
 ## Multi-hazard engine, rule-based analyst, and limitations
 
-- **Canonical repository:** `DMzinev/resilience-live` (FastAPI + pytest + `/v1/` routes) is the active canonical codebase; `DimMiz1/resilience-watch` was the earlier stdlib/unittest prototype.
+- **Canonical repository:** `DMzinev/resilience-live` (FastAPI + pytest + `/v1/` routes).
 - **`app/assumptions.py`**: holds every assumed threshold, buffer (`300 m` flood, `500 m` fire), demand multiplier, road-class traffic fallback, and Monte Carlo seed/draw count with provenance status, returned by `assumptions_report()`.
 - **`app/hazard_adapters/`** (`base.py`, `flood.py`, `fire.py`): normalises closure-based floods, GeoJSON flood polygons, and wildfire burnt-area polygons (`data/replay/emsr738_fire.json` from CEMS `EMSR738`) into `HazardFootprint` with exact 2D segment-segment intersection and local equirectangular degree-to-metre padding. Missing inputs are reported as `unknown`; non-overlapping footprints report `no_overlap`.
 - **`app/costs.py`**: computes `C1` detour delay (person-hours), `C2` service-tier access loss, `C3` wall-clock isolation (`people × hours`, reported separately from `C1` and never summed with it), `C4` service outage, `C5` displacement, and optional `C6` EUR valuation with seeded Monte Carlo `P10`/`P50`/`P90` assumption-sensitivity ranges varying duration, population factor, speed factor, traffic, and occupancy.
@@ -89,8 +89,8 @@ Without `DATABASE_URL`, the service uses SQLite (`live.db`).
 
 ## Deploy (Render)
 
-1. In Render, choose **New → Blueprint** and pick this repository (`DMzinev/resilience-live`, branch `main`). `render.yaml` creates a free web service and a free Postgres in Frankfurt.
-2. **Automatic updates:** Keep **Auto-Deploy** enabled on `DMzinev/resilience-live` (`main`) in Render **Settings → Build & Deploy**. As a CI/CD option, [.github/workflows/deploy.yml](.github/workflows/deploy.yml) also runs `pytest` on every push to `main` and calls the GitHub Actions secret `RENDER_DEPLOY_HOOK` if set. Locally, `py -3 scripts/update_online.py` runs tests, pushes `main`, and triggers `RENDER_DEPLOY_HOOK` (env var or gitignored `.render_hook` file) in one step.
+1. In Render, choose **New → Blueprint** and pick `DMzinev/resilience-live` (`main`). `render.yaml` creates a free web service and a free Postgres in Frankfurt.
+2. **Automatic updates:** Enable **Auto-Deploy** (`After CI Checks Pass` or `On Commit`) on `DMzinev/resilience-live` (`main`). [.github/workflows/deploy.yml](.github/workflows/deploy.yml) runs `pytest` on every push to `main` (and optionally calls `RENDER_DEPLOY_HOOK` if set). Locally, `py -3 scripts/update_online.py` runs `pytest` and pushes `main` cleanly.
 3. `OPERATOR_KEY` is generated for you. Copy it from the service's **Environment** tab.
 4. The service pings itself every 10 minutes to stay awake. As a backup, add a repository variable `PUBLIC_URL`, which the `keep-alive` workflow pings.
 

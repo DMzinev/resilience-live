@@ -1,4 +1,4 @@
-name: Test and Deploy to Render
+name: Test and Deploy
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
+  test-and-deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,20 +19,11 @@ jobs:
           pip install -r requirements.txt pytest
       - name: Run test suite
         run: python -m pytest tests -v
-
-  deploy:
-    needs: test
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
       - name: Trigger Render Deploy Hook (if configured)
+        if: github.ref == 'refs/heads/main'
         env:
           RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
         run: |
           if [ -n "$RENDER_DEPLOY_HOOK" ]; then
             curl -fsS -X POST "$RENDER_DEPLOY_HOOK"
-            echo ""
-            echo "Render deploy triggered via RENDER_DEPLOY_HOOK."
-          else
-            echo "RENDER_DEPLOY_HOOK secret is not set. Relying on Render native Auto-Deploy on main."
           fi
