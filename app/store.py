@@ -63,6 +63,14 @@ def normalise(text):
     return re.sub(r"<(\w+:)?publicationTime>[^<]*</(\w+:)?publicationTime>", "", text or "")
 
 
+def _clean_url(url: str) -> str:
+    """Strip query parameters and fragments from stored HTTP URLs to avoid archiving tokens."""
+    parts = urlsplit(str(url or ""))
+    if parts.scheme and parts.netloc:
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+    return str(url or "")
+
+
 class Store:
     def __init__(self, url=None):
         self.url, args = _engine_args(url or config.database_url())
@@ -100,19 +108,20 @@ class Store:
             return None
 
     async def save_raw(self, source, url, text):
+        clean_url = _clean_url(url)
         digest = hashlib.sha256(normalise(text).encode("utf-8")).hexdigest()
-        if self._hashes.get(url) == digest:
+        if self._hashes.get(clean_url) == digest:
             return False
 
         async def go(conn):
-            last = (await conn.execute(select(raw_payloads.c.sha256).where(raw_payloads.c.url == url)
+            last = (await conn.execute(select(raw_payloads.c.sha256).where(raw_payloads.c.url == clean_url)
                                        .order_by(raw_payloads.c.id.desc()).limit(1))).scalar()
             if last != digest:
-                await conn.execute(insert(raw_payloads).values(source=source, url=url, sha256=digest,
+                await conn.execute(insert(raw_payloads).values(source=source, url=clean_url, sha256=digest,
                                                                fetched_at=iso(now()), body=text))
             return last != digest
         stored = await self._run(go)
-        self._hashes[url] = digest
+        self._hashes[clean_url] = digest
         return bool(stored)
 
     async def raw(self, payload_id):

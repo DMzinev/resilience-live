@@ -1,6 +1,7 @@
 "use strict";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeUrl = (v) => (/^https?:\/\//i.test(String(v ?? "").trim()) ? String(v).trim() : "");
 const fmt = (n) => (n == null ? "–" : Math.round(n).toLocaleString("en-GB"));
 const COLORS = { normal: "#64748b", suspected: "#eab308", reported: "#f97316", confirmed: "#dc2626" };
 const ago = (iso) => {
@@ -429,9 +430,12 @@ function costCardsHtml(cost, brief) {
 }
 
 // ---------------------------------------------------------------- panels
-const evHtml = (e) => `<div class="ev ${esc(e.confidence)}"><b>${esc(e.source)}</b> · ${esc(e.kind.replace(/_/g, " "))}
+const evHtml = (e) => {
+  const href = safeUrl(e.ref);
+  return `<div class="ev ${esc(e.confidence)}"><b>${esc(e.source)}</b> · ${esc(e.kind.replace(/_/g, " "))}
   <span class="label">${esc(e.confidence)}</span>${e.stale ? ' <span class="label">stale</span>' : ""}${e.trigger ? ` <span class="label" title="wording that triggered the hazard gate">“${esc(e.trigger)}”</span>` : ""}<br>
-  ${esc(e.note)}<br><span class="muted">${local(e.observed_at)}${e.valid_until ? " · valid until " + local(e.valid_until) : ""}${e.ref ? ` · <a href="${esc(e.ref)}" target="_blank" rel="noopener">source</a>` : ""}</span></div>`;
+  ${esc(e.note)}<br><span class="muted">${local(e.observed_at)}${e.valid_until ? " · valid until " + local(e.valid_until) : ""}${href ? ` · <a href="${esc(href)}" target="_blank" rel="noopener noreferrer">source</a>` : ""}</span></div>`;
+};
 
 function renderSituation() {
   if (ACTIVE_MODE !== "live") {
@@ -720,7 +724,7 @@ function renderRepairTab() {
     <div class="card">${repairCurveSvg(REPAIR.curve)}</div>
     <h3>Repair sequence</h3>
     <table><tr><th>#</th><th>Section</th><th>F</th><th>Cost € (assumed)</th><th>Days</th></tr>
-      ${rows.map((r) => `<tr style="cursor:pointer" onclick="repairFocus('${esc(r.unit)}')"><td>${r.step}</td><td>${r.name}</td><td>${r.F.toFixed(3)}</td>
+      ${rows.map((r) => `<tr style="cursor:pointer" onclick="repairFocus('${esc(r.unit)}')"><td>${r.step}</td><td>${esc(r.name)}</td><td>${r.F.toFixed(3)}</td>
         <td>${fmt(r.cost_eur)}</td><td>${r.start_day}–${r.end_day}</td></tr>`).join("")}</table>
     <div class="ops" style="margin-top:6px"><button id="repairMore" class="ghost">${repairAll ? "Show top 15" : `Show all ${REPAIR.sequence.length}`}</button></div>
     <p class="muted" style="margin-top:8px">F = (${w.B_link_criticality}·B + ${w.C_access_loss}·C + ${w.A_nach}·A) / effort; weights, costs and times are team assumptions.

@@ -5,6 +5,7 @@ All numbers are produced here via network.py, costs.py, assumptions.py, and haza
 from __future__ import annotations
 
 import json
+import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,22 +16,26 @@ from ..hazard_adapters import fire, flood
 from ..hazard_adapters.base import DurationEstimate, EdgeRef, HazardFootprint
 
 REPLAY_DIR = config.ROOT / "data" / "replay"
+_SAFE_EVENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _REPLAY_FIRE_CACHE: dict[tuple[int, int, int, str | None, str, float | None], HazardFootprint] = {}
 _REPLAY_FIRE_LOCK = threading.Lock()
 
 
 def load_replay_fire(net, event_id: str, buffer_m: float | None = None) -> HazardFootprint | None:
     """Load and spatially match a replay fire footprint once per (network, event, buffer)."""
+    if not isinstance(event_id, str) or not _SAFE_EVENT_ID_RE.fullmatch(event_id):
+        return None
     key_id = event_id.lower()
+    base_dir = REPLAY_DIR.resolve()
+    path = (base_dir / f"{key_id}_fire.json").resolve()
+    if not path.is_relative_to(base_dir) or not path.is_file():
+        return None
     eff_buf = None if buffer_m is None else float(buffer_m)
     key = (id(net), len(net.nodes), len(net.edges), net.data.get("region"), key_id, eff_buf)
     with _REPLAY_FIRE_LOCK:
         cached = _REPLAY_FIRE_CACHE.get(key)
         if cached is not None:
             return cached
-        path = REPLAY_DIR / f"{key_id}_fire.json"
-        if not path.exists():
-            return None
         payload = json.loads(path.read_text(encoding="utf-8"))
         fp = fire.from_replay(net, payload, buffer_m=eff_buf)
         _REPLAY_FIRE_CACHE[key] = fp

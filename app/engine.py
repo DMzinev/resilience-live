@@ -78,6 +78,7 @@ class Engine:
         self.events = deque(maxlen=300)
         self.bus = Bus()
         self.lock = asyncio.Lock()
+        self.act_lock = asyncio.Lock()
         self.poll_locks = {m.NAME: asyncio.Lock() for m in self.sources}
         self.snapshot, self.version, self._digest = None, 0, None
         self.started_at = iso(now())
@@ -190,13 +191,14 @@ class Engine:
                 clean[field] = value
         if action == "traffic" and not clean:
             raise ValueError("Give vehicles_per_day, occupancy or expected_hours.")
-        row = {"id": None, "crossing": crossing, "action": action, "at": iso(parse_at(at, t)),
-               "note": str(note or "")[:300], "params": clean}
-        await self.store.add_action({k: v for k, v in row.items() if k != "id"})
-        row["id"] = uuid.uuid4().hex[:8]
-        self.actions.append(row)
-        await self.recompute(f"operator {action}")
-        return row
+        async with self.act_lock:
+            row = {"id": None, "crossing": crossing, "action": action, "at": iso(parse_at(at, t)),
+                   "note": str(note or "")[:300], "params": clean}
+            await self.store.add_action({k: v for k, v in row.items() if k != "id"})
+            row["id"] = uuid.uuid4().hex[:8]
+            self.actions.append(row)
+            await self.recompute(f"operator {action}")
+            return row
 
     def _operator(self):
         out = {}

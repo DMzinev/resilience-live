@@ -8,10 +8,11 @@ import logging
 import math
 import threading
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,7 +23,7 @@ from .agent import analyst, tools as agent_tools
 from .engine import Engine
 from .hazard_adapters import fire as fire_adapter, flood as flood_adapter
 from .sources import SLUG
-from .store import Store
+from .store import Store, _clean_url
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 STATIC = config.ROOT / "app" / "static"
@@ -42,6 +43,8 @@ async def lifespan(app):
     app.state.started = time.time()
     app.state.network = await asyncio.to_thread(_network_payload, net)
     app.state.networks = {"burgas_south": app.state.network}
+    app.state.network_locks = {}
+    app.state.auth_failures = {}
     engine.start()
     yield
     await engine.stop()
@@ -67,16 +70,55 @@ app = FastAPI(title="Resilience Watch Live API", version="0.1.0", lifespan=lifes
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"],
                    allow_headers=["Content-Type", "X-Operator-Key"])
 
+_AUTH_WINDOW_S = 60.0
+_AUTH_MAX_FAILS = 10
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
+
 
 def _engine(request) -> Engine:
     return request.app.state.engine
 
 
-def _authorise(key):
+def _client_ip(request: Optional[Request]) -> str:
+    if request is None:
+        return "unknown"
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[-1].strip() or "unknown"
+    return request.client.host if request.client else "unknown"
+
+
+def _authorise(key, request: Optional[Request] = None):
     if not config.OPERATOR_KEY:
         raise HTTPException(403, "Operator writes are disabled: set OPERATOR_KEY on the server.")
+    failures = getattr(request.app.state, "auth_failures", None) if request is not None else None
+    ip = _client_ip(request)
+    now_t = time.monotonic()
+    if failures is not None:
+        q = failures.setdefault(ip, deque())
+        while q and now_t - q[0] > _AUTH_WINDOW_S:
+            q.popleft()
+        if len(q) >= _AUTH_MAX_FAILS:
+            raise HTTPException(429, "Too many failed operator key attempts; retry in 60 seconds.")
     if not hmac.compare_digest(str(key or ""), config.OPERATOR_KEY):
+        if failures is not None:
+            failures.setdefault(ip, deque()).append(now_t)
+            if len(failures) > 4096:
+                cutoff = now_t - _AUTH_WINDOW_S
+                for k in [k for k, dq in failures.items() if not dq or dq[-1] < cutoff]:
+                    failures.pop(k, None)
         raise HTTPException(401, "Wrong or missing operator key (header X-Operator-Key).")
+    if failures is not None:
+        failures.pop(ip, None)
 
 
 @app.get("/", include_in_schema=False)
@@ -100,11 +142,15 @@ async def health(request: Request):
 async def get_network(request: Request, region: str = "burgas_south", if_none_match: Optional[str] = Header(None)):
     cache = request.app.state.networks
     if region not in cache:
-        try:
-            net = network.load_region(region)
-        except ValueError as err:
-            raise HTTPException(404, str(err))
-        cache[region] = await asyncio.to_thread(_network_payload, net)
+        locks = request.app.state.network_locks
+        lock = locks.setdefault(region, asyncio.Lock())
+        async with lock:
+            if region not in cache:
+                try:
+                    net = await asyncio.to_thread(network.load_region, region)
+                except ValueError as err:
+                    raise HTTPException(404, str(err))
+                cache[region] = await asyncio.to_thread(_network_payload, net)
     text, etag = cache[region]
     if if_none_match == etag:
         return Response(status_code=304)
@@ -156,7 +202,8 @@ async def get_events(request: Request, limit: int = 100):
 
 @app.get("/v1/raw")
 async def list_raw(request: Request, limit: int = 50):
-    return await request.app.state.store.raw_list(max(1, min(limit, 200)))
+    rows = await request.app.state.store.raw_list(max(1, min(limit, 200)))
+    return [{**r, "url": _clean_url(r.get("url", ""))} for r in rows]
 
 
 @app.get("/v1/raw/{payload_id}")
@@ -166,7 +213,8 @@ async def get_raw(request: Request, payload_id: int):
         raise HTTPException(404, "No stored payload with this id.")
     media = "application/xml" if row["body"].lstrip().startswith("<") else "application/json"
     return Response(row["body"], media_type=media, headers={"X-Source": row["source"].encode("ascii", "ignore").decode(),
-                                                            "X-Fetched-At": row["fetched_at"], "X-Url": row["url"]})
+                                                            "X-Fetched-At": row["fetched_at"],
+                                                            "X-Url": _clean_url(row["url"])})
 
 
 @app.get("/v1/stream")
@@ -206,7 +254,7 @@ class Report(BaseModel):
 
 @app.post("/v1/reports")
 async def post_report(request: Request, body: Report, x_operator_key: Optional[str] = Header(None)):
-    _authorise(x_operator_key)
+    _authorise(x_operator_key, request)
     try:
         row = await _engine(request).act(body.crossing, body.action, body.at, body.note or "",
                                          {"vehicles_per_day": body.vehicles_per_day, "occupancy": body.occupancy,
@@ -247,7 +295,7 @@ class CostScenario(BaseModel):
     traffic_mode: str = "user"
     seasonal_multiplier: float = 1.0
     value_of_time: Optional[float] = None
-    buffer_m: Optional[float] = None
+    buffer_m: Optional[float] = Field(None, ge=0, le=5000)
 
 
 def _map_crossings_by_way(base_net: network.Network, target_net: network.Network, crossing_ids: list[str]) -> list[str]:
@@ -458,7 +506,7 @@ async def get_hazards(request: Request, status: Optional[str] = None):
 
 @app.get("/v1/hazards/{event_id}/footprint")
 async def get_hazard_footprint(request: Request, event_id: str, region: str = "burgas_south",
-                               buffer_m: Optional[float] = None):
+                               buffer_m: Optional[float] = Query(None, ge=0, le=5000)):
     """Return the HazardFootprint for an incident or replay event."""
     try:
         net = request.app.state.net if region == "burgas_south" else network.load_region(region)
@@ -522,7 +570,7 @@ async def get_galileo_cap(request: Request, crossing: str):
 
 @app.post("/v1/admin/poll/{slug}")
 async def admin_poll(request: Request, slug: str, x_operator_key: Optional[str] = Header(None)):
-    _authorise(x_operator_key)
+    _authorise(x_operator_key, request)
     module = SLUG.get(slug)
     if not module:
         raise HTTPException(404, f"Unknown source; use one of: {', '.join(SLUG)}")

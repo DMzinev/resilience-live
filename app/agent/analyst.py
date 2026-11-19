@@ -11,6 +11,8 @@ import hashlib
 import json
 import os
 import re
+import threading
+from collections import OrderedDict
 from typing import Any, Callable
 
 import httpx
@@ -18,9 +20,28 @@ import httpx
 from .. import assumptions, network
 from . import tools, validator
 
-_CACHE: dict[str, dict[str, Any]] = {}
-_INPUT_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
+_MAX_CACHE_ENTRIES = 64
+_CACHE_LOCK = threading.Lock()
+_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_INPUT_CACHE: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
 _TAG_ESCAPE_RE = re.compile(r"</?(?:UNTRUSTED_FEED_AND_TOOL_DATA|system|assistant|user)[^>]*>", re.I)
+
+
+def _cache_get(cache: OrderedDict[Any, dict[str, Any]], key: Any) -> dict[str, Any] | None:
+    with _CACHE_LOCK:
+        val = cache.get(key)
+        if val is None:
+            return None
+        cache.move_to_end(key)
+        return dict(val)
+
+
+def _cache_set(cache: OrderedDict[Any, dict[str, Any]], key: Any, value: dict[str, Any]) -> None:
+    with _CACHE_LOCK:
+        cache[key] = value
+        cache.move_to_end(key)
+        while len(cache) > _MAX_CACHE_ENTRIES:
+            cache.popitem(last=False)
 
 
 def sanitize_feed_data(obj: Any) -> Any:
@@ -36,6 +57,8 @@ def sanitize_feed_data(obj: Any) -> Any:
         return out
     if isinstance(obj, list):
         return [sanitize_feed_data(x) for x in obj]
+    if isinstance(obj, str):
+        return _TAG_ESCAPE_RE.sub("", obj)
     return obj
 
 
@@ -204,8 +227,10 @@ def explain_scenario(
         value_of_time,
         bool(llm_enabled and api_key),
     )
-    if use_cache and llm_fn is None and input_key in _INPUT_CACHE:
-        return dict(_INPUT_CACHE[input_key])
+    if use_cache and llm_fn is None:
+        cached_input = _cache_get(_INPUT_CACHE, input_key)
+        if cached_input is not None:
+            return cached_input
 
     fp_dict = None
     fp_obj = None
@@ -259,8 +284,10 @@ def explain_scenario(
         ).encode()
     ).hexdigest()
 
-    if use_cache and llm_fn is None and cache_key in _CACHE:
-        return _CACHE[cache_key]
+    if use_cache and llm_fn is None:
+        cached = _cache_get(_CACHE, cache_key)
+        if cached is not None:
+            return cached
 
     prompt = build_llm_prompt(tool_outputs)
 
@@ -278,9 +305,9 @@ def explain_scenario(
             parsed["mode"] = "gemini_validated"
             parsed["attribution"] = scen.get("attribution")
             if use_cache:
-                _CACHE[cache_key] = parsed
-                _INPUT_CACHE[input_key] = parsed
-            return parsed
+                _cache_set(_CACHE, cache_key, parsed)
+                _cache_set(_INPUT_CACHE, input_key, parsed)
+            return dict(parsed)
         except Exception as exc:
             result = _deterministic_brief(tool_outputs)
             result["llm_fallback_reason"] = f"{type(exc).__name__}: {str(exc)[:160]}"
@@ -289,6 +316,6 @@ def explain_scenario(
     result = _deterministic_brief(tool_outputs)
     validator.validate_response(result, tool_outputs)
     if use_cache:
-        _CACHE[cache_key] = result
-        _INPUT_CACHE[input_key] = result
-    return result
+        _cache_set(_CACHE, cache_key, result)
+        _cache_set(_INPUT_CACHE, input_key, result)
+    return dict(result)
