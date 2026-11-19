@@ -3,27 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Resilience Watch · Следващият час — Оценка на непреките загуби и приоритет на възстановяване</title>
+<meta name="description" content="Decision-support console for municipal, national and EU civil protection quantifying indirect flood disruption and hospital access.">
+<title>Resilience Watch: Следващият час, оценка на непреките загуби</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-<link rel="stylesheet" href="/static/style.css?v=4">
+<link rel="stylesheet" href="/static/style.css?v=5">
 </head>
 <body>
 <header>
   <div class="brand">
-    <strong id="brandTitle">Resilience Watch · Следващият час</strong>
-    <span class="brand-sub" id="brandSub">Екип на УНСС · CASSINI Hackathon #12 · Гражданска защита, общини и ЕС</span>
+    <strong id="brandTitle">Resilience Watch</strong>
+    <span class="brand-tag" id="brandTag">Следващият час</span>
+    <span class="brand-sub" id="brandSub">Екип на УНСС / CASSINI Hackathon 12 / Гражданска защита и общини</span>
   </div>
   <div class="status">
     <span id="live" class="pill off">connecting…</span>
     <span id="updated" class="muted"></span>
-    <button id="langBtn" class="ghost lang-btn" title="Switch language / Смяна на езика (Български / English)">BG · EN</button>
-    <button id="keyBtn" class="ghost" title="Unlock operator controls and audit log / Операторски режим">Operator mode</button>
+    <button id="langBtn" class="ghost lang-btn" title="Switch language / Смяна на езика">BG / EN</button>
+    <button id="keyBtn" class="ghost" title="Enable operator tools and audit log / Операторски режим">Operator mode</button>
   </div>
 </header>
 <div class="mobile-view-bar" id="mobileViewBar" aria-label="Mobile layout switcher">
-  <button type="button" data-mview="split" class="active" id="mviewSplit">Split view</button>
-  <button type="button" data-mview="map" id="mviewMap">Full map</button>
-  <button type="button" data-mview="panel" id="mviewPanel">Full briefing</button>
+  <button type="button" data-mview="split" class="active" id="mviewSplit">Разделен екран</button>
+  <button type="button" data-mview="map" id="mviewMap">Само карта</button>
+  <button type="button" data-mview="panel" id="mviewPanel">Само данни</button>
 </div>
 <main id="appMain" data-mview="split">
   <section id="map"></section>
@@ -43,7 +45,7 @@
     <div id="sources" class="tab"></div>
     <div id="log" class="tab"></div>
     <footer class="muted" id="appFooter">
-      Помощен инструмент за избор при възстановяване след наводнение (общини, ГД ПБЗН, АПИ и ЕС). Всяка стойност е етикетирана като <i>Потвърдено (Observed)</i>, <i>Моделирано (Modelled)</i> или <i>Предполагаемо (Assumed)</i>.
+      Помощен инструмент за възстановяване след наводнение (общини, ГД ПБЗН, АПИ и ЕС). Стойностите са етикетирани като <i>Потвърдено</i>, <i>Моделирано</i> или <i>Предполагаемо</i>.
       © European Union, Copernicus Emergency Management Service; © OpenStreetMap contributors (ODbL). <a href="/docs" target="_blank" rel="noopener">API</a>
     </footer>
   </aside>
@@ -51,25 +53,25 @@
 <div id="opModal" class="modal-backdrop" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="opModalTitle">
     <div class="top">
-      <b id="opModalTitle">Операторски и инженерен режим / Operator Mode</b>
+      <b id="opModalTitle">Операторски и инженерен режим / Operator mode</b>
       <button type="button" id="opModalClose" class="ghost">Затвори / Close</button>
     </div>
     <p class="muted" style="margin:8px 0" id="opModalDesc">
       Стандартният изглед показва основните екрани за вземане на решения (Обстановка, Сравнение на варианти А/Б, Приоритет с NACH, Обосновка, Прекъсвания и Източници).
-      Отключете <b>Операторски режим</b> за достъп до одитния <b>Дневник (Log)</b>, симулация на единичен мост и ръчно потвърждаване от терен.
+      Включете <b>Операторски режим</b> за достъп до одитния <b>Дневник</b>, симулация на единичен мост и ръчно потвърждаване от терен.
     </p>
-    <div class="form-row" style="margin-top:10px">
+    <div class="form-row" style="margin-top:8px">
       <label style="flex:1"><span id="opKeyLabel">Операторски ключ (X-Operator-Key за запис или празно за преглед на дневника):</span>
         <input id="opKeyInput" type="password" placeholder="X-Operator-Key" style="width:100%;margin-top:4px">
       </label>
     </div>
-    <div class="ops" style="margin-top:10px;justify-content:flex-end">
-      <button type="button" id="opLockBtn" class="ghost">Стандартен изглед / Standard View</button>
-      <button type="button" id="opUnlockBtn" class="primary-btn">Отключи / Unlock Operator Tools</button>
+    <div class="ops" style="margin-top:12px;justify-content:flex-end">
+      <button type="button" id="opLockBtn" class="ghost">Стандартен изглед / Standard view</button>
+      <button type="button" id="opUnlockBtn" class="primary-btn">Включи операторски инструменти / Enable operator tools</button>
     </div>
   </div>
 </div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="/static/app.js?v=4"></script></script>
+<script src="/static/app.js?v=5"></script>
 </body>
 </html>

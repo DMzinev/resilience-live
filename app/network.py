@@ -94,6 +94,64 @@ class Network:
                 worst = max(worst, t - e["min"])
         return round(worst, 1)
 
+    def map_crossings_by_way(self, target_net: "Network", crossing_ids: list[str]) -> list[str]:
+        """Map this network's crossing IDs onto an extended extract via shared OSM way IDs."""
+        if target_net is self:
+            return crossing_ids
+        target_ways = set()
+        for cid in crossing_ids:
+            if cid not in self.crossings:
+                raise ValueError(f"Unknown crossing id: {cid}")
+            for ei in self.crossings[cid]["edges"]:
+                target_ways.add(self.edges[ei]["way"])
+        mapped = [
+            c["id"] for c in target_net.data["crossings"]
+            if any(target_net.edges[ei]["way"] in target_ways for ei in c["edges"])
+        ]
+        return mapped or crossing_ids
+
+    def trace_tier1_polyline(self, place_name: str, closed: frozenset[int]) -> tuple[float | None, str | None, list[list[float]]]:
+        """Trace shortest-path road coordinates from a place to nearest Tier 1 emergency facility."""
+        place = next((p for p in self.data["places"] if p["name"] == place_name), None)
+        if not place:
+            return None, None, []
+        services = self.data.get("services") or []
+        t1 = {f["node"]: f["name"] for f in services if f["tier"] == "life_critical"}
+        if not t1:
+            t1 = {h["node"]: h["name"] for h in self.data.get("hospitals", [])}
+        best = {place["node"]: 0.0}
+        prev: dict[int, tuple[int, int]] = {}
+        pq = [(0.0, place["node"])]
+        while pq:
+            d, u = heapq.heappop(pq)
+            if u in t1:
+                seq: list[tuple[int, int]] = []
+                cur = u
+                while cur in prev:
+                    p_nd, ei = prev[cur]
+                    seq.append((p_nd, ei))
+                    cur = p_nd
+                seq.reverse()
+                coords: list[list[float]] = []
+                for p_nd, ei in seq:
+                    e = self.edges[ei]
+                    shp = list(e.get("shape") or [self.nodes[e["a"]], self.nodes[e["b"]]])
+                    if self.nodes[p_nd] != shp[0] and e["b"] == p_nd:
+                        shp.reverse()
+                    coords.extend(shp[1:] if coords else shp)
+                return round(d, 1), t1[u], coords
+            if d > best.get(u, math.inf):
+                continue
+            for v, ei in self.forward[u]:
+                if ei in closed:
+                    continue
+                nd = d + self.edges[ei]["min"]
+                if nd < best.get(v, math.inf):
+                    best[v] = nd
+                    prev[v] = (u, ei)
+                    heapq.heappush(pq, (nd, v))
+        return None, None, []
+
 
 @lru_cache(maxsize=8)
 def load(path=DATA):

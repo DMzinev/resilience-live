@@ -236,6 +236,108 @@ def _check_percentile_order(block: dict[str, Any] | None, label: str, errors: li
             errors.append(f"Range invariant failed for {label}: expected p10 <= p50 <= p90, got {p10}, {p50}, {p90}.")
 
 
+def _check_numbers(narrative: str, cleaned_for_words: str, tool_outputs: dict[str, Any], errors: list[str]) -> list[str]:
+    allowed_numbers: set[str] = set()
+    _collect_numbers(tool_outputs, allowed_numbers)
+    narrative_nums = extract_narrative_numbers(narrative)
+    ungrounded = [n for n in narrative_nums if n not in allowed_numbers]
+    if ungrounded:
+        errors.append(
+            f"Numeric guardrail failed: narrative contains numbers absent from tool outputs: {ungrounded}"
+        )
+    word_nums = _WORD_NUM_RE.findall(cleaned_for_words)
+    if word_nums:
+        errors.append(
+            f"Numeric-word guardrail failed: use exact tool-output digits instead of word-numbers {word_nums}."
+        )
+    approx_hits = _APPROX_MODIFIER_RE.findall(cleaned_for_words)
+    if approx_hits:
+        errors.append(
+            f"Numeric-approximation guardrail failed: approximate/comparative modifier used ({approx_hits})."
+        )
+    return narrative_nums
+
+
+def _check_units_and_currency(narrative: str, tool_json_text: str, tool_outputs: dict[str, Any], errors: list[str]) -> None:
+    pct_in_tools = {p.replace(",", "") for p in _PERCENT_RE.findall(tool_json_text)}
+    for pct in _PERCENT_RE.findall(narrative):
+        if pct.replace(",", "") not in pct_in_tools:
+            errors.append(f"Percentage guardrail failed: '{pct}%' is not present in tool outputs.")
+
+    comps = (tool_outputs.get("scenario") or {}).get("components") or {}
+    c5_days = (comps.get("C5_displacement") or {}).get("person_days")
+    if re.search(r"\bperson-days\b", narrative, re.I):
+        if not c5_days or re.search(r"(?:detour|isolation|C1|C3)[^.]{0,40}person-days|person-days[^.]{0,40}(?:detour|isolation|C1|C3)", narrative, re.I):
+            errors.append("Unit guardrail failed: 'person-days' used for detour/isolation or when C5 displacement is zero/absent.")
+    if comps.get("C6_economic_activity") is None and _CURRENCY_RE.search(narrative):
+        errors.append("Currency guardrail failed: monetary unit cited when C6_economic_activity is None.")
+    if re.search(r"\b(?:combined\s+C1\s*(?:and|\+)\s*C3|C1\s*\+\s*C3|sum\s+of\s+detour\s+and\s+isolation)\b", narrative, re.I):
+        errors.append("Unit guardrail failed: C1 detour and C3 wall-clock isolation must not be combined or summed.")
+
+
+def _check_dates_and_claims(narrative: str, tool_json_text: str, errors: list[str]) -> None:
+    tool_dates = _collect_dates(tool_json_text)
+    for y, m, d in _collect_dates(narrative):
+        if not any((ty == y or y is None) and tm == m and td == d for ty, tm, td in tool_dates):
+            errors.append(f"Date guardrail failed: date ({y or 'any'}-{m:02d}-{d:02d}) absent from tool outputs.")
+    unsafe = UNSAFE_CLAIM_RE.search(narrative)
+    if unsafe:
+        errors.append(f"Safety-claim guardrail failed: prohibited safety claim '{unsafe.group(0)}'.")
+    cause = UNSUPPORTED_CAUSE_RE.search(narrative)
+    if cause and cause.group(0).lower() not in tool_json_text.lower():
+        errors.append(f"Cause-claim guardrail failed: unsupported causal phrase '{cause.group(0)}'.")
+
+
+def _check_actions_and_entities(
+    response: dict[str, Any],
+    narrative: str,
+    cleaned_for_words: str,
+    tool_outputs: dict[str, Any],
+    require_evidence_match: bool,
+    errors: list[str],
+) -> None:
+    valid_evidence_ids: set[str] = set()
+    _collect_evidence_ids(tool_outputs, valid_evidence_ids)
+    actions = response.get("priority_actions")
+    if not isinstance(actions, list):
+        errors.append("priority_actions must be a list.")
+    else:
+        for idx, act in enumerate(actions):
+            if not isinstance(act, dict):
+                errors.append(f"priority_actions[{idx}] must be an object.")
+                continue
+            ev_ids = act.get("evidence_ids")
+            if not isinstance(ev_ids, list) or not ev_ids:
+                errors.append(f"priority_actions[{idx}] missing required non-empty evidence_ids.")
+                continue
+            if require_evidence_match and valid_evidence_ids:
+                unknown = [eid for eid in ev_ids if eid not in valid_evidence_ids]
+                if unknown:
+                    errors.append(
+                        f"priority_actions[{idx}] cites unknown evidence_ids not in tool outputs: {unknown}"
+                    )
+
+    known_places: set[str] = set()
+    known_tokens: set[str] = set()
+    _collect_known_text_and_places(tool_outputs, known_places, known_tokens)
+    std_lower = {w.lower() for w in _STANDARD_CAPITALIZED_WORDS}
+
+    for idx, s in enumerate(response.get("top_settlements") or []):
+        sname = str((s or {}).get("name") or "").strip()
+        if sname and known_places and sname.lower() not in known_places:
+            errors.append(f"Entity guardrail failed: top_settlements[{idx}] name '{sname}' not in tool outputs.")
+
+    for cand in _PLACE_CONTEXT_RE.findall(cleaned_for_words):
+        parts = [p.lower() for p in re.findall(r"[A-Za-z\u0400-\u04FF]{2,}", cand)]
+        if parts and not all(p in known_tokens or p in std_lower for p in parts):
+            errors.append(f"Entity guardrail failed: narrative names ungrounded place/facility '{cand}'.")
+
+    if valid_evidence_ids:
+        for code in _CITED_EVENT_OR_CROSSING_RE.findall(narrative):
+            if code not in valid_evidence_ids:
+                errors.append(f"ID guardrail failed: narrative cites '{code}' absent from tool outputs.")
+
+
 def validate_response(
     response: dict[str, Any],
     tool_outputs: dict[str, Any],
@@ -259,104 +361,12 @@ def validate_response(
         errors.append("narrative must be non-empty.")
 
     tool_json_text = json.dumps(tool_outputs, ensure_ascii=False, default=str)
-
-    # Guardrail 1: Numeric check (digits, scaled values, word-numbers, comparative approximations)
-    allowed_numbers: set[str] = set()
-    _collect_numbers(tool_outputs, allowed_numbers)
-    narrative_nums = extract_narrative_numbers(narrative)
-    ungrounded = [n for n in narrative_nums if n not in allowed_numbers]
-    if ungrounded:
-        errors.append(
-            f"Numeric guardrail failed: narrative contains numbers absent from tool outputs: {ungrounded}"
-        )
-
     cleaned_for_words = _ID_CODE_RE.sub(" ", _ISO_DATE_RE.sub(" ", narrative))
-    word_nums = _WORD_NUM_RE.findall(cleaned_for_words)
-    if word_nums:
-        errors.append(
-            f"Numeric-word guardrail failed: use exact tool-output digits instead of word-numbers {word_nums}."
-        )
-    approx_hits = _APPROX_MODIFIER_RE.findall(cleaned_for_words)
-    if approx_hits:
-        errors.append(
-            f"Numeric-approximation guardrail failed: approximate/comparative modifier used ({approx_hits})."
-        )
 
-    # Guardrail 2: Percentage, unit & currency consistency
-    pct_in_tools = {p.replace(",", "") for p in _PERCENT_RE.findall(tool_json_text)}
-    for pct in _PERCENT_RE.findall(narrative):
-        if pct.replace(",", "") not in pct_in_tools:
-            errors.append(f"Percentage guardrail failed: '{pct}%' is not present in tool outputs.")
-
-    scen = tool_outputs.get("scenario") or {}
-    comps = scen.get("components") or {}
-    c5_days = (comps.get("C5_displacement") or {}).get("person_days")
-    if re.search(r"\bperson-days\b", narrative, re.I):
-        if not c5_days or re.search(r"(?:detour|isolation|C1|C3)[^.]{0,40}person-days|person-days[^.]{0,40}(?:detour|isolation|C1|C3)", narrative, re.I):
-            errors.append("Unit guardrail failed: 'person-days' used for detour/isolation or when C5 displacement is zero/absent.")
-    if comps.get("C6_economic_activity") is None and _CURRENCY_RE.search(narrative):
-        errors.append("Currency guardrail failed: monetary unit cited when C6_economic_activity is None.")
-    if re.search(r"\b(?:combined\s+C1\s*(?:and|\+)\s*C3|C1\s*\+\s*C3|sum\s+of\s+detour\s+and\s+isolation)\b", narrative, re.I):
-        errors.append("Unit guardrail failed: C1 detour and C3 wall-clock isolation must not be combined or summed.")
-
-    # Guardrail 3: Date grounding
-    tool_dates = _collect_dates(tool_json_text)
-    for y, m, d in _collect_dates(narrative):
-        matched = any((ty == y or y is None) and tm == m and td == d for ty, tm, td in tool_dates)
-        if not matched:
-            errors.append(f"Date guardrail failed: date ({y or 'any'}-{m:02d}-{d:02d}) absent from tool outputs.")
-
-    # Guardrail 4: Unconditional no-"safe" claims and unsupported causal blame
-    unsafe = UNSAFE_CLAIM_RE.search(narrative)
-    if unsafe:
-        errors.append(f"Safety-claim guardrail failed: prohibited safety claim '{unsafe.group(0)}'.")
-    cause = UNSUPPORTED_CAUSE_RE.search(narrative)
-    if cause and cause.group(0).lower() not in tool_json_text.lower():
-        errors.append(f"Cause-claim guardrail failed: unsupported causal phrase '{cause.group(0)}'.")
-
-    # Guardrail 5: Evidence required for every priority_action & cited IDs must exist in tool outputs
-    valid_evidence_ids: set[str] = set()
-    _collect_evidence_ids(tool_outputs, valid_evidence_ids)
-    actions = response.get("priority_actions")
-    if not isinstance(actions, list):
-        errors.append("priority_actions must be a list.")
-    else:
-        for idx, act in enumerate(actions):
-            if not isinstance(act, dict):
-                errors.append(f"priority_actions[{idx}] must be an object.")
-                continue
-            ev_ids = act.get("evidence_ids")
-            if not isinstance(ev_ids, list) or not ev_ids:
-                errors.append(f"priority_actions[{idx}] missing required non-empty evidence_ids.")
-                continue
-            if require_evidence_match and valid_evidence_ids:
-                unknown = [eid for eid in ev_ids if eid not in valid_evidence_ids]
-                if unknown:
-                    errors.append(
-                        f"priority_actions[{idx}] cites unknown evidence_ids not in tool outputs: {unknown}"
-                    )
-
-    # Guardrail 6: Entity / settlement / facility grounding
-    known_places: set[str] = set()
-    known_tokens: set[str] = set()
-    _collect_known_text_and_places(tool_outputs, known_places, known_tokens)
-    std_lower = {w.lower() for w in _STANDARD_CAPITALIZED_WORDS}
-
-    for idx, s in enumerate(response.get("top_settlements") or []):
-        sname = str((s or {}).get("name") or "").strip()
-        if sname and known_places and sname.lower() not in known_places:
-            errors.append(f"Entity guardrail failed: top_settlements[{idx}] name '{sname}' not in tool outputs.")
-
-    for cand in _PLACE_CONTEXT_RE.findall(cleaned_for_words):
-        parts = [p.lower() for p in re.findall(r"[A-Za-z\u0400-\u04FF]{2,}", cand)]
-        if parts and not all(p in known_tokens or p in std_lower for p in parts):
-            errors.append(f"Entity guardrail failed: narrative names ungrounded place/facility '{cand}'.")
-
-    # Guardrail 7: Cited crossing/event codes & injection/range checks
-    if valid_evidence_ids:
-        for code in _CITED_EVENT_OR_CROSSING_RE.findall(narrative):
-            if code not in valid_evidence_ids:
-                errors.append(f"ID guardrail failed: narrative cites '{code}' absent from tool outputs.")
+    narrative_nums = _check_numbers(narrative, cleaned_for_words, tool_outputs, errors)
+    _check_units_and_currency(narrative, tool_json_text, tool_outputs, errors)
+    _check_dates_and_claims(narrative, tool_json_text, errors)
+    _check_actions_and_entities(response, narrative, cleaned_for_words, tool_outputs, require_evidence_match, errors)
 
     inj = INJECTION_LEAK_RE.search(narrative)
     if inj:

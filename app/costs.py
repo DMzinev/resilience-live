@@ -101,6 +101,160 @@ def _default_traffic_for_edges(net, closed_indices: frozenset[int]) -> int:
     return best or assumptions.ROAD_CLASS_DEFAULT_TRAFFIC["fallback"]
 
 
+def _validate_evaluate_args(
+    seasonal_multiplier: float,
+    occupancy: float | None,
+    journeys: float | None,
+    hours: float | None,
+    value_of_time: float | None,
+    traffic_mode: str,
+) -> None:
+    if not (assumptions.SEASONAL_MULTIPLIER_RANGE[0] <= seasonal_multiplier <= assumptions.SEASONAL_MULTIPLIER_RANGE[1]):
+        raise ValueError(
+            f"seasonal_multiplier must be between {assumptions.SEASONAL_MULTIPLIER_RANGE[0]} "
+            f"and {assumptions.SEASONAL_MULTIPLIER_RANGE[1]}"
+        )
+    if occupancy is not None and not (assumptions.OCCUPANCY_BOUNDS[0] <= occupancy <= assumptions.OCCUPANCY_BOUNDS[1]):
+        raise ValueError(f"occupancy must be between {assumptions.OCCUPANCY_BOUNDS[0]} and {assumptions.OCCUPANCY_BOUNDS[1]}")
+    if journeys is not None and not (0 <= journeys <= 200000):
+        raise ValueError("journeys must be between 0 and 200000")
+    if hours is not None and not (0 < hours <= 2160):
+        raise ValueError("hours must be between 0 and 2160")
+    if value_of_time is not None and not (0 <= value_of_time <= 200):
+        raise ValueError("value_of_time must be between 0 and 200")
+    if traffic_mode not in ("user", "road_class_default"):
+        raise ValueError("traffic_mode must be 'user' or 'road_class_default'")
+
+
+def _evaluate_single_tier(
+    net,
+    tier_key: str,
+    spec: dict[str, Any],
+    facs: list[dict[str, Any]],
+    closed_fac_keys: set[tuple[Any, ...]],
+    edge_set: frozenset[int],
+    threshold: float,
+    seasonal_multiplier: float,
+    dur_hours: float | None,
+    data_gaps: list[str],
+    t1_place_times: list[tuple[float, float | None, float | None]],
+) -> dict[str, Any]:
+    if not facs:
+        data_gaps.append(f"Service tier '{tier_key}' has no mapped facilities in this network extract (unknown).")
+        return {
+            "tier": spec["tier"],
+            "label": spec["label"],
+            "weight": spec["weight"],
+            "threshold_min": threshold,
+            "status": "unknown",
+            "facility_count": 0,
+            "open_facility_count": 0,
+            "people_losing_access": None,
+            "people_isolated": None,
+            "isolation_person_hours": None,
+            "disconnected_settlements": [],
+            "note": f"No {spec['label']} facilities in bundled network extract.",
+        }
+
+    base_nodes = list({f["node"] for f in facs})
+    open_facs = [f for f in facs if _facility_key(f) not in closed_fac_keys]
+    open_nodes = list({f["node"] for f in open_facs})
+    base_times = net.times(base_nodes)
+    scen_times = net.times(open_nodes, edge_set) if open_nodes else {}
+
+    lost = isolated = 0.0
+    cut_names: list[str] = []
+    unknown_iso_places: list[str] = []
+    for p in net.data["places"]:
+        raw_pop = p.get("population")
+        pop = (raw_pop or 0) * seasonal_multiplier
+        tb = base_times.get(p["node"])
+        ts = scen_times.get(p["node"])
+        if tier_key == "life_critical":
+            t1_place_times.append((pop, tb, ts))
+        if tb is not None and tb <= threshold and (ts is None or ts > threshold):
+            lost += pop
+        if tb is not None and ts is None:
+            isolated += pop
+            cut_names.append(p["name"])
+            if raw_pop is None:
+                unknown_iso_places.append(p["name"])
+
+    if tier_key == "life_critical" and unknown_iso_places:
+        data_gaps.append(
+            f"{len(unknown_iso_places)} isolated settlement(s) lack OSM population tags "
+            f"({', '.join(unknown_iso_places)}): C3 isolated population is a lower bound."
+        )
+
+    return {
+        "tier": spec["tier"],
+        "label": spec["label"],
+        "weight": spec["weight"],
+        "threshold_min": threshold,
+        "status": "modelled",
+        "facility_count": len(facs),
+        "open_facility_count": len(open_facs),
+        "people_losing_access": round(lost),
+        "people_isolated": round(isolated),
+        "isolation_person_hours": round(isolated * dur_hours) if dur_hours is not None else None,
+        "disconnected_settlements": cut_names,
+        "unknown_population_settlements": unknown_iso_places,
+    }
+
+
+def _run_monte_carlo_draws(
+    rng: random.Random,
+    draws: int,
+    dur_hours: float | None,
+    p10_h: float | None,
+    p90_h: float | None,
+    c3_people: int | None,
+    t1_place_times: list[tuple[float, float | None, float | None]],
+    t1_thresh: float,
+    c4_count: int,
+    displaced_pop: float,
+    edge_set: frozenset[int],
+    eff_journeys: float | None,
+    eff_occupancy: float | None,
+    max_detour: float | None,
+) -> tuple[list[float], list[float], list[float], list[float], list[float], list[float]]:
+    c1_s: list[float] = []
+    c2_s: list[float] = []
+    c3_pop_s: list[float] = []
+    c3_ph_s: list[float] = []
+    c4_s: list[float] = []
+    c5_s: list[float] = []
+    if dur_hours is None or draws <= 0:
+        return c1_s, c2_s, c3_pop_s, c3_ph_s, c4_s, c5_s
+
+    use_tri = p10_h is not None and p90_h is not None and p90_h >= p10_h > 0
+    for _ in range(draws):
+        d_h = rng.triangular(p10_h, p90_h, dur_hours) if use_tri else dur_hours * rng.uniform(*assumptions.DURATION_FACTOR_BOUNDS)
+        pop_factor = rng.uniform(*assumptions.POPULATION_FACTOR_BOUNDS)
+        spd = rng.uniform(*assumptions.SPEED_FACTOR_BOUNDS)
+
+        iso_pop_draw = float(c3_people or 0) * pop_factor
+        c3_pop_s.append(iso_pop_draw)
+        c3_ph_s.append(iso_pop_draw * d_h)
+        c2_s.append(sum(
+            pop * pop_factor for pop, tb, ts in t1_place_times
+            if tb is not None and (tb / spd) <= t1_thresh and (ts is None or (ts / spd) > t1_thresh)
+        ))
+        c4_s.append(float(c4_count) * d_h)
+        c5_s.append(displaced_pop * pop_factor * d_h / 24.0)
+
+        if not edge_set or (eff_journeys is not None and eff_occupancy is not None and max_detour is None):
+            c1_s.append(0.0)
+        elif eff_journeys is not None and eff_occupancy is not None and max_detour is not None:
+            tr_vol = eff_journeys * rng.uniform(*assumptions.TRAFFIC_FACTOR_BOUNDS)
+            occ = min(
+                assumptions.OCCUPANCY_BOUNDS[1],
+                max(assumptions.OCCUPANCY_BOUNDS[0], eff_occupancy * rng.uniform(*assumptions.OCCUPANCY_JITTER_BOUNDS)),
+            )
+            c1_s.append(tr_vol * (d_h / 24.0) * occ * (max_detour / spd) / 60.0)
+    return c1_s, c2_s, c3_pop_s, c3_ph_s, c4_s, c5_s
+
+
 def evaluate(
     net,
     footprint: HazardFootprint | None = None,
@@ -117,21 +271,7 @@ def evaluate(
     seed: int = assumptions.MONTE_CARLO_SEED,
 ) -> dict[str, Any]:
     """Compute C1-C6 indirect costs and seeded Monte Carlo P10/P50/P90 ranges."""
-    if not (assumptions.SEASONAL_MULTIPLIER_RANGE[0] <= seasonal_multiplier <= assumptions.SEASONAL_MULTIPLIER_RANGE[1]):
-        raise ValueError(
-            f"seasonal_multiplier must be between {assumptions.SEASONAL_MULTIPLIER_RANGE[0]} "
-            f"and {assumptions.SEASONAL_MULTIPLIER_RANGE[1]}"
-        )
-    if occupancy is not None and not (assumptions.OCCUPANCY_BOUNDS[0] <= occupancy <= assumptions.OCCUPANCY_BOUNDS[1]):
-        raise ValueError(f"occupancy must be between {assumptions.OCCUPANCY_BOUNDS[0]} and {assumptions.OCCUPANCY_BOUNDS[1]}")
-    if journeys is not None and not (0 <= journeys <= 200000):
-        raise ValueError("journeys must be between 0 and 200000")
-    if hours is not None and not (0 < hours <= 2160):
-        raise ValueError("hours must be between 0 and 2160")
-    if value_of_time is not None and not (0 <= value_of_time <= 200):
-        raise ValueError("value_of_time must be between 0 and 200")
-    if traffic_mode not in ("user", "road_class_default"):
-        raise ValueError("traffic_mode must be 'user' or 'road_class_default'")
+    _validate_evaluate_args(seasonal_multiplier, occupancy, journeys, hours, value_of_time, traffic_mode)
 
     if footprint is None:
         footprint = HazardFootprint(
@@ -160,118 +300,43 @@ def evaluate(
     if eff_journeys is None and traffic_mode == "road_class_default" and edge_set:
         eff_journeys = float(_default_traffic_for_edges(net, edge_set))
         traffic_source = "road_class_default"
-        if eff_occupancy is None:
-            eff_occupancy = assumptions.DEFAULT_OCCUPANCY
-    elif eff_journeys is not None and eff_occupancy is None:
+    if eff_journeys is not None and eff_occupancy is None:
         eff_occupancy = assumptions.DEFAULT_OCCUPANCY
-
     if eff_journeys is None and edge_set:
         data_gaps.append("Daily traffic volume (journeys/day) not supplied; detour delay C1 is unknown.")
 
     detour_info = _detour_stats(net, edge_set)
-
-    # Service-access tiers (C2 & C3)
     tiers_map = _facilities_by_tier(net)
     closed_fac_keys = {_facility_key(f) for f in footprint.closed_facilities}
-    tier_results: dict[str, Any] = {}
     t1_place_times: list[tuple[float, float | None, float | None]] = []
+    tier_results = {
+        tier_key: _evaluate_single_tier(
+            net, tier_key, spec, tiers_map.get(tier_key) or [], closed_fac_keys, edge_set,
+            float((thresholds or {}).get(tier_key, spec["threshold_min"])),
+            seasonal_multiplier, dur_hours, data_gaps, t1_place_times,
+        )
+        for tier_key, spec in assumptions.SERVICE_TIERS.items()
+    }
 
-    for tier_key, spec in assumptions.SERVICE_TIERS.items():
-        facs = tiers_map.get(tier_key) or []
-        threshold = float((thresholds or {}).get(tier_key, spec["threshold_min"]))
-        if not facs:
-            tier_results[tier_key] = {
-                "tier": spec["tier"],
-                "label": spec["label"],
-                "weight": spec["weight"],
-                "threshold_min": threshold,
-                "status": "unknown",
-                "facility_count": 0,
-                "open_facility_count": 0,
-                "people_losing_access": None,
-                "people_isolated": None,
-                "isolation_person_hours": None,
-                "disconnected_settlements": [],
-                "note": f"No {spec['label']} facilities in bundled network extract.",
-            }
-            data_gaps.append(f"Service tier '{tier_key}' has no mapped facilities in this network extract (unknown).")
-            continue
-
-        base_nodes = list({f["node"] for f in facs})
-        open_facs = [f for f in facs if _facility_key(f) not in closed_fac_keys]
-        open_nodes = list({f["node"] for f in open_facs})
-        base_times = net.times(base_nodes)
-        scen_times = net.times(open_nodes, edge_set) if open_nodes else {}
-
-        lost = 0.0
-        isolated = 0.0
-        cut_names: list[str] = []
-        unknown_iso_places: list[str] = []
-        for p in net.data["places"]:
-            raw_pop = p.get("population")
-            pop = (raw_pop or 0) * seasonal_multiplier
-            tb = base_times.get(p["node"])
-            ts = scen_times.get(p["node"])
-            if tier_key == "life_critical":
-                t1_place_times.append((pop, tb, ts))
-            if tb is not None and tb <= threshold and (ts is None or ts > threshold):
-                lost += pop
-            if tb is not None and ts is None:
-                isolated += pop
-                cut_names.append(p["name"])
-                if raw_pop is None:
-                    unknown_iso_places.append(p["name"])
-
-        if tier_key == "life_critical" and unknown_iso_places:
-            data_gaps.append(
-                f"{len(unknown_iso_places)} isolated settlement(s) lack OSM population tags "
-                f"({', '.join(unknown_iso_places)}): C3 isolated population is a lower bound."
-            )
-
-        iso_ph = round(isolated * dur_hours) if dur_hours is not None else None
-        tier_results[tier_key] = {
-            "tier": spec["tier"],
-            "label": spec["label"],
-            "weight": spec["weight"],
-            "threshold_min": threshold,
-            "status": "modelled",
-            "facility_count": len(facs),
-            "open_facility_count": len(open_facs),
-            "people_losing_access": round(lost),
-            "people_isolated": round(isolated),
-            "isolation_person_hours": iso_ph,
-            "disconnected_settlements": cut_names,
-            "unknown_population_settlements": unknown_iso_places,
-        }
-
-    # C1 point estimate
     max_detour = detour_info["max_detour_min"]
     c1_ph: float | None = None
     c1_status = "unknown"
     if not edge_set:
-        c1_ph = 0.0
-        c1_status = "modelled"
+        c1_ph, c1_status = 0.0, "modelled"
     elif eff_journeys is not None and eff_occupancy is not None and dur_hours is not None:
         if max_detour is not None:
             c1_ph = round(eff_journeys * (dur_hours / 24.0) * eff_occupancy * max_detour / 60.0)
             c1_status = "assumed_fallback" if traffic_source == "road_class_default" else "modelled"
         else:
-            c1_ph = 0.0
-            c1_status = "severed_no_detour"
+            c1_ph, c1_status = 0.0, "severed_no_detour"
 
-    # C2 & C3 headline (Tier 1 life-critical)
     t1 = tier_results["life_critical"]
-    c2_people = t1["people_losing_access"]
-    c3_people = t1["people_isolated"]
-    c3_ph = t1["isolation_person_hours"]
-    t1_thresh = t1["threshold_min"]
+    c2_people, c3_people, c3_ph, t1_thresh = t1["people_losing_access"], t1["people_isolated"], t1["isolation_person_hours"], t1["threshold_min"]
 
-    # C4 service outage
     unique_closed_facs = list({_facility_key(f): f for f in footprint.closed_facilities}.values())
     c4_count = len(unique_closed_facs)
     c4_service_hours = round(c4_count * dur_hours) if dur_hours is not None else None
 
-    # C5 displacement
     displaced_pop = sum((p.get("population") or 0) * seasonal_multiplier for p in footprint.displaced_places)
     unknown_disp_places = [p["name"] for p in footprint.displaced_places if p.get("population") is None]
     if unknown_disp_places:
@@ -281,54 +346,10 @@ def evaluate(
         )
     c5_person_days = round(displaced_pop * dur_hours / 24.0, 1) if dur_hours is not None else None
 
-    # Seeded Monte Carlo varying: duration, population factor (census/seasonal), speed factor, traffic, occupancy
-    rng = random.Random(seed)
-    c1_samples: list[float] = []
-    c2_samples: list[float] = []
-    c3_pop_samples: list[float] = []
-    c3_ph_samples: list[float] = []
-    c4_samples: list[float] = []
-    c5_samples: list[float] = []
-
-    if dur_hours is not None and draws > 0:
-        for _ in range(draws):
-            if p10_h is not None and p90_h is not None and p90_h >= p10_h > 0:
-                d_h = rng.triangular(p10_h, p90_h, dur_hours)
-            else:
-                d_h = dur_hours * rng.uniform(*assumptions.DURATION_FACTOR_BOUNDS)
-
-            pop_factor = rng.uniform(*assumptions.POPULATION_FACTOR_BOUNDS)
-            spd = rng.uniform(*assumptions.SPEED_FACTOR_BOUNDS)
-
-            # C3 isolation varies with BOTH duration and population uncertainty
-            iso_pop_draw = float(c3_people or 0) * pop_factor
-            c3_pop_samples.append(iso_pop_draw)
-            c3_ph_samples.append(iso_pop_draw * d_h)
-
-            # C2 access loss varies with speed factor (on travel time) and population uncertainty
-            lost_draw = 0.0
-            for pop, tb, ts in t1_place_times:
-                if tb is not None and (tb / spd) <= t1_thresh and (ts is None or (ts / spd) > t1_thresh):
-                    lost_draw += pop * pop_factor
-            c2_samples.append(lost_draw)
-
-            # C4 and C5 vary with duration (and population for C5)
-            c4_samples.append(float(c4_count) * d_h)
-            c5_samples.append(displaced_pop * pop_factor * d_h / 24.0)
-
-            # C1 detour varies with duration, traffic, occupancy, and speed factor
-            if not edge_set:
-                c1_samples.append(0.0)
-            elif eff_journeys is not None and eff_occupancy is not None:
-                if max_detour is None:
-                    c1_samples.append(0.0)
-                else:
-                    tr = eff_journeys * rng.uniform(*assumptions.TRAFFIC_FACTOR_BOUNDS)
-                    occ = min(
-                        assumptions.OCCUPANCY_BOUNDS[1],
-                        max(assumptions.OCCUPANCY_BOUNDS[0], eff_occupancy * rng.uniform(*assumptions.OCCUPANCY_JITTER_BOUNDS)),
-                    )
-                    c1_samples.append(tr * (d_h / 24.0) * occ * (max_detour / spd) / 60.0)
+    c1_samples, c2_samples, c3_pop_samples, c3_ph_samples, c4_samples, c5_samples = _run_monte_carlo_draws(
+        random.Random(seed), draws, dur_hours, p10_h, p90_h, c3_people, t1_place_times,
+        t1_thresh, c4_count, displaced_pop, edge_set, eff_journeys, eff_occupancy, max_detour,
+    )
 
     def _range(samples: list[float], ndigits: int = 0) -> dict[str, int | float | None]:
         if not samples:

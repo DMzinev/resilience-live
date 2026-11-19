@@ -1,11 +1,9 @@
 """HTTP API v1 and the operator console. Run: uvicorn app.main:app"""
 import asyncio
 import hashlib
-import heapq
 import hmac
 import json
 import logging
-import math
 import threading
 import time
 from collections import deque
@@ -21,7 +19,7 @@ from pydantic import BaseModel, Field
 from . import assumptions, config, costs, galileo, network
 from .agent import analyst, tools as agent_tools
 from .engine import Engine
-from .hazard_adapters import fire as fire_adapter, flood as flood_adapter
+from .hazard_adapters import flood as flood_adapter
 from .sources import SLUG
 from .store import Store, _clean_url
 
@@ -300,61 +298,7 @@ class CostScenario(BaseModel):
 
 def _map_crossings_by_way(base_net: network.Network, target_net: network.Network, crossing_ids: list[str]) -> list[str]:
     """Map burgas_south crossing IDs onto any extended/track network via shared OSM way IDs."""
-    if target_net is base_net:
-        return crossing_ids
-    target_ways = set()
-    for cid in crossing_ids:
-        if cid not in base_net.crossings:
-            raise ValueError(f"Unknown crossing id: {cid}")
-        for ei in base_net.crossings[cid]["edges"]:
-            target_ways.add(base_net.edges[ei]["way"])
-    mapped = [
-        c["id"] for c in target_net.data["crossings"]
-        if any(target_net.edges[ei]["way"] in target_ways for ei in c["edges"])
-    ]
-    return mapped or crossing_ids
-
-
-def _trace_tier1_polyline(net: network.Network, place_name: str, closed: frozenset[int]) -> tuple[float | None, str | None, list[list[float]]]:
-    place = next((p for p in net.data["places"] if p["name"] == place_name), None)
-    if not place:
-        return None, None, []
-    services = net.data.get("services") or []
-    t1 = {f["node"]: f["name"] for f in services if f["tier"] == "life_critical"}
-    if not t1:
-        t1 = {h["node"]: h["name"] for h in net.data.get("hospitals", [])}
-    best = {place["node"]: 0.0}
-    prev: dict[int, tuple[int, int]] = {}
-    pq = [(0.0, place["node"])]
-    while pq:
-        d, u = heapq.heappop(pq)
-        if u in t1:
-            seq: list[tuple[int, int]] = []
-            cur = u
-            while cur in prev:
-                p_nd, ei = prev[cur]
-                seq.append((p_nd, ei))
-                cur = p_nd
-            seq.reverse()
-            coords: list[list[float]] = []
-            for p_nd, ei in seq:
-                e = net.edges[ei]
-                shp = list(e.get("shape") or [net.nodes[e["a"]], net.nodes[e["b"]]])
-                if net.nodes[p_nd] != shp[0] and e["b"] == p_nd:
-                    shp.reverse()
-                coords.extend(shp[1:] if coords else shp)
-            return round(d, 1), t1[u], coords
-        if d > best.get(u, math.inf):
-            continue
-        for v, ei in net.forward[u]:
-            if ei in closed:
-                continue
-            nd = d + net.edges[ei]["min"]
-            if nd < best.get(v, math.inf):
-                best[v] = nd
-                prev[v] = (u, ei)
-                heapq.heappush(pq, (nd, v))
-    return None, None, []
+    return base_net.map_crossings_by_way(target_net, crossing_ids)
 
 
 def _build_map_overlay(base_net: network.Network, net: network.Network, fp, res: dict, crossings: list[str] | None) -> dict:
@@ -389,7 +333,7 @@ def _build_map_overlay(base_net: network.Network, net: network.Network, fp, res:
 
     interim_route = None
     if fp.hazard == "flood" and crossings:
-        mins, target_name, coords = _trace_tier1_polyline(net, "Ahtopol", fp.closed_edge_indices())
+        mins, target_name, coords = net.trace_tier1_polyline("Ahtopol", fp.closed_edge_indices())
         if coords:
             interim_route = {
                 "from": "Ahtopol",
@@ -404,7 +348,7 @@ def _build_map_overlay(base_net: network.Network, net: network.Network, fp, res:
             try:
                 net_4x4 = network.load_region("burgas_south_4x4_tracks")
                 c4 = _map_crossings_by_way(base_net, net_4x4, crossings)
-                m4, t4, coords4 = _trace_tier1_polyline(net_4x4, "Ahtopol", net_4x4.closed_edges(c4))
+                m4, t4, coords4 = net_4x4.trace_tier1_polyline("Ahtopol", net_4x4.closed_edges(c4))
                 if coords4:
                     interim_route = {
                         "from": "Ahtopol",

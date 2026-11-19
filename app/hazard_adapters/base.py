@@ -224,6 +224,37 @@ def _point_near_shapes(
     return False
 
 
+def _any_segment_crosses(
+    road_segs: list[tuple[tuple[float, float], tuple[float, float], tuple[float, float, float, float]]],
+    edge_box: tuple[float, float, float, float],
+    shapes: list[tuple[tuple[float, float, float, float], list[tuple[float, float]]]],
+    close_ring: bool,
+) -> bool:
+    for _sb, pts in shapes:
+        pairs = zip(pts, pts[1:] + pts[:1]) if close_ring else zip(pts, pts[1:])
+        for b1, b2 in pairs:
+            bs, bw, bn, be = min(b1[0], b2[0]), min(b1[1], b2[1]), max(b1[0], b2[0]), max(b1[1], b2[1])
+            if bn < edge_box[0] or bs > edge_box[2] or be < edge_box[1] or bw > edge_box[3]:
+                continue
+            for a1, a2, (rs, rw, rn, re) in road_segs:
+                if not (rn < bs or rs > bn or re < bw or rw > be) and _segments_intersect(a1, a2, b1, b2):
+                    return True
+    return False
+
+
+def _any_vertex_within_buffer(
+    poly_pts: list[tuple[float, float]],
+    ext_box: tuple[float, float, float, float],
+    shapes: list[tuple[tuple[float, float, float, float], list[tuple[float, float]]]],
+    tol: float,
+) -> bool:
+    es, ew, en, ee = ext_box
+    for _sb, pts in shapes:
+        if any(es <= plat <= en and ew <= plon <= ee and distance_m(plat, plon, poly_pts) <= tol for plat, plon in pts):
+            return True
+    return False
+
+
 def _polyline_near_shapes(
     poly_pts: list[tuple[float, float]],
     ring_boxes: list[tuple[tuple[float, float, float, float], list[tuple[float, float]]]],
@@ -238,54 +269,30 @@ def _polyline_near_shapes(
     lat_pad, lon_pad = _pad_deg(buffer_m, lat_ref)
     cand_rings = [(rb, r) for rb, r in ring_boxes if _bbox_overlap(edge_box, rb)]
     cand_lines = [(lb, l) for lb, l in line_boxes if _bbox_overlap(edge_box, lb)]
-    es, ew, en, ee = edge_box[0] - lat_pad, edge_box[1] - lon_pad, edge_box[2] + lat_pad, edge_box[3] + lon_pad
+    ext_box = (edge_box[0] - lat_pad, edge_box[1] - lon_pad, edge_box[2] + lat_pad, edge_box[3] + lon_pad)
+    es, ew, en, ee = ext_box
     cand_pts = [(plat, plon) for plat, plon in points if es <= plat <= en and ew <= plon <= ee]
     if not (cand_rings or cand_lines or cand_pts):
         return False
 
     # 1) Check vertices and segment midpoints of the road edge against candidate shapes
-    sample_pts = list(poly_pts)
-    for (y1, x1), (y2, x2) in zip(poly_pts, poly_pts[1:]):
-        sample_pts.append(((y1 + y2) / 2.0, (x1 + x2) / 2.0))
-    for lat, lon in sample_pts:
-        if _point_near_shapes(lat, lon, cand_rings, cand_lines, cand_pts, buffer_m):
-            return True
+    sample_pts = list(poly_pts) + [((y1 + y2) / 2.0, (x1 + x2) / 2.0) for (y1, x1), (y2, x2) in zip(poly_pts, poly_pts[1:])]
+    if any(_point_near_shapes(lat, lon, cand_rings, cand_lines, cand_pts, buffer_m) for lat, lon in sample_pts):
+        return True
 
     # 2) Exact segment-segment intersection (pre-filtered by edge bbox so large polygons stay fast)
     road_segs = [
         (a1, a2, (min(a1[0], a2[0]), min(a1[1], a2[1]), max(a1[0], a2[0]), max(a1[1], a2[1])))
         for a1, a2 in zip(poly_pts, poly_pts[1:])
     ]
-    for _rb, ring in cand_rings:
-        for b1, b2 in zip(ring, ring[1:] + ring[:1]):
-            bs, bw, bn, be = min(b1[0], b2[0]), min(b1[1], b2[1]), max(b1[0], b2[0]), max(b1[1], b2[1])
-            if bn < edge_box[0] or bs > edge_box[2] or be < edge_box[1] or bw > edge_box[3]:
-                continue
-            for a1, a2, (rs, rw, rn, re) in road_segs:
-                if not (rn < bs or rs > bn or re < bw or rw > be) and _segments_intersect(a1, a2, b1, b2):
-                    return True
-    for _lb, line in cand_lines:
-        for b1, b2 in zip(line, line[1:]):
-            bs, bw, bn, be = min(b1[0], b2[0]), min(b1[1], b2[1]), max(b1[0], b2[0]), max(b1[1], b2[1])
-            if bn < edge_box[0] or bs > edge_box[2] or be < edge_box[1] or bw > edge_box[3]:
-                continue
-            for a1, a2, (rs, rw, rn, re) in road_segs:
-                if not (rn < bs or rs > bn or re < bw or rw > be) and _segments_intersect(a1, a2, b1, b2):
-                    return True
+    if _any_segment_crosses(road_segs, edge_box, cand_rings, True) or _any_segment_crosses(road_segs, edge_box, cand_lines, False):
+        return True
 
     # 3) Check if any candidate shape vertex falls within buffer_m of the road polyline
-    for _rb, ring in cand_rings:
-        for rlat, rlon in ring:
-            if es <= rlat <= en and ew <= rlon <= ee and distance_m(rlat, rlon, poly_pts) <= max(buffer_m, 1.0):
-                return True
-    for _lb, line in cand_lines:
-        for llat, llon in line:
-            if es <= llat <= en and ew <= llon <= ee and distance_m(llat, llon, poly_pts) <= max(buffer_m, 1.0):
-                return True
-    for plat, plon in cand_pts:
-        if distance_m(plat, plon, poly_pts) <= max(buffer_m, 1.0):
-            return True
-    return False
+    tol = max(buffer_m, 1.0)
+    if _any_vertex_within_buffer(poly_pts, ext_box, cand_rings, tol) or _any_vertex_within_buffer(poly_pts, ext_box, cand_lines, tol):
+        return True
+    return any(distance_m(plat, plon, poly_pts) <= tol for plat, plon in cand_pts)
 
 
 def match_network_to_geometry(
