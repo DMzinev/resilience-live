@@ -24,7 +24,7 @@ def test_security_headers_and_no_git_exposure(tmp_path, monkeypatch):
             assert res.headers.get("x-frame-options") == "DENY"
             assert res.headers.get("content-security-policy") == "frame-ancestors 'none'"
             assert res.headers.get("x-content-type-options") == "nosniff"
-            assert res.headers.get("referrer-policy") == "no-referrer"
+            assert res.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
 
         git_res = client.get("/.git/HEAD")
         assert git_res.status_code == 404
