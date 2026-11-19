@@ -181,4 +181,6 @@ def test_analyst_cache_is_bounded_and_static_assets_hardened():
 
     res = subprocess.run([sys.executable, str(ROOT / "scripts" / "update_online.py"), "--list"],
                          cwd=ROOT, text=True, capture_output=True, check=True)
-    assert "Resilience Watch Live" in res.stdout
+    head_sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+                              cwd=ROOT, text=True, capture_output=True, check=True).stdout.strip()
+    assert head_sha in res.stdout

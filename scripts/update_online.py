@@ -23,7 +23,7 @@ def _run(cmd: list[str], capture: bool = False, check: bool = True) -> subproces
 
 
 def list_checkpoints() -> int:
-    out = _run(["git", "log", "--oneline", "--decorate", "main"], capture=True).stdout.strip()
+    out = _run(["git", "log", "--oneline", "--decorate", "HEAD"], capture=True).stdout.strip()
     print(out)
     return 0
 
