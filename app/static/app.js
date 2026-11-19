@@ -43,18 +43,92 @@ legend.onAdd = () => {
 };
 legend.addTo(map);
 
-document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
+function activateTab(tabName) {
   document.querySelectorAll("nav button, .tab").forEach((x) => x.classList.remove("on"));
-  b.classList.add("on"); $("#" + b.dataset.tab).classList.add("on");
+  const btn = document.querySelector(`nav button[data-tab="${tabName}"]`);
+  const pane = document.getElementById(tabName);
+  if (btn) btn.classList.add("on");
+  if (pane) pane.classList.add("on");
+}
+
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
+  activateTab(b.dataset.tab);
 }));
 
-// ---------------------------------------------------------------- operator
+// Mobile view switcher (Split / Full Map / Full Briefing)
+document.querySelectorAll("#mobileViewBar button").forEach((btn) => btn.addEventListener("click", () => {
+  document.querySelectorAll("#mobileViewBar button").forEach((b) => b.classList.remove("active"));
+  btn.classList.add("active");
+  const mainEl = $("#appMain");
+  if (mainEl) mainEl.dataset.mview = btn.dataset.mview;
+  setTimeout(() => map.invalidateSize(), 60);
+}));
+window.addEventListener("resize", () => map.invalidateSize());
+
+// ---------------------------------------------------------------- operator mode & modal
 const key = () => sessionStorage.getItem("opkey") || "";
-$("#keyBtn").addEventListener("click", () => {
-  const v = prompt("Operator key (kept only in this browser tab). Leave empty to sign out.", key());
-  if (v !== null) { v ? sessionStorage.setItem("opkey", v) : sessionStorage.removeItem("opkey"); render(); }
+const isOpUnlocked = () => sessionStorage.getItem("opmode") === "1" || Boolean(key());
+
+function syncOperatorUi() {
+  const unlocked = isOpUnlocked();
+  document.body.classList.toggle("op-unlocked", unlocked);
+  const btn = $("#keyBtn");
+  if (btn) {
+    btn.textContent = unlocked ? (key() ? "Operator mode: KEY SET" : "Operator mode: ON") : "Operator mode";
+    btn.classList.toggle("op-active", unlocked);
+  }
+  if (!unlocked) {
+    const activeTab = document.querySelector("nav button.on")?.dataset.tab;
+    if (activeTab === "repair" || activeTab === "log") {
+      activateTab("situation");
+      if (ACTIVE_MODE === "repair") selectMode("live");
+    }
+  }
+}
+
+function openOpModal() {
+  const modal = $("#opModal");
+  const input = $("#opKeyInput");
+  if (!modal) return;
+  if (input) input.value = key();
+  modal.hidden = false;
+  setTimeout(() => input?.focus(), 30);
+}
+
+function closeOpModal() {
+  const modal = $("#opModal");
+  if (modal) modal.hidden = true;
+}
+
+$("#keyBtn")?.addEventListener("click", openOpModal);
+$("#opModalClose")?.addEventListener("click", closeOpModal);
+$("#opModal")?.addEventListener("click", (e) => {
+  if (e.target.id === "opModal") closeOpModal();
 });
+$("#opUnlockBtn")?.addEventListener("click", () => {
+  const v = ($("#opKeyInput")?.value || "").trim();
+  if (v) sessionStorage.setItem("opkey", v);
+  sessionStorage.setItem("opmode", "1");
+  closeOpModal();
+  syncOperatorUi();
+  render();
+});
+$("#opLockBtn")?.addEventListener("click", () => {
+  sessionStorage.removeItem("opkey");
+  sessionStorage.removeItem("opmode");
+  closeOpModal();
+  syncOperatorUi();
+  render();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("#opModal") && !$("#opModal").hidden) closeOpModal();
+});
+
 async function act(crossing, action) {
+  if (!key()) {
+    openOpModal();
+    return;
+  }
   const body = { crossing, action };
   if (action === "traffic") {
     const v = prompt("Vehicles per day on this crossing (from a count or the road agency; never guessed):");
@@ -72,7 +146,7 @@ async function act(crossing, action) {
   if (!r.ok) alert((await r.json()).detail || r.statusText);
 }
 window.act = act;
-const opsButtons = (id) => key() ? `<div class="ops">
+const opsButtons = (id) => isOpUnlocked() ? `<div class="ops op-only">
   <button onclick="act('${id}','close')">Confirm closure</button><button onclick="act('${id}','report')">Field report</button>
   <button onclick="act('${id}','open')">Reopen</button><button onclick="act('${id}','clear')">Clear override</button>
   <button onclick="act('${id}','traffic')">Traffic data</button></div>` : "";
@@ -202,7 +276,7 @@ async function openCrossing(id) {
     If closed alone <span class="label">Modelled</span>: ${fmt(c.population_disconnected)} people cut off, ${fmt(c.population_losing_access)} lose 30-min hospital access.
     ${inc ? `<div style="margin-top:6px"><b>${esc(inc.rule)}</b>${inc.evidence.map(evHtml).join("")}</div>` : ""}
     <div class="ops"><button onclick="whatIf('${id}')">What-if: close for 24 h</button></div><div id="wi-${id}"></div>${opsButtons(id)}`;
-  L.popup({ maxWidth: 360 }).setLatLng([c.lat, c.lon]).setContent(html).openOn(map);
+  L.popup({ maxWidth: 340 }).setLatLng([c.lat, c.lon]).setContent(html).openOn(map);
 }
 window.whatIf = async (id) => {
   const box = document.getElementById("wi-" + id);
@@ -321,6 +395,9 @@ async function runSelectedScenario(seqOverride) {
 
 function scenarioBarHtml() {
   return `
+    <div class="tab-intro">
+      <b>Civil Protection &amp; Municipal Impact Overview</b> — Quantifies indirect hazard disruption costs (hospital isolation &amp; detour person-hours) for municipal, national, EU &amp; international emergency authorities.
+    </div>
     <div class="card">
       <b>Scenario &amp; Multi-Hazard Selector</b> <span class="label">Offline-ready</span>
       <div class="seg">
@@ -357,7 +434,7 @@ function scenarioBarHtml() {
         </div>` : ""}
       ${ACTIVE_MODE === "s2" ? `
         <div class="form-row">
-          <span class="muted">Region switched automatically to <b>emsr738</b> (Yambol–Bolyarovo–Burgas). CEMS duration: <b>72 h</b> (24–192 h).</span>
+          <span class="muted">Region switched automatically to <b>emsr738</b> (Yambol–Bolyarovo–Burgas). Copernicus EMS duration: <b>72 h</b> (24–192 h).</span>
         </div>
         <div class="form-row">
           <label>Season × <input id="s2Season" type="number" min="1" max="5" step="0.5" value="${SCEN_STATE.s2Season}" style="width:54px"></label>
@@ -411,15 +488,17 @@ function costCardsHtml(cost, brief) {
     </div>
     ${ov.interim_route ? `<div class="card"><b>Interim route:</b> ${esc(ov.interim_route.label)}</div>` : ""}
     <div class="card">
-      <b>Rule-based analyst</b> <span class="pill st-${brief.confidence === "high" ? "reopened" : brief.confidence === "medium" ? "suspected" : "reported"}">${esc(brief.confidence)} confidence</span>
+      <b>Executive Briefing (Rule-Based Analyst)</b> <span class="pill st-${brief.confidence === "high" ? "reopened" : brief.confidence === "medium" ? "suspected" : "reported"}">${esc(brief.confidence)} confidence</span>
       <p style="margin:6px 0">${esc(brief.narrative)}</p>
       ${(brief.priority_actions || []).map((a) => `<div class="act high"><b>${esc(a.action)}</b><br><span class="muted">${esc(a.reason)} · evidence: ${esc((a.evidence_ids || []).join(", "))}</span></div>`).join("")}
       ${brief.data_gaps && brief.data_gaps.length ? `<div class="muted" style="margin-top:6px"><b>Data gaps (treated as unknown):</b> ${brief.data_gaps.map(esc).join(" · ")}</div>` : ""}
     </div>
     <h3>Service-access tiers (C2 / C3)</h3>
-    <table><tr><th>Tier</th><th>Threshold</th><th>Lose access</th><th>Isolated</th></tr>
-      ${tiers.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.threshold_min} min</td><td>${t.people_losing_access == null ? "unknown" : fmt(t.people_losing_access)}</td><td>${t.people_isolated == null ? "unknown" : fmt(t.people_isolated)}</td></tr>`).join("")}
-    </table>
+    <div class="table-wrap">
+      <table><tr><th>Tier</th><th>Threshold</th><th>Lose access</th><th>Isolated</th></tr>
+        ${tiers.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.threshold_min} min</td><td>${t.people_losing_access == null ? "unknown" : fmt(t.people_losing_access)}</td><td>${t.people_isolated == null ? "unknown" : fmt(t.people_isolated)}</td></tr>`).join("")}
+      </table>
+    </div>
     <h3>Assumptions list (${assumpRows.length})</h3>
     <div class="assump-list">
       <table><tr><th>Parameter</th><th>Value</th><th>Owner / Source</th></tr>
@@ -463,13 +542,13 @@ function renderSituation() {
     </div>
     ${x.if_reports_confirmed ? `<div class="card">If the reported crossings are confirmed: <b>${fmt(x.if_reports_confirmed.population_disconnected)}</b> people cut off,
       <b>${fmt(x.if_reports_confirmed.population_losing_access)}</b> lose 30-min access <span class="label">Modelled</span></div>` : ""}
-    <h3>Proposed response (rule-based checklist)</h3>
-    ${x.actions.length ? x.actions.map((a) => `<div class="act ${a.priority}"><b>${a.priority}</b> · ${esc(a.text)}</div>`).join("") : '<p class="muted">No action needed: no active incidents.</p>'}
-    ${x.repair_priority.length > 1 ? `<h3>Repair priority</h3><table><tr><th>Crossing</th><th>Reconnects</th><th>Restores access</th></tr>
-      ${x.repair_priority.map((r) => `<tr><td>${esc(r.name)}</td><td>${fmt(r.reconnects_people)}</td><td>${fmt(r.restores_access_people)}</td></tr>`).join("")}</table>` : ""}
-    ${x.cost.length ? `<h3>Cost clock per closure</h3><table><tr><th>Crossing</th><th>Since</th><th>Detour</th><th>Person-h</th></tr>
+    <h3>Recommended Civil-Protection Response</h3>
+    ${x.actions.length ? x.actions.map((a) => `<div class="act ${a.priority}"><b>${a.priority}</b> · ${esc(a.text)}</div>`).join("") : '<p class="muted">No immediate emergency action required: no active confirmed closures.</p>'}
+    ${x.repair_priority.length > 1 ? `<h3>Immediate Restoration Priority</h3><div class="table-wrap"><table><tr><th>Crossing</th><th>Reconnects</th><th>Restores access</th></tr>
+      ${x.repair_priority.map((r) => `<tr><td>${esc(r.name)}</td><td>${fmt(r.reconnects_people)}</td><td>${fmt(r.restores_access_people)}</td></tr>`).join("")}</table></div>` : ""}
+    ${x.cost.length ? `<h3>Cost clock per closure</h3><div class="table-wrap"><table><tr><th>Crossing</th><th>Since</th><th>Detour</th><th>Person-h</th></tr>
       ${x.cost.map((r) => `<tr><td>${esc(r.name)}${r.final ? ' <span class="label">reopened</span>' : ""}</td><td>${local(r.failed_at)}</td>
-      <td>${r.detour_min == null ? "no route" : r.detour_min + " min"}</td><td>${r.rate_per_hour != null ? fmt(r.person_hours) : r.trips_per_hour != null ? fmt(r.trips_prevented) + " trips prevented" : '<span class="muted">needs traffic</span>'}</td></tr>`).join("")}</table>` : ""}`;
+      <td>${r.detour_min == null ? "no route" : r.detour_min + " min"}</td><td>${r.rate_per_hour != null ? fmt(r.person_hours) : r.trips_per_hour != null ? fmt(r.trips_prevented) + " trips prevented" : '<span class="muted">needs traffic</span>'}</td></tr>`).join("")}</table></div>` : ""}`;
   bindScenarioControls();
   tick();
 }
@@ -478,31 +557,41 @@ function renderIncidents() {
   if (!SNAP) return;
   const s = SNAP;
   $("#nInc").textContent = s.incidents.length || "";
+  const intro = `<div class="tab-intro">
+    <b>Active &amp; Recent Road / Bridge Closures</b> — Crossings flagged by satellite or national feeds (Fusion Rules F1–F7). Satellite signals flag suspected risk; confirmed status requires an official road-agency closure or field operator verification.
+  </div>`;
   const card = (i, closed) => `<div class="card"><div class="top"><b>${esc(i.name)}</b><span class="pill st-${i.status}">${i.status}</span></div>
     <span class="muted">${esc(i.crossing)} · opened ${local(i.opened_at)}${i.failed_at ? " · failed " + local(i.failed_at) : ""}${closed ? " · closed " + local(i.closed_at) : ""}</span>
     <div><b>${esc(i.rule)}</b></div>${(i.evidence || []).map(evHtml).join("")}${closed ? "" : opsButtons(i.crossing)}</div>`;
-  $("#incidents").innerHTML = (s.incidents.length ? s.incidents.map((i) => card(i, false)).join("") : '<p class="muted">No open incidents.</p>') +
-    (s.recent_closed.length ? "<h3>Recently closed (14 days)</h3>" + s.recent_closed.map((i) => card(i, true)).join("") : "") +
-    (key() ? "" : '<p class="muted">Operators: set the operator key (top right) to confirm, report or reopen crossings.</p>');
+  $("#incidents").innerHTML = intro +
+    (s.incidents.length ? s.incidents.map((i) => card(i, false)).join("") : '<p class="muted">No open road or bridge incidents at this moment.</p>') +
+    (s.recent_closed.length ? "<h3>Recently resolved (14 days)</h3>" + s.recent_closed.map((i) => card(i, true)).join("") : "") +
+    (isOpUnlocked() ? "" : '<p class="muted">Field operators &amp; municipal administrators: click <b>Operator mode</b> (top right) to verify closures, enter traffic counts, or reopen crossings.</p>');
 }
 
 function renderSources() {
   if (!SNAP) return;
   const color = { ok: "#22c55e", degraded: "#eab308", error: "#dc2626", pending: "#64748b", not_configured: "#475569" };
-  $("#sources").innerHTML = `<table><tr><th>Source</th><th>Status</th><th>Last success</th><th>Signals</th></tr>
-    ${SNAP.sources.map((h) => `<tr><td>${esc(h.source)}<br><span class="muted">every ${Math.round(h.interval_s / 60)} min</span></td>
+  const intro = `<div class="tab-intro">
+    <b>Official EU &amp; National Data Feeds</b> — Live polling status of European Union (Copernicus EMS Rapid Mapping, GloFAS River Discharge, Meteoalarm) and Bulgarian national road-agency (APIA DATEX II) hazard feeds.
+  </div>`;
+  $("#sources").innerHTML = intro + `<div class="table-wrap"><table><tr><th>Official Source</th><th>Status</th><th>Last check</th><th>Active signals</th></tr>
+    ${SNAP.sources.map((h) => `<tr><td><b>${esc(h.source)}</b><br><span class="muted">polls every ${Math.round(h.interval_s / 60)} min</span></td>
     <td><span class="dot" style="background:${color[h.status] || "#64748b"}"></span>${esc(h.status.replace("_", " "))}${h.expired ? " · expired (F5)" : ""}</td>
     <td>${ago(h.last_ok)}</td><td>${h.signals} (${h.matched} on crossings)</td></tr>
-    ${h.last_error ? `<tr><td colspan="4" class="muted">${esc(h.last_error)}</td></tr>` : ""}`).join("")}</table>
-    <p class="muted">Database: ${esc(SNAP.database.kind)} ${SNAP.database.ok ? "ok" : "unavailable, running in memory"}.
-    Service started ${local(SNAP.started_at)}. Snapshot v${SNAP.version}. Raw payloads are stored on change: <a href="/v1/raw" target="_blank">/v1/raw</a>.</p>`;
+    ${h.last_error ? `<tr><td colspan="4" class="muted">${esc(h.last_error)}</td></tr>` : ""}`).join("")}</table></div>
+    <p class="muted op-only">System diagnostics (Operator mode): Database ${esc(SNAP.database.kind)} (${SNAP.database.ok ? "ok" : "in-memory fallback"}).
+    Service started ${local(SNAP.started_at)} · Snapshot v${SNAP.version} · Archived raw feed payloads: <a href="/v1/raw" target="_blank" rel="noopener">/v1/raw</a>.</p>`;
 }
 
 function renderLog() {
   if (!SNAP) return;
-  $("#log").innerHTML = SNAP.events.length ? `<table><tr><th>Time</th><th>Crossing</th><th>Change</th><th>By</th></tr>
-    ${SNAP.events.map((e) => `<tr><td>${local(e.at)}</td><td>${esc(e.note)}</td><td>${esc(e.from_status)} → <b>${esc(e.to_status)}</b><br><span class="muted">${esc(e.rule)}</span></td><td>${esc(e.by)}</td></tr>`).join("")}</table>`
-    : '<p class="muted">No status changes yet.</p>';
+  const intro = `<div class="tab-intro">
+    <b>Crossing Status Audit Trail (Operator &amp; Audit Tool)</b> — Chronological log of every automatic fusion rule transition (F1–F7) and authenticated operator override across monitored crossings.
+  </div>`;
+  $("#log").innerHTML = intro + (SNAP.events.length ? `<div class="table-wrap"><table><tr><th>Time</th><th>Crossing</th><th>Transition &amp; Rule</th><th>Source / Actor</th></tr>
+    ${SNAP.events.map((e) => `<tr><td>${local(e.at)}</td><td>${esc(e.note)}</td><td>${esc(e.from_status)} → <b>${esc(e.to_status)}</b><br><span class="muted">${esc(e.rule)}</span></td><td>${esc(e.by)}</td></tr>`).join("")}</table></div>`
+    : '<p class="muted">No crossing status changes recorded in the current session.</p>');
 }
 
 function renderAnalystTab() {
@@ -513,22 +602,24 @@ function renderAnalystTab() {
     `<option value="${esc(c.id)}" ${c.id === prevCid ? "selected" : ""}>${esc(c.id)} · ${esc(c.name)}</option>`
   ).join("");
   $("#analyst").innerHTML = `
+    <div class="tab-intro">
+      <b>Executive Decision Briefing (Rule-Based Analyst)</b> — Structured situation report for municipal, national &amp; EU civil-protection authorities. Every number is deterministically computed and cross-checked against official evidence IDs.
+    </div>
     <div class="card">
-      <b>Rule-based analyst</b> <span class="label">Deterministic</span>
-      <p class="muted" style="margin:6px 0">Explains deterministic tool outputs (C1–C5, service tiers, and evidence IDs) without inventing figures.</p>
+      <b>Select Scenario Briefing</b> <span class="label">Deterministic</span>
       <div class="ops">
-        <button id="anTabS1">Load S1 Flood</button>
-        <button id="anTabS2">Load S2 Fire EMSR738</button>
-        <button id="anTabLive">Live feeds</button>
+        <button id="anTabS1">S1: Tsarevo Flood (Sept 2023)</button>
+        <button id="anTabS2">S2: Wildfire EMSR738 (Jul 2024)</button>
+        <button id="anTabLive">Live Monitoring</button>
       </div>
-      <div class="form-row" style="margin-top:8px">
-        <label>Custom crossing:
+      <div class="form-row op-only" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)">
+        <label>Operator / What-if single crossing test:
           <select id="anCustomCross">${opts}</select>
         </label>
-        <button class="ghost" id="anCustomRun">Run crossing</button>
+        <button class="ghost" id="anCustomRun">Simulate 24 h closure</button>
       </div>
     </div>
-    <div id="anOut">${SCEN_STATE.loading || SCEN_STATE.error || SCEN_STATE.cost ? costCardsHtml(SCEN_STATE.cost, SCEN_STATE.brief) : '<p class="muted">Select S1 Flood or S2 Fire EMSR738 above (or on the Situation tab) to view the rule-based analyst brief.</p>'}</div>`;
+    <div id="anOut">${SCEN_STATE.loading || SCEN_STATE.error || SCEN_STATE.cost ? costCardsHtml(SCEN_STATE.cost, SCEN_STATE.brief) : '<p class="muted">Select <b>S1: Tsarevo Flood</b> or <b>S2: Wildfire EMSR738</b> above to generate the full executive briefing, affected settlement breakdown, and assumption registry.</p>'}</div>`;
   $("#anTabS1")?.addEventListener("click", () => selectMode("s1"));
   $("#anTabS2")?.addEventListener("click", () => selectMode("s2"));
   $("#anTabLive")?.addEventListener("click", () => selectMode("live"));
@@ -584,6 +675,7 @@ function renderAnalystTab() {
 }
 
 function render() {
+  syncOperatorUi();
   if (!SNAP) return;
   renderSituation(); renderAnalystTab(); renderIncidents(); renderSources(); renderLog(); paintMarkers();
   $("#updated").textContent = "data " + ago(SNAP.generated_at);
@@ -681,7 +773,7 @@ function openRepairUnit(id) {
     Standalone share (from all-closed state): link criticality ${(u.share_b * 100).toFixed(1)} % · access ${(u.share_c * 100).toFixed(1)} % · NACH ${(u.share_a * 100).toFixed(1)} %<br>
     Repair <span class="label">Assumed</span>: ${fmt(u.cost_eur)} EUR · ${u.time_days} days<br>
     Rank under assumption changes: P10 ${s.rank_p10} · P50 ${s.rank_p50} · P90 ${s.rank_p90} (top-10 in ${Math.round(s.prob_top10 * 100)} % of draws)`;
-  L.popup({ maxWidth: 380 }).setLatLng([u.lat, u.lon]).setContent(html).openOn(map);
+  L.popup({ maxWidth: 340 }).setLatLng([u.lat, u.lon]).setContent(html).openOn(map);
 }
 window.repairFocus = (id) => {
   const u = REPAIR.units.find((x) => x.id === id);
@@ -699,10 +791,12 @@ function repairCurveSvg(curve) {
 function renderRepairTab() {
   const box = $("#repair");
   if (!box) return;
+  const intro = `<div class="tab-intro">
+    <b>Engineering Restoration Priority (Gabrovo Study · Operator Mode)</b> — Precomputed post-flood road repair sequence for municipal &amp; road-agency engineers. Ranks damaged sections by Hybrid Score F = (Link Criticality + Hospital Access Loss + Space Syntax NACH) ÷ Repair Effort.
+  </div>`;
   if (!REPAIR) {
-    box.innerHTML = `<div class="card"><b>Repair order</b> <span class="label">Modelled</span>
-      <p class="muted" style="margin:6px 0">Which flood-damaged road sections to repair first (Gabrovo, Tryavna, Dryanovo, Sevlievo): hybrid score F
-      = (link criticality + access loss + NACH) / repair effort, greedy order. Precomputed offline by <code>scripts/repair_priority.py</code>.</p>
+    box.innerHTML = intro + `<div class="card"><b>Repair order · Gabrovo region</b> <span class="label">Modelled</span>
+      <p class="muted" style="margin:6px 0">Determines which flood-damaged road sections to repair first across Gabrovo, Tryavna, Dryanovo &amp; Sevlievo (precomputed offline by <code>scripts/repair_priority.py</code>).</p>
       <div class="ops"><button id="repairLoad">${repairLoading ? "Loading…" : "Load Gabrovo scenario"}</button></div>
       ${repairError ? `<p class="muted">Error: ${esc(repairError)}</p>` : ""}</div>`;
     $("#repairLoad")?.addEventListener("click", () => loadRepair(false));
@@ -710,7 +804,7 @@ function renderRepairTab() {
   }
   const t = REPAIR.totals, ex = REPAIR.exact_check, rows = repairAll ? REPAIR.sequence : REPAIR.sequence.slice(0, 15);
   const w = REPAIR.weights, hz = REPAIR.hazard, shown = nachLayer && map.hasLayer(nachLayer);
-  box.innerHTML = `
+  box.innerHTML = intro + `
     <div class="card"><b>Repair order · ${esc(REPAIR.region)}</b> <span class="label">Modelled</span>
       <p class="muted" style="margin:6px 0"><b>${esc(hz.label)}</b> (${esc(hz.source || "")}). ${esc(hz.event_id)}; no observed flood extent exists for this area.</p>
       <div class="ops"><button id="repairReload" class="ghost">Reload</button>
@@ -723,9 +817,11 @@ function renderRepairTab() {
     </div>
     <div class="card">${repairCurveSvg(REPAIR.curve)}</div>
     <h3>Repair sequence</h3>
-    <table><tr><th>#</th><th>Section</th><th>F</th><th>Cost € (assumed)</th><th>Days</th></tr>
-      ${rows.map((r) => `<tr style="cursor:pointer" onclick="repairFocus('${esc(r.unit)}')"><td>${r.step}</td><td>${esc(r.name)}</td><td>${r.F.toFixed(3)}</td>
-        <td>${fmt(r.cost_eur)}</td><td>${r.start_day}–${r.end_day}</td></tr>`).join("")}</table>
+    <div class="table-wrap">
+      <table><tr><th>#</th><th>Section</th><th>F</th><th>Cost € (assumed)</th><th>Days</th></tr>
+        ${rows.map((r) => `<tr style="cursor:pointer" onclick="repairFocus('${esc(r.unit)}')"><td>${r.step}</td><td>${esc(r.name)}</td><td>${r.F.toFixed(3)}</td>
+          <td>${fmt(r.cost_eur)}</td><td>${r.start_day}–${r.end_day}</td></tr>`).join("")}</table>
+    </div>
     <div class="ops" style="margin-top:6px"><button id="repairMore" class="ghost">${repairAll ? "Show top 15" : `Show all ${REPAIR.sequence.length}`}</button></div>
     <p class="muted" style="margin-top:8px">F = (${w.B_link_criticality}·B + ${w.C_access_loss}·C + ${w.A_nach}·A) / effort; weights, costs and times are team assumptions.
       ${ex ? `Greedy vs exhaustive order on the top ${ex.units.length} sections: ${ex.greedy_gap_pct} % gap.` : ""}</p>
@@ -736,5 +832,6 @@ function renderRepairTab() {
   $("#repairNach")?.addEventListener("change", (e) => { e.target.checked ? nachLayer.addTo(map) : nachLayer.remove(); });
 }
 
+syncOperatorUi();
 renderRepairTab();
 loadNetwork("burgas_south", true).then(connect);

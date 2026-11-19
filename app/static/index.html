@@ -2,30 +2,38 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Resilience Watch Live: infrastructure failure console</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Resilience Watch Live: Civil Protection &amp; Infrastructure Resilience Console</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header>
-  <div class="brand"><strong>Resilience Watch</strong> <span>Live · Burgas south pilot</span></div>
+  <div class="brand">
+    <strong>Resilience Watch</strong>
+    <span class="brand-sub">Municipal, National &amp; EU Civil Resilience Console · Bulgaria Pilots</span>
+  </div>
   <div class="status">
     <span id="live" class="pill off">connecting…</span>
     <span id="updated" class="muted"></span>
-    <button id="keyBtn" class="ghost">Operator key</button>
+    <button id="keyBtn" class="ghost" title="Unlock operator controls, engineering repair order, and audit log">Operator mode</button>
   </div>
 </header>
-<main>
+<div class="mobile-view-bar" id="mobileViewBar" aria-label="Mobile layout switcher">
+  <button type="button" data-mview="split" class="active">Split view</button>
+  <button type="button" data-mview="map">Full map</button>
+  <button type="button" data-mview="panel">Full briefing</button>
+</div>
+<main id="appMain" data-mview="split">
   <section id="map"></section>
   <aside>
-    <nav>
-      <button data-tab="situation" class="on">Situation</button>
-      <button data-tab="analyst">Rule-based analyst</button>
-      <button data-tab="incidents">Incidents <b id="nInc"></b></button>
-      <button data-tab="repair">Repair order</button>
-      <button data-tab="sources">Sources</button>
-      <button data-tab="log">Log</button>
+    <nav aria-label="Console sections">
+      <button data-tab="situation" class="on" title="Live situation &amp; multi-hazard indirect-cost assessment">Situation</button>
+      <button data-tab="analyst" title="Executive decision briefing &amp; recommended actions">Briefing</button>
+      <button data-tab="incidents" title="Active and recent road &amp; bridge closures">Closures <b id="nInc"></b></button>
+      <button data-tab="sources" title="Official EU Copernicus &amp; national data feeds">Data Feeds</button>
+      <button data-tab="repair" class="op-only" title="Operator/Engineering tool: Precomputed post-flood road repair priority (Gabrovo)">Repair Priority</button>
+      <button data-tab="log" class="op-only" title="Operator/Audit tool: Chronological crossing status change log">Audit Log</button>
     </nav>
     <div id="situation" class="tab on"></div>
     <div id="analyst" class="tab"></div>
@@ -33,12 +41,33 @@
     <div id="repair" class="tab"></div>
     <div id="sources" class="tab"></div>
     <div id="log" class="tab"></div>
-    <footer class="muted">Status is set automatically from official feeds (rules F1–F5) and can be overridden by an
-      operator. Detection takes minutes to hours (feed cadence); recalculation takes milliseconds. Numbers are labelled
-      <i>Observed</i>, <i>Modelled</i> or <i>Assumed</i>. © European Union, Copernicus Emergency Management Service;
-      © OpenStreetMap contributors (ODbL). <a href="/docs" target="_blank">API</a></footer>
+    <footer class="muted">
+      Decision-support prototype for municipal, national &amp; EU civil-protection authorities. Status is set automatically from official feeds (rules F1–F7) and can be verified by an operator. Every figure is labelled <i>Observed</i>, <i>Modelled</i> or <i>Assumed</i>.
+      © European Union, Copernicus Emergency Management Service; © OpenStreetMap contributors (ODbL). <a href="/docs" target="_blank" rel="noopener">API</a>
+    </footer>
   </aside>
 </main>
+<div id="opModal" class="modal-backdrop" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="opModalTitle">
+    <div class="top">
+      <b id="opModalTitle">Operator &amp; Engineering Mode</b>
+      <button type="button" id="opModalClose" class="ghost">Close</button>
+    </div>
+    <p class="muted" style="margin:8px 0">
+      Standard view is streamlined for municipal, government, EU &amp; international decision-makers.
+      Unlock <b>Operator Mode</b> to access engineering &amp; system tools (<b>Repair Priority · Gabrovo</b>, <b>Audit Log</b>, custom crossing tester, and live crossing status overrides).
+    </p>
+    <div class="form-row" style="margin-top:10px">
+      <label style="flex:1">Operator key (for live database writes, or leave blank for read-only engineering tools):
+        <input id="opKeyInput" type="password" placeholder="Enter X-Operator-Key or click Unlock below" style="width:100%;margin-top:4px">
+      </label>
+    </div>
+    <div class="ops" style="margin-top:10px;justify-content:flex-end">
+      <button type="button" id="opLockBtn" class="ghost">Return to Standard View</button>
+      <button type="button" id="opUnlockBtn" class="primary-btn">Unlock Operator &amp; Engineering Tools</button>
+    </div>
+  </div>
+</div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="/static/app.js"></script>
 </body>
