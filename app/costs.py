@@ -328,6 +328,16 @@ def evaluate(
     detour_info = _detour_stats(net, edge_set)
     if detour_info.get("truncated"):
         data_gaps.append("detour_search_truncated_at_40_pairs")
+    eff_vot = value_of_time if value_of_time is not None else assumptions.DEFAULT_VALUE_OF_TIME_EUR
+    od_info = (
+        net.od_detour_summary(
+            edge_set,
+            vot_eur_per_h=eff_vot,
+            voc_eur_per_km=assumptions.DEFAULT_VEHICLE_OPERATING_COST_EUR_KM,
+        )
+        if hasattr(net, "od_detour_summary")
+        else None
+    )
     tiers_map = _facilities_by_tier(net)
     closed_fac_keys = {_facility_key(f) for f in footprint.closed_facilities}
     t1_place_times: list[tuple[float, float | None, float | None]] = []
@@ -476,8 +486,10 @@ def evaluate(
                 "routing_algorithm": detour_info.get("algorithm", "A*"),
                 "reroutable_edges": detour_info["reroutable_edges"],
                 "severed_edges": detour_info["severed_edges"],
+                "corridor_bypasses": detour_info.get("corridor_bypasses", 0),
                 "evaluated_edge_pairs": detour_info.get("evaluated_edge_pairs"),
                 "truncated": bool(detour_info.get("truncated")),
+                "od_network_detour": od_info,
                 "traffic_source": traffic_source if eff_journeys is not None else "unknown",
                 "daily_journeys": eff_journeys,
                 "occupancy": eff_occupancy,

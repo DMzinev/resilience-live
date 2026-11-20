@@ -60,6 +60,7 @@ Detection depends on the publishers and takes minutes to hours. Recalculation ta
 | `POST /v1/costs/scenario` | C1–C6 indirect-cost engine + map overlay with P10–P90 sensitivity range |
 | `POST /v1/costs/compare` | Conditional Road A vs Road B indirect-cost comparison (Tsarevo fixture or dynamic `region`/`crossing_a`/`crossing_b` + opt-in stock depletion) |
 | `POST /v1/costs/sequence` | Generalized repair sequencing (exact bitmask DP / insertion local search) + Value-of-Information (`VOI`) scout ranking |
+| `GET /v1/costs/proof` | Runtime verification proofs for tight A* admissibility/parity (`minutes` & `GC`), flow conservation, scaling, and diamond ground truth |
 | `POST /v1/analyst/explain` | validated rule-based analyst brief grounded in tool outputs |
 | `GET /v1/priority` | precomputed hybrid-F repair order by `?region=` (e.g. `gabrovo`) |
 | `GET /v1/galileo/cap/{crossing}` | mock CAP 1.2 alert prototype for Galileo EWSS (non-operational) |
