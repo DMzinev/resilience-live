@@ -181,7 +181,7 @@ class Engine:
             await self.poll(module, temp_client)
 
     # ------------------------------------------------------------ operator
-    async def act(self, crossing, action, at=None, note="", params=None):
+    async def act(self, crossing, action, at=None, note="", params=None, actor="operator-key"):
         if crossing not in self.net.crossings:
             raise ValueError("Unknown crossing.")
         if action not in ACTIONS:
@@ -200,8 +200,9 @@ class Engine:
         async with self.act_lock:
             row = {"id": None, "crossing": crossing, "action": action, "at": iso(parse_at(at, t)),
                    "note": str(note or "")[:300], "params": clean}
-            await self.store.add_action({k: v for k, v in row.items() if k != "id"})
+            await self.store.add_action({k: v for k, v in row.items() if k != "id"}, actor=actor)
             row["id"] = uuid.uuid4().hex[:8]
+            row["actor"] = actor
             self.actions.append(row)
             await self.recompute(f"operator {action}")
             return row
@@ -312,7 +313,8 @@ class Engine:
         snap = {
             "generated_at": iso(t), "started_at": self.started_at, "reason": reason,
             "region": self.net.data["region"], "operator_writes": bool(config.OPERATOR_KEY),
-            "database": {"kind": self.store.kind, "ok": self.store.ok, "error": self.store.error},
+            "database": {"kind": self.store.kind, "ok": self.store.ok, "error": self.store.error,
+                         "audit_chain_ok": self.store.audit_ok},
             "counts": {s: sum(1 for i in open_items if i["status"] == s) for s in ("suspected", "reported", "confirmed")}
                       | {"closed_recent": len(self.closed)},
             "crossings": {i["crossing"]: {"status": i["status"], "rule": i["rule"], "incident": i["id"]} for i in open_items},

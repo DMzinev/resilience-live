@@ -227,7 +227,7 @@ function computeS1Economics() {
 }
 
 const map = L.map("map", { zoomControl: true }).setView([42.3, 27.6], 10);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap contributors" }).addTo(map);
+let baseTileLayer = null;
 const legend = L.control({ position: "bottomleft" });
 legend.onAdd = () => {
   const d = L.DomUtil.create("div", "legend");
@@ -578,6 +578,12 @@ async function loadNetwork(region = "burgas_south", fit = true) {
   if (mySeq !== netReqSeq) return;
   ACTIVE_REGION = region;
   NET = data;
+  if (!baseTileLayer) {
+    const tUrl = data.tile_url && /^(https?:\/\/|\/)/i.test(data.tile_url)
+      ? data.tile_url : "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+    const tAttr = data.tile_attribution || "© OpenStreetMap contributors";
+    baseTileLayer = L.tileLayer(tUrl, { maxZoom: 18, attribution: tAttr }).addTo(map);
+  }
   if (networkLayer) networkLayer.remove();
   networkLayer = L.layerGroup().addTo(map);
   markers = {};

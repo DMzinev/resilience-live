@@ -58,6 +58,8 @@ Detection depends on the publishers and takes minutes to hours. Recalculation ta
 | `GET /v1/hazards` | live incidents and bundled multi-hazard replay events |
 | `GET /v1/hazards/{event_id}/footprint` | `HazardFootprint` (closed edges, facilities, gaps) |
 | `POST /v1/costs/scenario` | C1–C6 indirect-cost engine + map overlay with P10–P90 sensitivity range |
+| `POST /v1/costs/compare` | Conditional Road A vs Road B indirect-cost comparison (Tsarevo fixture or dynamic `region`/`crossing_a`/`crossing_b` + opt-in stock depletion) |
+| `POST /v1/costs/sequence` | Generalized repair sequencing (exact bitmask DP / insertion local search) + Value-of-Information (`VOI`) scout ranking |
 | `POST /v1/analyst/explain` | validated rule-based analyst brief grounded in tool outputs |
 | `GET /v1/priority` | precomputed hybrid-F repair order by `?region=` (e.g. `gabrovo`) |
 | `GET /v1/galileo/cap/{crossing}` | mock CAP 1.2 alert prototype for Galileo EWSS (non-operational) |
@@ -106,4 +108,13 @@ Render's free Postgres expires 30 days after it is created. If the database is u
   - `operator_actions`, `events`, and `incidents.evidence` store free-text operator `note` inputs and upstream feed descriptions.
   - `raw_payloads` stores fetched upstream feed bodies (exposed via unauthenticated `GET /v1/raw`), with URL query parameters stripped by `_clean_url`.
   - Transient in-memory rate-limit maps (`auth_failures`, `auth_lockouts`, `compute_requests`) hold client IP addresses for up to the lockout/rate-limit window.
-- **What `RAW_RETENTION_DAYS` does and does not cover:** `RAW_RETENTION_DAYS` (default `30`, enforced by `Store.prune()`) deletes aged rows **only** from `raw_payloads`. It does **not** delete or anonymise records in `operator_actions`, `events`, `incidents`, `source_state`, or `kv`.
+- **What `RAW_RETENTION_DAYS` does and does not cover:** `RAW_RETENTION_DAYS` (default `30`, enforced by `Store.prune()`) deletes aged rows from `raw_payloads` (and prunes aged `events` / closed `incidents` past `max(RAW_RETENTION_DAYS, 30)` days). It does **not** delete or anonymise records in `operator_actions`, `operator_audit_chain`, `source_state`, or `kv`.
+
+## Self-Hosted EU Container Blueprint (Sovereign Path)
+
+To run outside Render's free tier on EU-jurisdiction infrastructure without external JS CDN dependencies or third-party tile/LLM calls:
+
+1. **Container stack:** Build and run [Dockerfile](Dockerfile) + [compose.eu.yml](compose.eu.yml) (`postgres:16-alpine` persistent volume + non-root Uvicorn app).
+2. **Zero external CDN & configurable EU tiles:** Leaflet 1.9.4 is vendored locally with matching SHA-256 SRI digests under `app/static/vendor/leaflet/`; set `TILE_URL` and `TILE_ATTRIBUTION` to point to a self-hosted EU PMTiles/OSM tile proxy and restrict cross-origin access via `ALLOWED_ORIGINS`.
+3. **Optional EU LLM explainer & tamper-evident operator chain:** Keep `ANALYST_LLM_ENABLED=0` for offline deterministic briefings, or point `EU_LLM_BASE_URL` at an EU OpenAI-compatible model endpoint (Mistral/vLLM). Operator actions sent via `POST /v1/reports` (with optional authenticated `X-Operator-Actor`) are hash-chained into `operator_audit_chain` and verified via `Store.verify_audit_chain()` (`/v1/health` reports `database.audit_chain_ok`).
+4. **Multi-feed flood extent:** `FLOOD_EXTENT_URL` accepts comma-separated Copernicus GFM / CEMS delineation GeoJSON endpoints bounded by `MAX_HTTP_BYTES`, `MAX_GEOJSON_FEATURES`, and `MAX_GEOJSON_VERTICES`.

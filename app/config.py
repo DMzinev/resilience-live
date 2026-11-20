@@ -32,4 +32,6 @@ MAX_RAW_BODY_CHARS = int(os.environ.get("MAX_RAW_BODY_CHARS", str(2 * 1024 * 102
 MAX_GEOJSON_FEATURES = int(os.environ.get("MAX_GEOJSON_FEATURES", "5000"))
 MAX_GEOJSON_VERTICES = int(os.environ.get("MAX_GEOJSON_VERTICES", "200000"))
 ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+TILE_URL = os.environ.get("TILE_URL", "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png")
+TILE_ATTRIBUTION = os.environ.get("TILE_ATTRIBUTION", "© OpenStreetMap contributors")
 USER_AGENT = "ResilienceWatch-Live/0.1 (CASSINI hackathon research prototype)"

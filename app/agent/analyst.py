@@ -186,6 +186,25 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _call_eu_llm(prompt: str, base_url: str, api_key: str, model: str) -> dict[str, Any]:
+    """EU OpenAI-compatible JSON chat-completion endpoint (e.g., EU Mistral or self-hosted vLLM)."""
+    url = base_url.rstrip("/") + "/chat/completions"
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.1,
+        "response_format": {"type": "json_object"},
+    }
+    resp = httpx.post(url, json=body, headers=headers, timeout=25.0)
+    resp.raise_for_status()
+    data = resp.json()
+    text = data["choices"][0]["message"]["content"]
+    return json.loads(text)
+
+
 def _call_gemini(prompt: str, api_key: str) -> dict[str, Any]:
     """Server-side Gemini API call (enabled via ANALYST_LLM_ENABLED=1 and GEMINI_API_KEY)."""
     model = os.environ.get("ANALYST_LLM_MODEL", "gemini-2.5-flash")
@@ -220,6 +239,9 @@ def explain_scenario(
     """Run deterministic tools, optionally call an LLM explainer, and enforce all guardrails."""
     eff_net = net or (engine.net if engine else None) or network.load()
     llm_enabled = os.environ.get("ANALYST_LLM_ENABLED", "0").strip().lower() in ("1", "true", "yes")
+    eu_base_url = os.environ.get("EU_LLM_BASE_URL", "").strip()
+    eu_api_key = os.environ.get("EU_LLM_API_KEY", "").strip()
+    eu_model = os.environ.get("EU_LLM_MODEL", "mistral-small-latest").strip()
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     is_replay = bool(event_id and event_id.upper().startswith("EMSR"))
     eng_ver = engine.version if (engine is not None and not crossings and not is_replay) else 0
@@ -234,7 +256,8 @@ def explain_scenario(
         traffic_mode,
         seasonal_multiplier,
         value_of_time,
-        bool(llm_enabled and api_key),
+        bool(llm_enabled and (eu_base_url or api_key)),
+        eu_base_url,
     )
     if use_cache and llm_fn is None:
         cached_input = _cache_get(_INPUT_CACHE, input_key)
@@ -306,6 +329,24 @@ def explain_scenario(
         validator.validate_response(parsed, tool_outputs)
         parsed["mode"] = "llm_validated"
         return parsed
+
+    if llm_enabled and eu_base_url:
+        try:
+            parsed = _call_eu_llm(prompt, eu_base_url, eu_api_key, eu_model)
+            validator.validate_response(parsed, tool_outputs)
+            parsed["mode"] = "eu_llm_validated"
+            parsed["attribution"] = scen.get("attribution")
+            if use_cache:
+                _cache_set(_CACHE, cache_key, parsed)
+                _cache_set(_INPUT_CACHE, input_key, parsed)
+            return dict(parsed)
+        except Exception as exc:
+            result = _deterministic_brief(tool_outputs)
+            msg = str(exc)
+            if eu_api_key:
+                msg = msg.replace(eu_api_key, "[REDACTED]")
+            result["llm_fallback_reason"] = f"{type(exc).__name__}: {msg[:160]}"
+            return result
 
     if llm_enabled and api_key:
         try:

@@ -49,6 +49,11 @@ $env:POLLING = "0"; $env:OPERATOR_KEY = "local-key"
   - `operator_actions`, `events` и `incidents.evidence` съхраняват свободен текст от полето `note` на оператори и описания от външни емисии;
   - `raw_payloads` пази изтеглените сурови отговори (`GET /v1/raw` е без автентикация; `_clean_url` премахва query параметрите от URL адреса);
   - временни речници в паметта за ограничаване на заявките пазят IP адреса на клиента за срока на прозореца/блокировката.
-- **Обхват на `RAW_RETENTION_DAYS`:** `RAW_RETENTION_DAYS` (по подразбиране `30` дни чрез `Store.prune()`) изтрива стари записи **само** от `raw_payloads`; не изтрива и не анонимизира записи в `operator_actions`, `events`, `incidents`, `source_state` или `kv`.
-- Не качвайте `OPERATOR_KEY`, `GEMINI_API_KEY` и `.render_hook` в git.
+- **Обхват на `RAW_RETENTION_DAYS`:** `RAW_RETENTION_DAYS` (по подразбиране `30` дни чрез `Store.prune()`) изтрива стари записи от `raw_payloads` (и стари записи в `events` / приключени `incidents` след `max(RAW_RETENTION_DAYS, 30)` дни); не изтрива и не анонимизира записи в `operator_actions`, `operator_audit_chain`, `source_state` или `kv`.
+- Не качвайте `OPERATOR_KEY`, `GEMINI_API_KEY`, `EU_LLM_API_KEY` и `.render_hook` в git.
 - `live.db` е в `.gitignore`.
+
+## Самостоятелно внедряване в ЕС (Docker / EU VPS)
+
+1. Използвайте [Dockerfile](../Dockerfile) и [compose.eu.yml](../compose.eu.yml) за стартиране с устойчив `postgres:16-alpine` том (без 30-дневно изтичане) и конфигурирани `ALLOWED_ORIGINS`, `TRUSTED_PROXIES`, `TILE_URL` и по избор `EU_LLM_BASE_URL`.
+2. Статичният Leaflet 1.9.4 е пакетиран локално в `app/static/vendor/leaflet/` (без заявки към външен CDN); всяко операторско действие в `operator_audit_chain` се свързва с SHA-256 верига и може да се проверява чрез `Store.verify_audit_chain()` (`database.audit_chain_ok` в `/v1/health`).

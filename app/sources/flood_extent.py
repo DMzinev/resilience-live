@@ -59,10 +59,19 @@ def signals_from(geojson, net, source, ref, now):
 
 
 async def poll(http, net, now, ctx):
-    if not config.FLOOD_EXTENT_URL:
+    urls = [u.strip() for u in (config.FLOOD_EXTENT_URL or "").split(",") if u.strip()]
+    if not urls:
         raise NotConfigured("Set FLOOD_EXTENT_URL to a GFM or CEMS flood-extent GeoJSON (GFM needs a free account).")
-    text = await feeds.get(http, config.FLOOD_EXTENT_URL)
-    signals = await asyncio.to_thread(
-        lambda: signals_from(json.loads(text), net, config.FLOOD_EXTENT_SOURCE, config.FLOOD_EXTENT_URL, now)
-    )
-    return signals, [(config.FLOOD_EXTENT_URL, text)], []
+    signals, raws, errors = [], [], []
+    for url in urls:
+        try:
+            text = await feeds.get(http, url)
+            raws.append((url, text))
+            signals += await asyncio.to_thread(
+                lambda u=url, t=text: signals_from(json.loads(t), net, config.FLOOD_EXTENT_SOURCE, u, now)
+            )
+        except Exception as e:
+            errors.append(f"{url}: {e}")
+    if errors and len(errors) == len(urls):
+        raise feeds.FeedError("; ".join(errors[:3]))
+    return signals, raws, errors

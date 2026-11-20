@@ -1,0 +1,42 @@
+# EU-hosted deployment blueprint (e.g., Hetzner / Scaleway / OVHcloud / IONOS EU VPS).
+# Provides persistent PostgreSQL 16 (no 30-day free-tier expiry) and supports self-hosted EU map tiles + EU LLM endpoints.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: resilience
+      POSTGRES_USER: resilience
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U resilience"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://resilience:${POSTGRES_PASSWORD}@db:5432/resilience
+      OPERATOR_KEY: ${OPERATOR_KEY:?Set strong OPERATOR_KEY}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,::1}
+      TILE_URL: ${TILE_URL:-https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png}
+      TILE_ATTRIBUTION: ${TILE_ATTRIBUTION:-© OpenStreetMap contributors}
+      FLOOD_EXTENT_URL: ${FLOOD_EXTENT_URL:-}
+      ANALYST_LLM_ENABLED: ${ANALYST_LLM_ENABLED:-0}
+      EU_LLM_BASE_URL: ${EU_LLM_BASE_URL:-}
+      EU_LLM_API_KEY: ${EU_LLM_API_KEY:-}
+      EU_LLM_MODEL: ${EU_LLM_MODEL:-mistral-small-latest}
+      RAW_RETENTION_DAYS: ${RAW_RETENTION_DAYS:-90}
+
+volumes:
+  pgdata:

@@ -31,6 +31,14 @@ operator_actions = Table("operator_actions", meta,
                          Column("crossing", String(16), index=True), Column("action", String(16)),
                          Column("at", String(32)), Column("note", Text), Column("params", Text),
                          Column("created_at", String(32)))
+operator_audit_chain = Table("operator_audit_chain", meta,
+                             Column("id", Integer, primary_key=True, autoincrement=True),
+                             Column("prev_hash", String(64), nullable=False),
+                             Column("entry_hash", String(64), nullable=False),
+                             Column("actor", String(64), nullable=False),
+                             Column("crossing", String(16), index=True), Column("action", String(16)),
+                             Column("at", String(32)), Column("note", Text), Column("params", Text),
+                             Column("created_at", String(32)))
 incidents = Table("incidents", meta,
                   Column("id", String(40), primary_key=True), Column("crossing", String(16), index=True),
                   Column("status", String(16)), Column("peak", String(16)), Column("rule", Text),
@@ -72,11 +80,17 @@ def _clean_url(url: str) -> str:
     return str(url or "")
 
 
+def _audit_entry_hash(prev_hash: str, actor: str, crossing: str, action: str, at: str, note: str, params_json: str, created_at: str) -> str:
+    payload = "|".join([prev_hash, actor, crossing, action, at, note, params_json, created_at])
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 class Store:
     def __init__(self, url=None):
         self.url, args = _engine_args(url or config.database_url())
         self.engine = create_async_engine(self.url, **args)
         self.ok = False
+        self.audit_ok = True
         self.error = None
         self._last_retry = 0.0
         self._hashes = {}
@@ -91,6 +105,8 @@ class Store:
             async with self.engine.begin() as conn:
                 await conn.run_sync(meta.create_all)
             self.ok, self.error = True, None
+            check = await self.verify_audit_chain()
+            self.audit_ok = bool(check.get("ok", True))
         except Exception as e:  # keep serving from memory
             self.ok, self.error = False, f"{type(e).__name__}: {str(e)[:160]}"
             self._last_retry = time.monotonic()
@@ -180,9 +196,51 @@ class Store:
                     for r in (await conn.execute(select(source_state))).mappings()}
         return await self._run(go) or {}
 
-    async def add_action(self, row):
-        row = dict(row, params=json.dumps(row.get("params") or {}), created_at=iso(now()))
-        await self._run(lambda conn: conn.execute(insert(operator_actions).values(**row)))
+    async def add_action(self, row, actor: str = "operator-key"):
+        created = iso(now())
+        params_json = json.dumps(row.get("params") or {})
+        action_row = dict(row, params=params_json, created_at=created)
+        clean_actor = str(actor or "operator-key")[:64]
+
+        async def go(conn):
+            await conn.execute(insert(operator_actions).values(**action_row))
+            prev = (await conn.execute(
+                select(operator_audit_chain.c.entry_hash).order_by(operator_audit_chain.c.id.desc()).limit(1)
+            )).scalar() or ("0" * 64)
+            eh = _audit_entry_hash(
+                prev, clean_actor, str(action_row["crossing"]), str(action_row["action"]),
+                str(action_row["at"]), str(action_row.get("note") or ""), params_json, created,
+            )
+            await conn.execute(insert(operator_audit_chain).values(
+                prev_hash=prev, entry_hash=eh, actor=clean_actor,
+                crossing=action_row["crossing"], action=action_row["action"],
+                at=action_row["at"], note=action_row.get("note") or "",
+                params=params_json, created_at=created,
+            ))
+
+        await self._run(go)
+
+    async def verify_audit_chain(self) -> dict:
+        async def go(conn):
+            rows = (await conn.execute(select(operator_audit_chain).order_by(operator_audit_chain.c.id))).mappings()
+            prev = "0" * 64
+            count = 0
+            for r in rows:
+                count += 1
+                expected = _audit_entry_hash(
+                    prev, str(r["actor"]), str(r["crossing"]), str(r["action"]),
+                    str(r["at"]), str(r["note"] or ""), str(r["params"] or "{}"), str(r["created_at"]),
+                )
+                if r["prev_hash"] != prev or r["entry_hash"] != expected:
+                    return {"ok": False, "entries": count, "head_hash": prev, "broken_id": r["id"]}
+                prev = r["entry_hash"]
+            return {"ok": True, "entries": count, "head_hash": prev, "broken_id": None}
+
+        res = await self._run(go)
+        if res is None:
+            return {"ok": False, "entries": 0, "head_hash": None, "broken_id": None}
+        self.audit_ok = bool(res["ok"])
+        return res
 
     async def load_actions(self, limit: int = 5000):
         async def go(conn):

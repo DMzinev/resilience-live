@@ -57,6 +57,7 @@ def _network_payload(net):
     d = net.data
     ranked = network.bridges(net)
     body = {"region": d["region"], "bbox": d["bbox"], "built_at": d["built_at"], "source": d["source"],
+            "tile_url": config.TILE_URL, "tile_attribution": config.TILE_ATTRIBUTION,
             "attribution": [assumptions.CEMS_ATTRIBUTION, assumptions.OSM_ATTRIBUTION],
             "crossings": ranked["crossings"], "ranking": ranked["ranking"], "note": ranked["note"],
             "places": [{k: p[k] for k in ("name", "kind", "population", "lat", "lon")} for p in d["places"]],
@@ -70,7 +71,7 @@ app = FastAPI(title="Resilience Watch Live API", version="0.1.0", lifespan=lifes
               description="Real-time indirect-cost model for infrastructure failure (Burgas south pilot). "
                           "Every number is labelled Observed, Modelled or Assumed.")
 app.add_middleware(CORSMiddleware, allow_origins=config.ALLOWED_ORIGINS, allow_methods=["GET", "POST"],
-                   allow_headers=["Content-Type", "X-Operator-Key"])
+                   allow_headers=["Content-Type", "X-Operator-Key", "X-Operator-Actor"])
 
 _AUTH_WINDOW_S = 60.0
 _AUTH_MAX_FAILS = 10
@@ -220,7 +221,7 @@ async def health(request: Request):
     sources = {s["source"]: s["status"] for s in e.snapshot["sources"]}
     return {"status": "ok", "version": e.version, "uptime_s": round(time.time() - request.app.state.started),
             "database": e.snapshot["database"], "polling": config.POLLING, "sources": sources,
-            "generated_at": e.snapshot["generated_at"]}
+            "tile_url": config.TILE_URL, "generated_at": e.snapshot["generated_at"]}
 
 
 @app.get("/v1/network")
@@ -346,12 +347,23 @@ class Report(BaseModel):
 
 
 @app.post("/v1/reports")
-async def post_report(request: Request, body: Report, x_operator_key: Optional[str] = Header(None)):
+async def post_report(
+    request: Request,
+    body: Report,
+    x_operator_key: Optional[str] = Header(None),
+    x_operator_actor: Optional[str] = Header(None),
+):
     _authorise(x_operator_key, request)
+    actor = "".join(ch for ch in (x_operator_actor or "operator-key").strip()[:64] if ch.isprintable()) or "operator-key"
     try:
-        row = await _engine(request).act(body.crossing, body.action, body.at, body.note or "",
-                                         {"vehicles_per_day": body.vehicles_per_day, "occupancy": body.occupancy,
-                                          "expected_hours": body.expected_hours})
+        row = await _engine(request).act(
+            body.crossing,
+            body.action,
+            body.at,
+            body.note or "",
+            {"vehicles_per_day": body.vehicles_per_day, "occupancy": body.occupancy, "expected_hours": body.expected_hours},
+            actor=actor,
+        )
     except ValueError as err:
         raise HTTPException(422, str(err))
     return {"accepted": row, "situation_version": _engine(request).version}
