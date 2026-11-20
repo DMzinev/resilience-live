@@ -319,11 +319,12 @@ def test_t4_blocked_trips_and_detour_truncation():
     assert c1_sev["status"] == "severed_no_detour"
     assert c1_sev["person_hours"] == 0
     assert c1_sev["blocked_journeys_per_day"] == 2500
-    assert c1_sev["unserved_demand"] == "blocked_route_no_detour"
+    assert c1_sev["blocked_journeys_basis"] == "all supplied journeys (proxy)"
+    assert c1_sev["unserved_demand"] == "total"
     assert "no detours were taken" in c1_sev["note"].lower()
     assert "origin-destination" in c1_sev["note"].lower()
     assert res_sev["headline"]["detour_delay"]["blocked_journeys_per_day"] == 2500
-    assert res_sev["headline"]["detour_delay"]["unserved_demand"] == "blocked_route_no_detour"
+    assert res_sev["headline"]["detour_delay"]["unserved_demand"] == "total"
 
     brief_sev = analyst.explain_scenario(net=net, crossings=["X024", "X055"], hours=24.0, journeys=2500, occupancy=1.5, use_cache=False)
     assert "severed" in brief_sev["narrative"].lower()
@@ -353,6 +354,25 @@ def test_t4_blocked_trips_and_detour_truncation():
     assert dm["evaluated_edge_pairs"] == 40
     res_trunc = costs.evaluate(net, closed_edges=closed_42, hours=24.0, journeys=2500, occupancy=1.5, draws=0)
     assert "detour_search_truncated_at_40_pairs" in res_trunc["data_gaps"]
+    assert res_trunc["components"]["C1_detour_delay"]["unserved_demand"] == "unknown"
+
+
+def test_b1_mixed_severed_and_reroutable_closures():
+    net = network.load()
+    for crossings in (["X027", "X045"], ["X024", "X055", "X027"]):
+        fp = flood.from_closures(net, crossings, event_id="+".join(crossings), duration_hours=24.0)
+        res = costs.evaluate(net, fp, hours=24.0, journeys=2500, occupancy=1.5, draws=0)
+        c1 = res["components"]["C1_detour_delay"]
+        assert c1["unserved_demand"] == "partial"
+        assert c1["blocked_journeys_per_day"] != 0
+        assert res["headline"]["detour_delay"]["unserved_demand"] == "partial"
+
+    fp_x045 = flood.from_closures(net, ["X045"], event_id="X045", duration_hours=24.0)
+    res_x045 = costs.evaluate(net, fp_x045, hours=24.0, journeys=2500, occupancy=1.5, draws=0)
+    c1_x045 = res_x045["components"]["C1_detour_delay"]
+    assert c1_x045["unserved_demand"] == "total"
+    assert c1_x045["blocked_journeys_per_day"] == 2500
+    assert c1_x045["blocked_journeys_basis"] == "all supplied journeys (proxy)"
 
 
 def test_t6_isolation_cost_renamed_and_boundary_documented():

@@ -363,13 +363,30 @@ def evaluate(
             c1_ph, c1_status = 0.0, "severed_no_detour"
 
     blocked_journeys_per_day: float | None = None
+    blocked_journeys_basis: str | None = None
     unserved_demand = "unknown"
-    if c1_status == "severed_no_detour":
-        blocked_journeys_per_day = eff_journeys
-        unserved_demand = "blocked_route_no_detour" if eff_journeys is not None else "unknown"
-    elif (not edge_set or max_detour is not None) and eff_journeys is not None:
-        blocked_journeys_per_day = 0.0
+    sev_edges = int(detour_info.get("severed_edges") or 0)
+    rer_edges = int(detour_info.get("reroutable_edges") or 0)
+    if detour_info.get("truncated"):
+        unserved_demand = "unknown"
+        blocked_journeys_per_day = None
+        data_gaps.append("unserved_demand_unknown_due_to_detour_truncation")
+    elif not edge_set:
         unserved_demand = "none"
+        blocked_journeys_per_day = 0.0 if eff_journeys is not None else None
+    elif sev_edges == 0:
+        unserved_demand = "none"
+        blocked_journeys_per_day = 0.0 if eff_journeys is not None else None
+    elif rer_edges == 0 and sev_edges > 0:
+        unserved_demand = "total"
+        blocked_journeys_per_day = eff_journeys
+        if eff_journeys is not None:
+            blocked_journeys_basis = "all supplied journeys (proxy)"
+    else:
+        unserved_demand = "partial"
+        blocked_journeys_per_day = None
+        blocked_journeys_basis = "share of journeys crossing the severed link not modelled"
+        data_gaps.append("Mixed severed and reroutable closures: share of journeys crossing the severed link not modelled.")
 
     c1_proxy_note = (
         "Worst-detour proxy: applies the maximum detour across evaluated closed edges to all supplied traffic, "
@@ -379,6 +396,11 @@ def evaluate(
         c1_note = (
             "C1 = 0 under a severed route means no detours were taken because all routes are blocked "
             "(trips are unserved, not free of loss). " + c1_proxy_note
+        )
+    elif unserved_demand == "partial":
+        c1_note = (
+            "Mixed closure: share of journeys crossing the severed link not modelled "
+            "(blocked journeys are unknown, not 0). " + c1_proxy_note
         )
     else:
         c1_note = c1_proxy_note
@@ -454,6 +476,7 @@ def evaluate(
                 "unit": "person-hours (active detour travel time)",
                 "status": c1_status,
                 "blocked_journeys_per_day": blocked_journeys_per_day,
+                "blocked_journeys_basis": blocked_journeys_basis,
                 "unserved_demand": unserved_demand,
                 "note": c1_note,
                 "range_kind": "assumption-sensitivity range (seeded Monte Carlo P10-P90, non-statistical)",
@@ -494,6 +517,7 @@ def evaluate(
                 "daily_journeys": eff_journeys,
                 "occupancy": eff_occupancy,
                 "blocked_journeys_per_day": blocked_journeys_per_day,
+                "blocked_journeys_basis": blocked_journeys_basis,
                 "unserved_demand": unserved_demand,
                 "note": c1_note,
                 "status": c1_status,
