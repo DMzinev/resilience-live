@@ -427,6 +427,33 @@ def test_s1_duration_uncertainty_cost_band():
     assert res_manual["duration_cost_band"] is None
 
 
+def test_s2_matched_edges_report_distance_m():
+    fake_net = SimpleNamespace(
+        nodes=[[42.0, 27.0], [42.0, 27.01], [42.0014, 27.0], [42.0014, 27.01]],
+        edges=[
+            {"a": 0, "b": 1, "road": "1", "shape": [[42.0, 27.0], [42.0, 27.01]]},
+            {"a": 2, "b": 3, "road": "2", "shape": [[42.0014, 27.0], [42.0014, 27.01]]},
+        ],
+        crossings={},
+        data={"places": [], "hospitals": [], "services": []},
+    )
+    # Polygon covers edge 0 (lat 41.999..42.0002), while edge 1 sits ~133 m north (within 300 m buffer)
+    poly = {
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature",
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[[26.999, 41.999], [27.011, 41.999], [27.011, 42.0002], [26.999, 42.0002], [26.999, 41.999]]],
+            },
+        }],
+    }
+    closed, _, _, _ = match_network_to_geometry(fake_net, poly, buffer_m=300.0)
+    by_idx = {ref.edge_index: ref.distance_m for ref in closed}
+    assert by_idx[0] == 0.0
+    assert 80.0 <= by_idx[1] <= 200.0
+
+
 def test_t6_isolation_cost_renamed_and_boundary_documented():
     res = costs.compare_repair_options()
     for opt in res["options"]:

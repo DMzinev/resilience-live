@@ -34,6 +34,7 @@ class EdgeRef:
     road: str = ""
     crossing_id: str | None = None
     reason: str = ""
+    distance_m: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -341,6 +342,44 @@ def _query_boxes(
     return out
 
 
+def _min_distance_to_shapes(
+    pts: list[tuple[float, float]],
+    ring_boxes: list[tuple[tuple[float, float, float, float], list[tuple[float, float]]]],
+    line_boxes: list[tuple[tuple[float, float, float, float], list[tuple[float, float]]]],
+    points: list[tuple[float, float]],
+) -> float:
+    """Minimum distance in metres from polyline/point(s) to candidate hazard shapes (0.0 if inside/intersecting)."""
+    if not pts:
+        return 0.0
+    for lat, lon in pts:
+        for _rb, ring in ring_boxes:
+            if inside(lat, lon, ring):
+                return 0.0
+    if len(pts) >= 2:
+        ebox = _ring_bbox(pts, 0.0, 0.0)
+        road_segs = [
+            (a1, a2, (min(a1[0], a2[0]), min(a1[1], a2[1]), max(a1[0], a2[0]), max(a1[1], a2[1])))
+            for a1, a2 in zip(pts, pts[1:])
+        ]
+        if _any_segment_crosses(road_segs, ebox, ring_boxes, True) or _any_segment_crosses(road_segs, ebox, line_boxes, False):
+            return 0.0
+    best = math.inf
+    for lat, lon in pts:
+        for _rb, ring in ring_boxes:
+            best = min(best, distance_m(lat, lon, ring + ring[:1]))
+        for _lb, line in line_boxes:
+            best = min(best, distance_m(lat, lon, line))
+        for plat, plon in points:
+            best = min(best, distance_m(lat, lon, [(plat, plon)]))
+    for _rb, ring in ring_boxes:
+        for plat, plon in ring:
+            best = min(best, distance_m(plat, plon, pts))
+    for _lb, line in line_boxes:
+        for plat, plon in line:
+            best = min(best, distance_m(plat, plon, pts))
+    return round(best, 1) if math.isfinite(best) else 0.0
+
+
 def match_network_to_geometry(
     net,
     geojson: dict[str, Any] | None,
@@ -393,11 +432,13 @@ def match_network_to_geometry(
             cid = edge_to_crossing.get(ei)
             if cid:
                 affected_crossings_set.add(cid)
+            dist_m = _min_distance_to_shapes(pts, c_rings, c_lines, c_pts)
             closed_edges.append(EdgeRef(
                 edge_index=ei,
                 road=str(edge.get("road") or ""),
                 crossing_id=cid,
                 reason=reason,
+                distance_m=dist_m,
             ))
 
     # Also include crossings whose point marker is within buffer_m even if edge shape vertices missed
@@ -408,6 +449,7 @@ def match_network_to_geometry(
         c_rings, c_lines, c_pts = _cands_for_box((clat, clon, clat, clon))
         if _point_near_shapes(clat, clon, c_rings, c_lines, c_pts, buffer_m):
             affected_crossings_set.add(cid)
+            dist_m = _min_distance_to_shapes([(clat, clon)], c_rings, c_lines, c_pts)
             existing = {ref.edge_index for ref in closed_edges}
             for ei in c.get("edges") or []:
                 if ei not in existing:
@@ -416,6 +458,7 @@ def match_network_to_geometry(
                         road=str(net.edges[ei].get("road") or ""),
                         crossing_id=cid,
                         reason=reason,
+                        distance_m=dist_m,
                     ))
 
     # Facilities (Tier 1/2/3 services if present, otherwise hospitals)
