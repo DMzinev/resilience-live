@@ -313,6 +313,7 @@ class Engine:
         snap = {
             "generated_at": iso(t), "started_at": self.started_at, "reason": reason,
             "region": self.net.data["region"], "operator_writes": bool(config.OPERATOR_KEY),
+            "polling": config.POLLING,
             "database": {"kind": self.store.kind, "ok": self.store.ok, "error": self.store.error,
                          "audit_chain_ok": self.store.audit_ok},
             "counts": {s: sum(1 for i in open_items if i["status"] == s) for s in ("suspected", "reported", "confirmed")}

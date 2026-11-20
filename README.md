@@ -84,6 +84,22 @@ Detection depends on the publishers and takes minutes to hours. Recalculation ta
 
 ## Run locally
 
+For a reproducible **offline, read-only demonstration** (bundled roads and overlays,
+SQLite, no feed requests, API key, external database or map tiles):
+
+```powershell
+python -m pip install -r requirements.txt -r requirements-dev.txt
+python scripts\run_demo.py
+```
+
+Open `http://127.0.0.1:8766`. For automated API and actual BG/EN renderer checks
+that start and stop their own demo, run
+`python scripts\verify_demo.py --launch --url http://127.0.0.1:8767` (Node.js 22 required).
+The [stabilization runbook](docs/stabilization-runbook.md) gives the next agent
+ordered tasks, evidence boundaries, exact commands and a two-minute rehearsal.
+
+For **live monitoring**:
+
 ```
 pip install -r requirements.txt
 set OPERATOR_KEY=local-key

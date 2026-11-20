@@ -1,2 +1,5 @@
 pytest>=8.0
 networkx>=3.0
+numpy>=1.26
+scipy>=1.11
+shapely>=2.0

@@ -62,6 +62,10 @@ def _network_payload(net):
             "crossings": ranked["crossings"], "ranking": ranked["ranking"], "note": ranked["note"],
             "places": [{k: p[k] for k in ("name", "kind", "population", "lat", "lon")} for p in d["places"]],
             "hospitals": [{k: h[k] for k in ("name", "lat", "lon")} for h in d["hospitals"]],
+            "roads": [
+                edge.get("shape") or [net.nodes[edge["a"]], net.nodes[edge["b"]]]
+                for edge in net.edges
+            ] if not config.TILE_URL else [],
             "speeds_kmh": d["speeds_kmh"]}
     text = json.dumps(body, ensure_ascii=False)
     return text, '"' + hashlib.sha1(text.encode()).hexdigest()[:16] + '"'
@@ -397,6 +401,7 @@ class CostScenario(BaseModel):
     seasonal_multiplier: float = 1.0
     value_of_time: Optional[float] = None
     buffer_m: Optional[float] = Field(None, ge=0, le=5000)
+    include_brief: bool = False
 
 
 class RepairComparisonRequest(BaseModel):
@@ -533,7 +538,7 @@ def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: s
     if crossings:
         mapped = _map_crossings_by_way(base_net, net, crossings)
         eff_hours = hours if hours is not None else 24.0
-        fp = flood_adapter.from_closures(net, mapped, event_id=",".join(crossings), duration_hours=eff_hours)
+        fp = flood_adapter.from_closures(net, mapped, event_id=",".join(mapped), duration_hours=eff_hours)
         return net, fp, mapped
     if event_id:
         if event_id.upper().startswith("EMSR"):
@@ -563,6 +568,7 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
         body.seasonal_multiplier,
         body.value_of_time,
         body.buffer_m,
+        body.include_brief,
     )
     with _COST_SCENARIO_LOCK:
         cached = _COST_SCENARIO_CACHE.get(cache_key)
@@ -574,12 +580,14 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
     net, fp, _ = _resolve_net_and_footprint(
         base_net, eng, body.region, body.crossings, body.event_id, body.hours, body.buffer_m
     )
-    res = costs.evaluate(
-        net, fp, hours=body.hours, journeys=body.journeys, occupancy=body.occupancy,
+    res = agent_tools.run_scenario(
+        net=net, footprint=fp, hours=body.hours, journeys=body.journeys, occupancy=body.occupancy,
         traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
         value_of_time=body.value_of_time,
     )
     res["map_overlay"] = _build_map_overlay(base_net, net, fp, res, body.crossings)
+    if body.include_brief:
+        res["brief"] = analyst.brief_from_scenario(res)
     with _COST_SCENARIO_LOCK:
         _cache_scenario_result(cache_key, res)
     return dict(res)

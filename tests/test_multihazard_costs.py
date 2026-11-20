@@ -157,7 +157,8 @@ def test_acceptance_5_s2_emsr738_end_to_end_with_nsi_2021_and_cems_duration():
     assert res["components"]["C3_isolation"]["unknown_population_settlements"] == []
     assert res["components"]["C4_service_outage"]["facilities_closed"] == 3
     assert res["components"]["C5_displacement"]["population_displaced"] == 344
-    assert res["data_gaps"] == ["through-traffic not modelled"]
+    assert "through-traffic not modelled" in res["data_gaps"]
+    assert any("OD shares are assumed, not observed" in gap for gap in res["data_gaps"])
 
 
 def test_s1_three_road_bounds_including_rezovo():
@@ -377,7 +378,7 @@ def test_b1_mixed_severed_and_reroutable_closures():
     c1_x045 = res_x045["components"]["C1_detour_delay"]
     assert c1_x045["unserved_demand"] == "total"
     assert c1_x045["blocked_journeys_per_day"] == 2500
-    assert c1_x045["blocked_journeys_basis"] == "all supplied journeys (proxy)"
+    assert "not observed" in c1_x045["blocked_journeys_basis"]
 
 
 def test_b2_option3_short_label_uses_computed_avoided_c3_pct():
@@ -396,7 +397,7 @@ def test_b3_ui_shows_severed_c1_unserved_od_and_data_gaps():
     assert "— (severed)" in app_js and "— (прекъснат)" in app_js
     assert "unserved_demand" in app_js and "blocked_journeys_per_day" in app_js
     assert "data_gaps" in app_js and "od_gravity" in app_js
-    assert "?v=12" in index_html
+    assert "/static/app.js?v=" in index_html
 
 
 def test_ui_live_separation_gabrovo_tooltips_and_whatif():
