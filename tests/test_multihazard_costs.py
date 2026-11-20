@@ -390,6 +390,15 @@ def test_b2_option3_short_label_uses_computed_avoided_c3_pct():
     assert "89" not in opt3["opportunity_cost"]["short_bg"]
 
 
+def test_b3_ui_shows_severed_c1_unserved_od_and_data_gaps():
+    app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    index_html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
+    assert "— (severed)" in app_js and "— (прекъснат)" in app_js
+    assert "unserved_demand" in app_js and "blocked_journeys_per_day" in app_js
+    assert "data_gaps" in app_js and "od_gravity" in app_js
+    assert "?v=11" in index_html
+
+
 def test_t6_isolation_cost_renamed_and_boundary_documented():
     res = costs.compare_repair_options()
     for opt in res["options"]:

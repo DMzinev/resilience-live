@@ -3,7 +3,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const safeUrl = (v) => (/^https?:\/\//i.test(String(v ?? "").trim()) ? String(v).trim() : "");
 const fmt = (n) => (n == null ? "–" : Math.round(n).toLocaleString("en-GB"));
-const fmtEur = (n) => (n == null ? "Unknown" : `${Math.round(n).toLocaleString("en-GB")} €`);
+const fmtEur = (n) => (n == null ? tr("Неизвестно", "Unknown") : `${Math.round(n).toLocaleString("en-GB")} €`);
 const fmtKEur = (n) => (n == null ? "–" : `${(n / 1000).toFixed(1)}k €`);
 const COLORS = { normal: "#64758a", suspected: "#d4a116", reported: "#e5711c", confirmed: "#d43333" };
 const ago = (iso) => {
@@ -1156,28 +1156,66 @@ function costCardsHtml(cost, brief, compact = true) {
   const ov = cost.map_overlay || {};
   const assumpRows = (cost.assumptions && cost.assumptions.report) || [];
 
+  const isSeveredC1 = c1.status === "severed_no_detour" || c1.unserved_demand === "total";
+  const c1HeadlineText = isSeveredC1
+    ? tr("— (прекъснат)", "— (severed)")
+    : (c1.person_hours == null ? tr("Неизвестно", "Unknown") : fmt(c1.person_hours));
+  const c1DetailText = isSeveredC1
+    ? tr("— (прекъснат)", "— (severed)")
+    : (c1.person_hours == null ? tr("Неизвестно", "Unknown") : `${fmt(c1.person_hours)} (P50 ${fmt(c1.p50)})`);
+  const unservedBadgeHtml = (c1.unserved_demand && c1.unserved_demand !== "none")
+    ? `<div class="act high">${esc(
+        c1.blocked_journeys_per_day != null
+          ? tr(
+              `Маршрутът е прекъснат — ${fmt(c1.blocked_journeys_per_day)} пътувания/ден не могат да се осъществят (не са включени в C1)`,
+              `Route severed — ${fmt(c1.blocked_journeys_per_day)} journeys/day cannot complete (not included in C1)`,
+            )
+          : tr(
+              "Маршрутът е прекъснат — броят е неизвестен (не са включени в C1)",
+              "Route severed — number unknown (not included in C1)",
+            )
+      )}</div>`
+    : "";
+  const od = c1.od;
+  const odTopPlaces = (od && Array.isArray(od.top_places_losing))
+    ? od.top_places_losing.slice(0, 2).map((p) => p.place).filter(Boolean).join(", ")
+    : "";
+  const odLineHtml = (od && c1.c1_method === "od_gravity")
+    ? `<div class="muted" style="margin:4px 0">${esc(
+        tr(
+          `${fmt(od.rerouted_trips_per_day)} пренасочени пътувания (ср. +${od.mean_detour_min} мин), ${fmt(od.unserved_trips_per_day)} прекъснати${odTopPlaces ? `; най-засегнати: ${odTopPlaces}` : ""}`,
+          `${fmt(od.rerouted_trips_per_day)} trips rerouted (avg +${od.mean_detour_min} min), ${fmt(od.unserved_trips_per_day)} trips cut off${odTopPlaces ? `; most affected: ${odTopPlaces}` : ""}`,
+        )
+      )}</div>`
+    : "";
+  const gaps = Array.isArray(cost.data_gaps) ? cost.data_gaps : [];
+  const gapsDrawerHtml = gaps.length
+    ? `<details class="drawer"><summary>${tr("Липсващи данни и ограничения", "Data gaps & limitations")} (${gaps.length}) <span>▾</span></summary><ul style="margin:6px 0 0 18px">${gaps.map((g) => `<li class="muted">${esc(g)}</li>`).join("")}</ul></details>`
+    : "";
+
   const kpiStrip = `
     <div class="kpis">
-      <div class="kpi"><b>${c1.person_hours == null ? "Unknown" : fmt(c1.person_hours)}</b><small>${tr("C1 Обходи (ч.ч.)", "C1 Detour (p-h)")}</small></div>
+      <div class="kpi"><b>${esc(c1HeadlineText)}</b><small>${tr("C1 Обходи (ч.ч.)", "C1 Detour (p-h)")}</small></div>
       <div class="kpi"><b>${fmt(c3.people_isolated)}</b><small>${tr("Изолирани в модела", "Isolated in bound")}</small></div>
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
-    </div>`;
+    </div>${unservedBadgeHtml}${odLineHtml}`;
 
   const detailBlocks = `
     <div class="kpis">
       <div class="kpi wide">
-        <b>${c1.person_hours == null ? "Unknown" : `${fmt(c1.person_hours)} (P50 ${fmt(c1.p50)})`}</b>
-        <small>${tr("Показател B / C1, диапазон P10–P90:", "Indicator B / C1, P10–P90:")} ${fmt(c1.p10)}–${fmt(c1.p90)} <span class="label">${esc(c1.label)}</span></small>
+        <b>${esc(c1DetailText)}</b>
+        <small>${tr("Показател B / C1, диапазон P10–P90:", "Indicator B / C1, P10–P90:")} ${isSeveredC1 ? "—" : `${fmt(c1.p10)}–${fmt(c1.p90)}`} <span class="label">${esc(c1.label)}</span></small>
       </div>
       <div class="kpi wide">
-        <b>${c3.person_hours == null ? "Unknown" : `${fmt(c3.person_hours)} (P50 ${fmt(c3.p50)})`}</b>
+        <b>${c3.person_hours == null ? esc(tr("Неизвестно", "Unknown")) : `${fmt(c3.person_hours)} (P50 ${fmt(c3.p50)})`}</b>
         <small>${tr("Показател C / C3, изолация:", "Indicator C / C3, isolation:")} ${fmt(c3.people_isolated)} (${esc(c3.disconnected_settlements.join(", "))}) P10–P90: ${fmt(c3.p10)}–${fmt(c3.p90)}</small>
       </div>
       ${c4.facilities_closed ? `<div class="kpi wide"><b>${fmt(c4.service_hours)}</b><small>C4: ${fmt(c4.facilities_closed)} ${tr("обекта", "facilities")}</small></div>` : ""}
       <div class="kpi"><b>${fmt(c2.life_critical_people)}</b><small>C2 T1 (&gt;30m)</small></div>
       <div class="kpi"><b>${fmt(c5.population_displaced)}</b><small>C5 Footprint</small></div>
-      <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>Closed edges</small></div>
+      <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>
+    ${unservedBadgeHtml}${odLineHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(ov.interim_route.label)}</div>` : ""}
     <div class="card">
       <b>${tr("Обяснима обосновка", "Deterministic Briefing")}</b>
@@ -1187,7 +1225,7 @@ function costCardsHtml(cost, brief, compact = true) {
     </div>
     <div class="table-wrap">
       <table><tr><th>${tr("Ниво", "Tier")}</th><th>${tr("Праг", "Threshold")}</th><th>${tr("Над прага", "Lose access")}</th><th>${tr("Изолирани", "Isolated")}</th></tr>
-        ${tiers.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.threshold_min} min</td><td>${t.people_losing_access == null ? "unknown" : fmt(t.people_losing_access)}</td><td>${t.people_isolated == null ? "unknown" : fmt(t.people_isolated)}</td></tr>`).join("")}
+        ${tiers.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.threshold_min} min</td><td>${t.people_losing_access == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_losing_access)}</td><td>${t.people_isolated == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_isolated)}</td></tr>`).join("")}
       </table>
     </div>
     <div class="assump-list">
