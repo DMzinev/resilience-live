@@ -375,6 +375,16 @@ def test_b1_mixed_severed_and_reroutable_closures():
     assert c1_x045["blocked_journeys_basis"] == "all supplied journeys (proxy)"
 
 
+def test_b2_option3_short_label_uses_computed_avoided_c3_pct():
+    res = costs.compare_repair_options(bypass_days_b=4.0)
+    opt3 = next(o for o in res["options"] if o["option"] == 3)
+    assert opt3["avoided_c3_pct"] == 56
+    assert "56" in opt3["opportunity_cost"]["short_en"]
+    assert "89" not in opt3["opportunity_cost"]["short_en"]
+    assert "56" in opt3["opportunity_cost"]["short_bg"]
+    assert "89" not in opt3["opportunity_cost"]["short_bg"]
+
+
 def test_t6_isolation_cost_renamed_and_boundary_documented():
     res = costs.compare_repair_options()
     for opt in res["options"]:

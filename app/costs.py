@@ -924,6 +924,9 @@ def compare_repair_options(
 
     saved_iso_opt2 = _sub(o0["c3_ph"], o2["c3_ph"])
     saved_iso_opt3 = _sub(o0["c3_ph"], o3["c3_ph"])
+    avoided_c3_pct_opt3 = _round_half_up((saved_iso_opt3 / o0["c3_ph"]) * 100) if (saved_iso_opt3 is not None and o0["c3_ph"]) else None
+    opt3_pct_en = f"-{avoided_c3_pct_opt3}% iso; " if avoided_c3_pct_opt3 is not None else ""
+    opt3_pct_bg = f"-{avoided_c3_pct_opt3}% изол.; " if avoided_c3_pct_opt3 is not None else ""
     extra_iso_opt1_vs_opt2_eur = _sub(o1["iso_eur"], o2["iso_eur"])
     extra_detour_opt2_vs_opt1_eur = _sub(o2["c1_eur"], o1["c1_eur"])
     extra_detour_opt2_vs_opt1_ph = _sub(o2["c1_ph"], o1["c1_ph"])
@@ -1124,7 +1127,7 @@ def compare_repair_options(
             "total_indirect_eur": o3["tot_eur"],
             "science_indirect_breakdown": o3["sb"],
             "avoided_c3_person_hours": saved_iso_opt3,
-            "avoided_c3_pct": _round_half_up((saved_iso_opt3 / o0["c3_ph"]) * 100) if (saved_iso_opt3 is not None and o0["c3_ph"]) else None,
+            "avoided_c3_pct": avoided_c3_pct_opt3,
             "saved_vs_no_action_eur": _sub(o0["tot_eur"], o3["tot_eur"]),
             "saved_vs_opt1_eur": opt3_saved_vs_opt1,
             "saved_vs_opt2_eur": opt3_saved_vs_opt2,
@@ -1157,11 +1160,11 @@ def compare_repair_options(
                     if sac_3_v_1_eur is not None else f"+{byp_str} ден забавяне на Път А (разходът е неизвестен)."
                 ),
                 "short_en": (
-                    f"-89% iso; {(-comp_saved_3_v_1):+,} EUR vs Opt 1"
+                    f"{opt3_pct_en}{(-comp_saved_3_v_1):+,} EUR vs Opt 1"
                     if comp_saved_3_v_1 is not None else "Missing inputs"
                 ),
                 "short_bg": (
-                    f"-89% изол.; {(-comp_saved_3_v_1):+,} € спрямо Вар. 1"
+                    f"{opt3_pct_bg}{(-comp_saved_3_v_1):+,} € спрямо Вар. 1"
                     if comp_saved_3_v_1 is not None else "Недостатъчни данни"
                 ),
                 "summary": (
