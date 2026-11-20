@@ -1,4 +1,5 @@
 """Settings from environment variables. Nothing here is secret except OPERATOR_KEY and DATABASE_URL."""
+import ipaddress
 import os
 from pathlib import Path
 
@@ -20,6 +21,27 @@ def database_url():
 
 OPERATOR_KEY = os.environ.get("OPERATOR_KEY", "")
 TRUSTED_PROXIES = frozenset(p.strip() for p in os.environ.get("TRUSTED_PROXIES", "").split(",") if p.strip())
+
+
+def is_trusted_proxy(host: str) -> bool:
+    """True if host matches an exact entry or CIDR network in TRUSTED_PROXIES."""
+    if not host or not TRUSTED_PROXIES:
+        return False
+    if host in TRUSTED_PROXIES:
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    for entry in TRUSTED_PROXIES:
+        if "/" not in entry:
+            continue
+        try:
+            if addr in ipaddress.ip_network(entry, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
 POLLING = _flag("POLLING")              # 0 in tests: no outbound calls
 PUBLIC_URL = os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("PUBLIC_URL", "")
 KEEPALIVE_MIN = float(os.environ.get("KEEPALIVE_MIN", "10"))

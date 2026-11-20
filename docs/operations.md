@@ -50,6 +50,7 @@ $env:POLLING = "0"; $env:OPERATOR_KEY = "local-key"
   - `raw_payloads` пази изтеглените сурови отговори (`GET /v1/raw` е без автентикация; `_clean_url` премахва query параметрите от URL адреса);
   - временни речници в паметта за ограничаване на заявките пазят IP адреса на клиента за срока на прозореца/блокировката.
 - **Обхват на `RAW_RETENTION_DAYS`:** `RAW_RETENTION_DAYS` (по подразбиране `30` дни чрез `Store.prune()`) изтрива стари записи от `raw_payloads` (и стари записи в `events` / приключени `incidents` след `max(RAW_RETENTION_DAYS, 30)` дни); не изтрива и не анонимизира записи в `operator_actions`, `operator_audit_chain`, `source_state` или `kv`.
+- **Обратен прокси и ограничаване по IP (`FORWARDED_ALLOW_IPS`, `TRUSTED_PROXIES`):** `render.yaml` задава RFC1918/CGNAT CIDR диапазони (`127.0.0.1,10.0.0.0/8,100.64.0.0/10,172.16.0.0/12`). `TRUSTED_PROXIES` поддържа точни IP адреси и CIDR мрежи и избира най-десния недоверен хоп в `X-Forwarded-For`. Ако Render промени вътрешните си прокси диапазони извън тези CIDR мрежи, всички клиенти ще споделят един общ прокси IP (глобален лимит/блокировка) докато променливите не се обновят.
 - Не качвайте `OPERATOR_KEY`, `GEMINI_API_KEY`, `EU_LLM_API_KEY` и `.render_hook` в git.
 - `live.db` е в `.gitignore`.
 

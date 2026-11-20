@@ -99,10 +99,10 @@ def _client_ip(request: Optional[Request]) -> str:
         return "unknown"
     peer = request.client.host if request.client else "unknown"
     xff = request.headers.get("x-forwarded-for", "")
-    if xff and peer in config.TRUSTED_PROXIES:
+    if xff and config.is_trusted_proxy(peer):
         hops = [h.strip() for h in xff.split(",") if h.strip()]
         for hop in reversed(hops):
-            if hop not in config.TRUSTED_PROXIES:
+            if not config.is_trusted_proxy(hop):
                 return hop
         if hops:
             return hops[0]

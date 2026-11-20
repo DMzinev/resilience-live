@@ -284,3 +284,21 @@ def test_t9_hosting_and_data_handling_documentation():
 
     assert "raw_retention_days" in data_doc.lower()
     assert "не е проверено" in ops.lower() or "не са проверени" in ops.lower()
+
+
+def test_b4_trusted_proxy_cidr_and_untrusted_xff_ignored(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(config, "TRUSTED_PROXIES", frozenset({"10.20.0.0/16"}))
+
+    def _req(peer: str, xff: str = ""):
+        return SimpleNamespace(
+            client=SimpleNamespace(host=peer),
+            headers={"x-forwarded-for": xff} if xff else {},
+        )
+
+    # Trusted CIDR proxy: right-most untrusted XFF hop is used
+    assert main._client_ip(_req("10.20.5.9", "1.2.3.4")) == "1.2.3.4"
+    assert main._client_ip(_req("10.20.5.9", "9.9.9.9, 1.2.3.4, 10.20.1.1")) == "1.2.3.4"
+    # Untrusted peer: spoofed XFF is ignored
+    assert main._client_ip(_req("198.51.100.99", "1.2.3.4")) == "198.51.100.99"
