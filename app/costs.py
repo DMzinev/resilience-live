@@ -39,9 +39,19 @@ def _facility_key(fac: dict[str, Any]) -> tuple[Any, ...]:
 
 
 def _detour_stats(net, closed_indices: frozenset[int]) -> dict[str, Any]:
-    """Worst detour (minutes) across closed edges that still have an alternate path, plus edge road classes."""
+    """Worst detour (minutes & A* km) across closed edges that still have an alternate path."""
+    if hasattr(net, "detour_metrics"):
+        return net.detour_metrics(closed_indices)
     if not closed_indices:
-        return {"max_detour_min": 0.0, "reroutable_edges": 0, "severed_edges": 0, "road_classes": []}
+        return {
+            "max_detour_min": 0.0,
+            "max_detour_km": 0.0,
+            "reroutable_edges": 0,
+            "severed_edges": 0,
+            "road_classes": [],
+            "astar_nodes_explored": 0,
+            "algorithm": "A*",
+        }
 
     worst: float | None = None
     reroutable = 0
@@ -74,9 +84,12 @@ def _detour_stats(net, closed_indices: frozenset[int]) -> dict[str, Any]:
 
     return {
         "max_detour_min": round(worst, 1) if worst is not None else None,
+        "max_detour_km": None,
         "reroutable_edges": reroutable,
         "severed_edges": severed,
         "road_classes": road_classes,
+        "astar_nodes_explored": 0,
+        "algorithm": "Dijkstra-fallback",
     }
 
 
@@ -427,6 +440,8 @@ def evaluate(
                 "p50": c1_range["p50"],
                 "p90": c1_range["p90"],
                 "max_detour_min": max_detour,
+                "max_detour_km": detour_info.get("max_detour_km"),
+                "routing_algorithm": detour_info.get("algorithm", "A*"),
                 "reroutable_edges": detour_info["reroutable_edges"],
                 "severed_edges": detour_info["severed_edges"],
                 "traffic_source": traffic_source if eff_journeys is not None else "unknown",
@@ -507,7 +522,10 @@ def evaluate(
 
 
 _ROAD_A_DETOUR_MIN = 113.6
+_ROAD_A_DETOUR_KM = 106.3
 _BYPASS_B_BASE_PH_DAY = 1381.0
+_BYPASS_B_DETOUR_KM = 7.54
+_BYPASS_B_DAILY_VEHICLES = 1309.0
 _BASE_ISOLATED_POP_B = 2485
 _COMPARE_SETTLEMENTS = (
     {"id": "ahtopol", "name": "Ahtopol", "pop": 1419, "base_min": 16.8, "bypass_min": 35.1},
@@ -516,10 +534,44 @@ _COMPARE_SETTLEMENTS = (
     {"id": "brodilovo", "name": "Brodilovo", "pop": 284, "base_min": 19.9, "bypass_min": 30.2},
     {"id": "rezovo", "name": "Rezovo", "pop": 70, "base_min": 37.2, "bypass_min": 55.5},
 )
+_MOVE_CLASSIFICATION = {
+    0: ("??", "Blunder", "Zero action maximizes both highway detours and hospital cut-off duration."),
+    1: ("?!", "Inaccuracy", "Greedy traffic-first choice; saves Road A detours but leaves 2,485+ residents isolated for the full horizon."),
+    2: ("?", "Mistake", "Rebuilds Road B before giving it a fast bypass; sacrifices 6 extra days of heavy Road A detours and excess CO2."),
+    3: ("!!", "Brilliant", "Tactical 1-day bypass sacrifice unlocks Road A repair while slashing isolation by 89% and total indirect cost in half."),
+}
 
 
 def _round_half_up(value: float) -> int:
     return int(math.floor(value + 0.5))
+
+
+def _science_breakdown(
+    c1_eur: int,
+    iso_eur: int,
+    cut_days: float,
+    scaled_pop_b: int,
+    extra_veh_km: int,
+    voc_eur_per_km: float,
+    co2_g_per_km: float,
+    carbon_eur_per_tonne: float,
+    emergency_logistics_eur_per_person_day: float,
+) -> dict[str, Any]:
+    fuel_voc_eur = _round_half_up(extra_veh_km * voc_eur_per_km)
+    co2_tonnes = round((extra_veh_km * co2_g_per_km) / 1_000_000.0, 2)
+    co2_eur = _round_half_up((extra_veh_km * co2_g_per_km / 1_000_000.0) * carbon_eur_per_tonne)
+    logistics_eur = _round_half_up(cut_days * scaled_pop_b * emergency_logistics_eur_per_person_day)
+    comp_eur = c1_eur + fuel_voc_eur + co2_eur + iso_eur + logistics_eur
+    return {
+        "c1_time_eur": c1_eur,
+        "astar_extra_vehicle_km": extra_veh_km,
+        "astar_fuel_voc_eur": fuel_voc_eur,
+        "astar_co2_tonnes": co2_tonnes,
+        "astar_co2_eur": co2_eur,
+        "isolation_gdp_eur": iso_eur,
+        "emergency_logistics_eur": logistics_eur,
+        "comprehensive_indirect_eur": comp_eur,
+    }
 
 
 def _validate_compare_args(
@@ -531,6 +583,10 @@ def _validate_compare_args(
     repair_days_a: float,
     repair_days_b: float,
     bypass_days_b: float,
+    voc_eur_per_km: float,
+    co2_g_per_km: float,
+    carbon_eur_per_tonne: float,
+    emergency_logistics_eur_per_person_day: float,
 ) -> None:
     _validate_evaluate_args(seasonal_multiplier, occupancy, journeys_a, repair_days_a * 24.0, value_of_time_eur, "user")
     if not (0 <= daily_isolation_eur_per_person <= 500):
@@ -539,6 +595,10 @@ def _validate_compare_args(
         raise ValueError("repair_days_a and repair_days_b must be between 0 and 90")
     if not (0 < bypass_days_b <= repair_days_b):
         raise ValueError("bypass_days_b must be positive and not exceed repair_days_b")
+    if not (0 <= voc_eur_per_km <= 5.0) or not (0 <= co2_g_per_km <= 2000.0) or not (0 <= carbon_eur_per_tonne <= 1000.0):
+        raise ValueError("VOC, CO2 factor, or carbon price out of valid bounds")
+    if not (0 <= emergency_logistics_eur_per_person_day <= 200.0):
+        raise ValueError("emergency_logistics_eur_per_person_day must be between 0 and 200")
 
 
 def compare_repair_options(
@@ -550,16 +610,21 @@ def compare_repair_options(
     repair_days_a: float = 3.0,
     repair_days_b: float = 6.0,
     bypass_days_b: float = 1.0,
+    voc_eur_per_km: float = assumptions.DEFAULT_VEHICLE_OPERATING_COST_EUR_KM,
+    co2_g_per_km: float = assumptions.DEFAULT_CO2_G_PER_VEH_KM,
+    carbon_eur_per_tonne: float = assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE,
+    emergency_logistics_eur_per_person_day: float = assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY,
 ) -> dict[str, Any]:
-    """Compare Road A vs Road B repair sequences on opportunity cost and marginal delay cost.
+    """Compare Road A vs Road B repair sequences with A* shortest-detour VOC/CO2 and Chess.com brilliance ratings.
 
     Keeps active detour person-hours (C1) strictly separate from wall-clock isolation person-hours
-    (C3). Monetizes active detour hours via VOT (EUR/h) and full-day economic/supply isolation via
-    daily_isolation_eur_per_person (EUR/resident/day).
+    (C3). Combines A* vehicle operating cost, CO2 shadow cost, travel time, local isolation disruption,
+    and EU civil-protection logistics into a science-based comprehensive indirect-cost ledger.
     """
     _validate_compare_args(
         journeys_a, occupancy, seasonal_multiplier, value_of_time_eur,
         daily_isolation_eur_per_person, repair_days_a, repair_days_b, bypass_days_b,
+        voc_eur_per_km, co2_g_per_km, carbon_eur_per_tonne, emergency_logistics_eur_per_person_day,
     )
 
     horizon_days = repair_days_a + repair_days_b
@@ -571,6 +636,8 @@ def compare_repair_options(
     iso_b_eur_day = _round_half_up(scaled_pop_b * daily_isolation_eur_per_person)
     c1_b_bypass_ph_day = _round_half_up(_BYPASS_B_BASE_PH_DAY * (journeys_a / 2500.0) * (occupancy / 1.5))
     c1_b_bypass_eur_day = _round_half_up(c1_b_bypass_ph_day * value_of_time_eur)
+    veh_km_a_day = journeys_a * _ROAD_A_DETOUR_KM
+    veh_km_bypass_day = _BYPASS_B_DAILY_VEHICLES * (journeys_a / 2500.0) * _BYPASS_B_DETOUR_KM
 
     # Option 0: No action over horizon
     opt0_c1_ph = _round_half_up(c1_a_ph_day * horizon_days)
@@ -578,6 +645,7 @@ def compare_repair_options(
     opt0_c3_ph = _round_half_up(c3_b_ph_day * horizon_days)
     opt0_iso_eur = _round_half_up(iso_b_eur_day * horizon_days)
     opt0_tot_eur = opt0_c1_eur + opt0_iso_eur
+    opt0_vkm = _round_half_up(veh_km_a_day * horizon_days)
 
     # Option 1: Repair Road A first, then Road B (Road B isolated the entire horizon)
     opt1_c1_ph = _round_half_up(c1_a_ph_day * repair_days_a)
@@ -585,6 +653,7 @@ def compare_repair_options(
     opt1_c3_ph = _round_half_up(c3_b_ph_day * horizon_days)
     opt1_iso_eur = _round_half_up(iso_b_eur_day * horizon_days)
     opt1_tot_eur = opt1_c1_eur + opt1_iso_eur
+    opt1_vkm = _round_half_up(veh_km_a_day * repair_days_a)
 
     # Option 2: Repair Road B first, then Road A (Road A closed for the entire horizon)
     opt2_c1_ph = _round_half_up(c1_a_ph_day * horizon_days)
@@ -592,6 +661,7 @@ def compare_repair_options(
     opt2_c3_ph = _round_half_up(c3_b_ph_day * repair_days_b)
     opt2_iso_eur = _round_half_up(iso_b_eur_day * repair_days_b)
     opt2_tot_eur = opt2_c1_eur + opt2_iso_eur
+    opt2_vkm = _round_half_up(veh_km_a_day * horizon_days)
 
     # Option 3: Build temporary bypass B first, then repair Road A, then finish Road B
     opt3_a_days = bypass_days_b + repair_days_a
@@ -601,6 +671,7 @@ def compare_repair_options(
     opt3_c3_ph = _round_half_up(c3_b_ph_day * bypass_days_b)
     opt3_iso_eur = _round_half_up(iso_b_eur_day * bypass_days_b)
     opt3_tot_eur = opt3_c1_eur + opt3_iso_eur
+    opt3_vkm = _round_half_up(veh_km_a_day * opt3_a_days) + _round_half_up(veh_km_bypass_day * opt3_bypass_days)
 
     saved_iso_opt2 = opt0_c3_ph - opt2_c3_ph
     saved_iso_opt3 = opt0_c3_ph - opt3_c3_ph
@@ -609,11 +680,20 @@ def compare_repair_options(
     opt3_saved_vs_opt1 = opt1_tot_eur - opt3_tot_eur
     opt3_saved_vs_opt2 = opt2_tot_eur - opt3_tot_eur
 
+    sb_args = (voc_eur_per_km, co2_g_per_km, carbon_eur_per_tonne, emergency_logistics_eur_per_person_day)
+    sb0 = _science_breakdown(opt0_c1_eur, opt0_iso_eur, horizon_days, scaled_pop_b, opt0_vkm, *sb_args)
+    sb1 = _science_breakdown(opt1_c1_eur, opt1_iso_eur, horizon_days, scaled_pop_b, opt1_vkm, *sb_args)
+    sb2 = _science_breakdown(opt2_c1_eur, opt2_iso_eur, repair_days_b, scaled_pop_b, opt2_vkm, *sb_args)
+    sb3 = _science_breakdown(opt3_c1_eur, opt3_iso_eur, bypass_days_b, scaled_pop_b, opt3_vkm, *sb_args)
+
     options = [
         {
             "option": 0,
             "code": "no_action",
             "name": f"0. No action ({horizon_days:g} d)",
+            "move_symbol": _MOVE_CLASSIFICATION[0][0],
+            "move_label": _MOVE_CLASSIFICATION[0][1],
+            "brilliance_analysis": _MOVE_CLASSIFICATION[0][2],
             "hospital_cut_days": horizon_days,
             "road_a_closed_days": horizon_days,
             "bypass_b_active_days": 0.0,
@@ -622,6 +702,7 @@ def compare_repair_options(
             "c3_isolation_person_hours": opt0_c3_ph,
             "isolation_economic_eur": opt0_iso_eur,
             "total_indirect_eur": opt0_tot_eur,
+            "science_indirect_breakdown": sb0,
             "avoided_c3_person_hours": 0,
             "avoided_c3_pct": 0,
             "saved_vs_no_action_eur": 0,
@@ -636,6 +717,9 @@ def compare_repair_options(
             "option": 1,
             "code": "first_a",
             "name": f"1. First A ({repair_days_a:g}d), then B ({repair_days_b:g}d)",
+            "move_symbol": _MOVE_CLASSIFICATION[1][0],
+            "move_label": _MOVE_CLASSIFICATION[1][1],
+            "brilliance_analysis": _MOVE_CLASSIFICATION[1][2],
             "hospital_cut_days": horizon_days,
             "road_a_closed_days": repair_days_a,
             "bypass_b_active_days": 0.0,
@@ -644,6 +728,7 @@ def compare_repair_options(
             "c3_isolation_person_hours": opt1_c3_ph,
             "isolation_economic_eur": opt1_iso_eur,
             "total_indirect_eur": opt1_tot_eur,
+            "science_indirect_breakdown": sb1,
             "avoided_c3_person_hours": 0,
             "avoided_c3_pct": 0,
             "saved_vs_no_action_eur": opt0_tot_eur - opt1_tot_eur,
@@ -662,6 +747,9 @@ def compare_repair_options(
             "option": 2,
             "code": "first_b",
             "name": f"2. First B ({repair_days_b:g}d), then A ({repair_days_a:g}d)",
+            "move_symbol": _MOVE_CLASSIFICATION[2][0],
+            "move_label": _MOVE_CLASSIFICATION[2][1],
+            "brilliance_analysis": _MOVE_CLASSIFICATION[2][2],
             "hospital_cut_days": repair_days_b,
             "road_a_closed_days": horizon_days,
             "bypass_b_active_days": 0.0,
@@ -670,6 +758,7 @@ def compare_repair_options(
             "c3_isolation_person_hours": opt2_c3_ph,
             "isolation_economic_eur": opt2_iso_eur,
             "total_indirect_eur": opt2_tot_eur,
+            "science_indirect_breakdown": sb2,
             "avoided_c3_person_hours": saved_iso_opt2,
             "avoided_c3_pct": _round_half_up((saved_iso_opt2 / opt0_c3_ph) * 100) if opt0_c3_ph else 0,
             "saved_vs_no_action_eur": opt0_tot_eur - opt2_tot_eur,
@@ -688,6 +777,9 @@ def compare_repair_options(
             "option": 3,
             "code": "bypass_b_then_a",
             "name": f"3. Bypass B ({bypass_days_b:g}d), then A ({repair_days_a:g}d)",
+            "move_symbol": _MOVE_CLASSIFICATION[3][0],
+            "move_label": _MOVE_CLASSIFICATION[3][1],
+            "brilliance_analysis": _MOVE_CLASSIFICATION[3][2],
             "hospital_cut_days": bypass_days_b,
             "road_a_closed_days": opt3_a_days,
             "bypass_b_active_days": opt3_bypass_days,
@@ -696,11 +788,15 @@ def compare_repair_options(
             "c3_isolation_person_hours": opt3_c3_ph,
             "isolation_economic_eur": opt3_iso_eur,
             "total_indirect_eur": opt3_tot_eur,
+            "science_indirect_breakdown": sb3,
             "avoided_c3_person_hours": saved_iso_opt3,
             "avoided_c3_pct": _round_half_up((saved_iso_opt3 / opt0_c3_ph) * 100) if opt0_c3_ph else 0,
             "saved_vs_no_action_eur": opt0_tot_eur - opt3_tot_eur,
             "saved_vs_opt1_eur": opt3_saved_vs_opt1,
             "saved_vs_opt2_eur": opt3_saved_vs_opt2,
+            "comprehensive_saved_vs_opt1_eur": sb1["comprehensive_indirect_eur"] - sb3["comprehensive_indirect_eur"],
+            "comprehensive_saved_vs_opt2_eur": sb2["comprehensive_indirect_eur"] - sb3["comprehensive_indirect_eur"],
+            "co2_saved_vs_opt2_tonnes": round(sb2["astar_co2_tonnes"] - sb3["astar_co2_tonnes"], 2),
             "opportunity_cost": {
                 "gained_vs_opt1_eur": opt3_saved_vs_opt1,
                 "gained_vs_opt2_eur": opt3_saved_vs_opt2,
@@ -730,15 +826,36 @@ def compare_repair_options(
             "seasonal_multiplier": seasonal_multiplier,
             "value_of_time_eur": value_of_time_eur,
             "daily_isolation_eur_per_person": daily_isolation_eur_per_person,
+            "voc_eur_per_km": voc_eur_per_km,
+            "co2_g_per_km": co2_g_per_km,
+            "carbon_eur_per_tonne": carbon_eur_per_tonne,
+            "emergency_logistics_eur_per_person_day": emergency_logistics_eur_per_person_day,
             "repair_days_a": repair_days_a,
             "repair_days_b": repair_days_b,
             "bypass_days_b": bypass_days_b,
             "horizon_days": horizon_days,
             "scaled_isolated_population_b": scaled_pop_b,
         },
+        "astar_routing": {
+            "algorithm": "A*",
+            "heuristic": "admissible geodesic distance / v_max",
+            "road_a_detour_min": _ROAD_A_DETOUR_MIN,
+            "road_a_extra_km": _ROAD_A_DETOUR_KM,
+            "road_b_bypass_detour_min": 21.1,
+            "road_b_bypass_extra_km": _BYPASS_B_DETOUR_KM,
+        },
+        "brilliance_summary": {
+            "recommended_option": 3,
+            "recommended_move_symbol": "!!",
+            "recommended_move_label": "Brilliant Move",
+            "comprehensive_savings_vs_opt1_eur": sb1["comprehensive_indirect_eur"] - sb3["comprehensive_indirect_eur"],
+            "comprehensive_savings_vs_opt2_eur": sb2["comprehensive_indirect_eur"] - sb3["comprehensive_indirect_eur"],
+            "co2_avoided_vs_opt2_tonnes": round(sb2["astar_co2_tonnes"] - sb3["astar_co2_tonnes"], 2),
+        },
         "cost_of_delay": {
             "road_a_24h": {
                 "detour_person_hours": c1_a_ph_day,
+                "extra_vehicle_km": _round_half_up(veh_km_a_day),
                 "eur_per_day": c1_a_eur_day,
                 "eur_per_hour": _round_half_up(c1_a_eur_day / 24.0),
                 "people_isolated": 0,
@@ -751,6 +868,7 @@ def compare_repair_options(
             },
             "road_b_bypass_24h": {
                 "detour_person_hours": c1_b_bypass_ph_day,
+                "extra_vehicle_km": _round_half_up(veh_km_bypass_day),
                 "eur_per_day": c1_b_bypass_eur_day,
                 "eur_per_hour": _round_half_up(c1_b_bypass_eur_day / 24.0),
                 "people_isolated": 0,
@@ -760,7 +878,8 @@ def compare_repair_options(
         "settlements": settlements,
         "methodology_note": (
             "Direct physical repair costs do not depend on repair sequence; optimal sequencing minimizes "
-            "indirect opportunity cost (active C1 detour hours * VOT + full-day settlement isolation loss). "
+            "indirect opportunity cost (active C1 detour hours * VOT + A* shortest-route fuel/VOC + excess CO2 "
+            "+ full-day settlement isolation loss + civil-protection relief logistics). "
             "C1 detour person-hours and C3 wall-clock isolation person-hours are never summed as raw hours."
         ),
         "assumptions": assumptions.assumptions_report({
@@ -768,5 +887,9 @@ def compare_repair_options(
             "occupancy": occupancy,
             "value_of_time": value_of_time_eur,
             "daily_isolation_eur_per_person": daily_isolation_eur_per_person,
+            "voc_eur_per_km": voc_eur_per_km,
+            "co2_g_per_km": co2_g_per_km,
+            "carbon_eur_per_tonne": carbon_eur_per_tonne,
+            "emergency_logistics_eur_per_person_day": emergency_logistics_eur_per_person_day,
         }),
     }

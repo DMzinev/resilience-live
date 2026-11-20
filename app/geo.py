@@ -8,6 +8,15 @@ def now():
     return datetime.now(timezone.utc)
 
 
+def km(a, b):
+    """Great-circle haversine distance in km between two (lat, lon) pairs (admissible lower bound)."""
+    lat1, lon1 = math.radians(a[0]), math.radians(a[1])
+    lat2, lon2 = math.radians(b[0]), math.radians(b[1])
+    dlat, dlon = lat2 - lat1, lon2 - lon1
+    s = math.sin(dlat * 0.5) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon * 0.5) ** 2
+    return 12742.0 * math.asin(min(1.0, math.sqrt(s)))
+
+
 def iso(value):
     return value.astimezone(timezone.utc).isoformat(timespec="seconds") if value else None
 

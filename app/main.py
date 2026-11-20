@@ -305,6 +305,10 @@ class RepairComparisonRequest(BaseModel):
     repair_days_a: float = 3.0
     repair_days_b: float = 6.0
     bypass_days_b: float = 1.0
+    voc_eur_per_km: float = assumptions.DEFAULT_VEHICLE_OPERATING_COST_EUR_KM
+    co2_g_per_km: float = assumptions.DEFAULT_CO2_G_PER_VEH_KM
+    carbon_eur_per_tonne: float = assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE
+    emergency_logistics_eur_per_person_day: float = assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY
 
 
 def _map_crossings_by_way(base_net: network.Network, target_net: network.Network, crossing_ids: list[str]) -> list[str]:
@@ -482,7 +486,7 @@ async def post_cost_scenario(request: Request, body: CostScenario):
 
 @app.post("/v1/costs/compare")
 async def post_cost_compare(body: RepairComparisonRequest):
-    """Compare Road A vs Road B repair sequences by indirect opportunity cost and marginal delay cost."""
+    """Compare Road A vs Road B repair sequences with A* VOC/CO2/logistics indirect costs and !! ratings."""
     try:
         return await asyncio.to_thread(
             costs.compare_repair_options,
@@ -494,9 +498,19 @@ async def post_cost_compare(body: RepairComparisonRequest):
             repair_days_a=body.repair_days_a,
             repair_days_b=body.repair_days_b,
             bypass_days_b=body.bypass_days_b,
+            voc_eur_per_km=body.voc_eur_per_km,
+            co2_g_per_km=body.co2_g_per_km,
+            carbon_eur_per_tonne=body.carbon_eur_per_tonne,
+            emergency_logistics_eur_per_person_day=body.emergency_logistics_eur_per_person_day,
         )
     except ValueError as err:
         raise HTTPException(422, str(err))
+
+
+@app.get("/v1/eu/space-resilience")
+async def get_eu_space_resilience(request: Request):
+    """European Space & Civil Resilience Frontier metadata (Copernicus EFAS/GFM, Galileo, A* economics)."""
+    return galileo.eu_space_resilience_frontier(request.app.state.net)
 
 
 @app.post("/v1/analyst/explain")

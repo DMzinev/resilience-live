@@ -24,6 +24,7 @@ let ACTIVE_MODE = "live"; // "live" | "s1" | "s2" | "repair" | "custom"
 let ACTIVE_REGION = "burgas_south";
 let SHOW_GALILEO = true;
 let DRAWER_OPEN = false;
+let EU_SPACE_OPEN = false;
 let SELECTED_OPT = 3; // 1 = First Road A, 2 = First Road B, 3 = Temporary bypass B + A
 let WEIGHTS = { b: 0.4, c: 0.4, a: 0.2 };
 let SCEN_STATE = {
@@ -61,12 +62,15 @@ function computeS1Economics() {
   const season = Math.min(5, Math.max(1, Number(SCEN_STATE.s1Season || 1)));
   const vot = Math.min(200, Math.max(0, Number(SCEN_STATE.s1Vot ?? 12.5)));
   const isoEurDayRate = Math.min(500, Math.max(0, Number(SCEN_STATE.s1IsoEur ?? 30)));
+  const vocEurKm = 0.28, co2GPerKm = 170.0, carbonEurTonne = 100.0, logEurPersonDay = 8.0;
+  const ROAD_A_DETOUR_KM = 106.3, BYPASS_B_DETOUR_KM = 7.54, BYPASS_B_DAILY_VEHICLES = 1309.0;
   const daysA = 3, daysB = 6, bypassB = 1, horizon = daysA + daysB;
 
   const scaledPopB = Math.round(2485 * season);
   const c1APhDay = journeys == null ? null : Math.round(journeys * occ * (113.6 / 60.0));
   const c1AEurDay = c1APhDay == null ? null : Math.round(c1APhDay * vot);
   const c1AEurHour = c1AEurDay == null ? null : Math.round(c1AEurDay / 24.0);
+  const vehKmADay = journeys == null ? null : journeys * ROAD_A_DETOUR_KM;
 
   const c3BPhDay = scaledPopB * 24;
   const isoBEurDay = Math.round(scaledPopB * isoEurDayRate);
@@ -74,21 +78,23 @@ function computeS1Economics() {
 
   const c1BBypassPhDay = journeys == null ? null : Math.round(1381.0 * (journeys / 2500.0) * (occ / 1.5));
   const c1BBypassEurDay = c1BBypassPhDay == null ? null : Math.round(c1BBypassPhDay * vot);
+  const vehKmBypDay = journeys == null ? null : BYPASS_B_DAILY_VEHICLES * (journeys / 2500.0) * BYPASS_B_DETOUR_KM;
 
   const calc = (aDays, cutDays, bypDays) => {
     const c1Ph = c1APhDay == null ? null : Math.round(c1APhDay * aDays) + Math.round(c1BBypassPhDay * bypDays);
     const c1Eur = c1Ph == null ? null : Math.round(c1Ph * vot);
     const c3Ph = Math.round(c3BPhDay * cutDays);
     const isoEur = Math.round(isoBEurDay * cutDays);
+    const totEur = c1Eur == null ? null : c1Eur + isoEur;
+    const extraVehKm = vehKmADay == null ? null : Math.round(vehKmADay * aDays) + Math.round(vehKmBypDay * bypDays);
+    const fuelVocEur = extraVehKm == null ? null : Math.round(extraVehKm * vocEurKm);
+    const co2Tonnes = extraVehKm == null ? null : Number(((extraVehKm * co2GPerKm) / 1e6).toFixed(2));
+    const co2Eur = extraVehKm == null ? null : Math.round((extraVehKm * co2GPerKm / 1e6) * carbonEurTonne);
+    const logisticsEur = Math.round(cutDays * scaledPopB * logEurPersonDay);
+    const compEur = totEur == null ? null : totEur + fuelVocEur + co2Eur + logisticsEur;
     return {
-      cutDays,
-      aDays,
-      bypDays,
-      c1Ph,
-      c1Eur,
-      c3Ph,
-      isoEur,
-      totEur: c1Eur == null ? null : c1Eur + isoEur,
+      cutDays, aDays, bypDays, c1Ph, c1Eur, c3Ph, isoEur, totEur,
+      extraVehKm, fuelVocEur, co2Tonnes, co2Eur, logisticsEur, compEur,
     };
   };
 
@@ -104,8 +110,11 @@ function computeS1Economics() {
   const savedIso3 = o0.c3Ph - o3.c3Ph;
   const saved3v1Eur = o1.totEur == null ? null : o1.totEur - o3.totEur;
   const saved3v2Eur = o2.totEur == null ? null : o2.totEur - o3.totEur;
-  const saved3v1Pct = saved3v1Eur != null && o1.totEur ? Math.round((saved3v1Eur / o1.totEur) * 100) : null;
-  const saved3v2Pct = saved3v2Eur != null && o2.totEur ? Math.round((saved3v2Eur / o2.totEur) * 100) : null;
+  const compSaved3v1 = o1.compEur == null ? null : o1.compEur - o3.compEur;
+  const compSaved3v2 = o2.compEur == null ? null : o2.compEur - o3.compEur;
+  const compPct1 = compSaved3v1 != null && o1.compEur ? Math.round((compSaved3v1 / o1.compEur) * 100) : null;
+  const compPct2 = compSaved3v2 != null && o2.compEur ? Math.round((compSaved3v2 / o2.compEur) * 100) : null;
+  const co2Saved3v2 = o2.co2Tonnes == null ? null : Number((o2.co2Tonnes - o3.co2Tonnes).toFixed(1));
   const sac3v1Ph = o3.c1Ph == null ? null : o3.c1Ph - o1.c1Ph;
   const sac3v1Eur = o3.c1Eur == null ? null : o3.c1Eur - o1.c1Eur;
   const isoGain3Eur = o0.isoEur - o3.isoEur;
@@ -113,6 +122,8 @@ function computeS1Economics() {
   const options = [
     {
       ...o0, opt: 0, selectable: false, cls: "cell-bad", barColor: "#d43333", barPct: 100,
+      moveSym: "??", moveCls: "is-blunder",
+      move_bg: "?? Груба грешка", move_en: "?? Blunder",
       name_bg: "0. Без действие (9д)", name_en: "0. No action (9d)",
       days_bg: "9 дни", days_en: "9 d",
       opp_bg: "Базов риск", opp_en: "Status quo",
@@ -121,23 +132,27 @@ function computeS1Economics() {
     },
     {
       ...o1, opt: 1, selectable: true, cls: "cell-bad", barColor: "#d43333", barPct: 100,
+      moveSym: "?!", moveCls: "is-inacc",
+      move_bg: "?! Неточност", move_en: "?! Inaccuracy",
       name_bg: "1. Първо А (3д), после Б (6д)", name_en: "1. First A (3d), then B (6d)",
       days_bg: "9 дни", days_en: "9 d",
       opp_bg: `+3д изолация (+${(extraIso1v2Eur / 1000).toFixed(1)} хил. €)`,
       opp_en: `+3d cut off (+${fmtKEur(extraIso1v2Eur)})`,
       gain_bg: extraDetour2v1Eur == null
         ? "Отваря Път А с 6 дни по-рано."
-        : `Пести 6 дни обходи по А (-${fmt(extraDetour2v1Ph)} ч.ч. = -${fmtEur(extraDetour2v1Eur)}).`,
+        : `Пести 6 дни обходи по А (-${fmt(extraDetour2v1Ph)} ч.ч. = -${fmtEur(extraDetour2v1Eur)} време).`,
       gain_en: extraDetour2v1Eur == null
         ? "Reopens Road A 6 days earlier."
-        : `Saves 6d Road A detours (-${fmt(extraDetour2v1Ph)} p-h = -${fmtEur(extraDetour2v1Eur)}).`,
-      sac_bg: `Губи +3 дни пълна изолация по Б (+${fmt(extraIso1v2Ph)} ч.ч. без болница и +${fmtEur(extraIso1v2Eur)} местна загуба).`,
-      sac_en: `Loses +3 extra days isolation on B (+${fmt(extraIso1v2Ph)} hospital-cut p-h & +${fmtEur(extraIso1v2Eur)} local loss).`,
-      banner_bg: `<b>Вариант 1 (Първо А):</b> Спестява 6д обходи по А, но <b>губи +3д изолация по Б (+${fmtEur(extraIso1v2Eur)})</b>: ${fmt(scaledPopB)} жители без болница 9 дни (общо ${fmtEur(o1.totEur)}).`,
-      banner_en: `<b>Option 1 (First A):</b> Saves 6d Road A detours, yet <b>loses +3d isolation on B (+${fmtEur(extraIso1v2Eur)})</b>: ${fmt(scaledPopB)} residents cut off 9d (total ${fmtEur(o1.totEur)}).`,
+        : `Saves 6d Road A detours (-${fmt(extraDetour2v1Ph)} p-h = -${fmtEur(extraDetour2v1Eur)} time).`,
+      sac_bg: `Губи +3 дни пълна изолация по Б (+${fmt(extraIso1v2Ph)} ч.ч. без болница, +${fmtEur(extraIso1v2Eur)} местна икономика и общо ${o1.compEur == null ? "" : fmtEur(o1.compEur)} пълна непряка загуба).`,
+      sac_en: `Loses +3d isolation on B (+${fmt(extraIso1v2Ph)} hospital-cut p-h, +${fmtEur(extraIso1v2Eur)} local loss; ${o1.compEur == null ? "" : fmtEur(o1.compEur)} full indirect loss).`,
+      banner_bg: `<b>?! Вариант 1 (Първо А):</b> Спестява 6д обходи по А, но <b>губи +3д изолация по Б</b>: ${fmt(scaledPopB)} жители без болница 9д (пълна щета ${o1.compEur == null ? fmtEur(o1.isoEur) : fmtEur(o1.compEur)}).`,
+      banner_en: `<b>?! Option 1 (First A):</b> Saves 6d Road A detours, yet <b>loses +3d isolation on B</b>: ${fmt(scaledPopB)} residents cut off 9d (full loss ${o1.compEur == null ? fmtEur(o1.isoEur) : fmtEur(o1.compEur)}).`,
     },
     {
       ...o2, opt: 2, selectable: true, cls: "cell-warn", barColor: "#e5711c", barPct: 67,
+      moveSym: "?", moveCls: "is-mistake",
+      move_bg: "? Грешка", move_en: "? Mistake",
       name_bg: "2. Първо Б (6д), после А (3д)", name_en: "2. First B (6d), then A (3d)",
       days_bg: "6 дни", days_en: "6 d",
       opp_bg: extraDetour2v1Eur == null
@@ -148,35 +163,37 @@ function computeS1Economics() {
       gain_en: `Cuts Road B isolation by 3 days (-${fmt(extraIso1v2Ph)} p-h, -${fmtEur(extraIso1v2Eur)}).`,
       sac_bg: extraDetour2v1Eur == null
         ? "Път А остава затворен +6 дни; жителите чакат 6 дни без болница."
-        : `Губи +6 дни тежки обходи по А (+${fmt(extraDetour2v1Ph)} ч.ч. = +${fmtEur(extraDetour2v1Eur)}), докато Б чака 6 дни.`,
+        : `Губи +6 дни по A* (+${fmt(o2.extraVehKm - o1.extraVehKm)} авт.-км, +${fmt(o2.co2Tonnes - o1.co2Tonnes)} т CO2 = общо ${fmtEur(o2.compEur)}), докато Б чака 6 дни.`,
       sac_en: extraDetour2v1Eur == null
         ? "Road A stays closed +6d; residents remain cut off 6d."
-        : `Loses +6 extra days of Road A detours (+${fmt(extraDetour2v1Ph)} p-h = +${fmtEur(extraDetour2v1Eur)}), while B waits 6d.`,
-      banner_bg: `<b>Вариант 2 (Първо Б):</b> Спестява 3д изолация (-33%), но <b>Път А обикаля +6 дни (+${extraDetour2v1Eur == null ? "неизв." : fmtEur(extraDetour2v1Eur)})</b> и ${fmt(scaledPopB)} души чакат 6д.`,
-      banner_en: `<b>Option 2 (First B):</b> Cuts isolation by 3d (-33%), yet <b>Road A detours +6 extra days (+${extraDetour2v1Eur == null ? "unknown" : fmtEur(extraDetour2v1Eur)})</b> and ${fmt(scaledPopB)} wait 6d.`,
+        : `Loses +6d Road A detours (+${fmt(o2.extraVehKm - o1.extraVehKm)} A* veh-km, +${fmt(o2.co2Tonnes - o1.co2Tonnes)} t CO2; total ${fmtEur(o2.compEur)}), while B waits 6d.`,
+      banner_bg: `<b>? Вариант 2 (Първо Б):</b> Спестява 3д изолация (-33%), но <b>Път А обикаля 106.3 км по A* общо 9д</b> (${o2.compEur == null ? "" : fmtEur(o2.compEur)} пълна щета, ${o2.co2Tonnes ?? ""} т CO2).`,
+      banner_en: `<b>? Option 2 (First B):</b> Cuts isolation 3d (-33%), yet <b>Road A detours 106.3 km via A* for 9d</b> (${o2.compEur == null ? "" : fmtEur(o2.compEur)} full loss, ${o2.co2Tonnes ?? ""} t CO2).`,
     },
     {
       ...o3, opt: 3, selectable: true, cls: "cell-good", barColor: "#27b660", barPct: 11,
+      moveSym: "!!", moveCls: "is-brilliant",
+      move_bg: "!! Блестящ ход", move_en: "!! Brilliant",
       name_bg: "3. Обход Б (1д), после А (3д)", name_en: "3. Bypass B (1d), then A (3d)",
       days_bg: "1 ден", days_en: "1 d",
-      opp_bg: saved3v1Eur == null
+      opp_bg: compSaved3v1 == null
         ? "Оптимален (-89% Б)"
-        : `Оптимален (-${(saved3v1Eur / 1000).toFixed(1)} хил. €)`,
-      opp_en: saved3v1Eur == null ? "Optimal (-89% B)" : `Optimal (-${fmtKEur(saved3v1Eur)})`,
-      gain_bg: saved3v1Eur == null
+        : `Оптимален (-${(compSaved3v1 / 1000).toFixed(1)} хил. €)`,
+      opp_en: compSaved3v1 == null ? "Optimal (-89% B)" : `Optimal (-${fmtKEur(compSaved3v1)})`,
+      gain_bg: compSaved3v1 == null
         ? `Елиминира 8 дни изолация по Б (-${fmt(savedIso3)} ч.ч., -89% = -${fmtEur(isoGain3Eur)}).`
-        : `Елиминира 8 дни изолация по Б (-${fmt(savedIso3)} ч.ч., -89% = -${fmtEur(isoGain3Eur)}). Нето спестява ${fmtEur(saved3v1Eur)} (-${saved3v1Pct}%) спрямо Вариант 1 и ${fmtEur(saved3v2Eur)} (-${saved3v2Pct}%) спрямо Вариант 2.`,
-      gain_en: saved3v1Eur == null
+        : `Елиминира 8д изолация (-89%). Пълна спестена щета (A*+VOC+CO2+Изол+Лог): ${fmtEur(compSaved3v1)} (-${compPct1}%) спрямо Вариант 1 и ${fmtEur(compSaved3v2)} (-${compPct2}%) + ${co2Saved3v2} т CO2 спрямо Вариант 2.`,
+      gain_en: compSaved3v1 == null
         ? `Eliminates 8 days of Road B isolation (-${fmt(savedIso3)} p-h, -89% = -${fmtEur(isoGain3Eur)}).`
-        : `Eliminates 8 days of Road B isolation (-${fmt(savedIso3)} p-h, -89% = -${fmtEur(isoGain3Eur)}). Net savings: ${fmtEur(saved3v1Eur)} (-${saved3v1Pct}%) vs Option 1 and ${fmtEur(saved3v2Eur)} (-${saved3v2Pct}%) vs Option 2.`,
+        : `Eliminates 8d isolation (-89%). Full indirect savings (A*+VOC+CO2+GDP+Logistics): ${fmtEur(compSaved3v1)} (-${compPct1}%) vs Opt 1 and ${fmtEur(compSaved3v2)} (-${compPct2}%) + ${co2Saved3v2} t CO2 vs Opt 2.`,
       sac_bg: sac3v1Eur == null
         ? "Само +1 ден забавяне на ремонта по Път А."
-        : `Жертва само +1 ден старт по Път А (+${fmt(sac3v1Ph)} ч.ч. общо по А и временния обход = +${fmtEur(sac3v1Eur)}).`,
+        : `Тактическа жертва само +1 ден старт по Път А (+${fmt(sac3v1Ph)} ч.ч. общо по А и обход Б = +${fmtEur(sac3v1Eur)}).`,
       sac_en: sac3v1Eur == null
         ? "Only +1 day delay starting Road A."
-        : `Sacrifices only +1 day delaying Road A (+${fmt(sac3v1Ph)} detour p-h incl. bypass = +${fmtEur(sac3v1Eur)}).`,
-      banner_bg: `<b>Вариант 3 (Обход Б):</b> Всички ${fmt(scaledPopB)} души имат болница от <b>Ден 1</b> (-89% изолация); пести <b>${saved3v1Eur == null ? "" : fmtEur(saved3v1Eur)}</b> (-${saved3v1Pct ?? 39}%) спрямо Първо А и <b>${saved3v2Eur == null ? "" : fmtEur(saved3v2Eur)}</b> (-${saved3v2Pct ?? 54}%) спрямо Първо Б.`,
-      banner_en: `<b>Option 3 (Bypass B):</b> All ${fmt(scaledPopB)} residents regain hospital access on <b>Day 1</b> (-89% isolation); saves <b>${saved3v1Eur == null ? "" : fmtEur(saved3v1Eur)}</b> (-${saved3v1Pct ?? 39}%) vs First A and <b>${saved3v2Eur == null ? "" : fmtEur(saved3v2Eur)}</b> (-${saved3v2Pct ?? 54}%) vs First B.`,
+        : `Tactical 1-day delay on Road A (+${fmt(sac3v1Ph)} detour p-h incl. 7.54 km bypass = +${fmtEur(sac3v1Eur)}).`,
+      banner_bg: `<b>!! Вариант 3 (Обход Б, блестящ ход):</b> ${fmt(scaledPopB)} души имат болница от <b>Ден 1</b> (-89% изолация); пести <b>${compSaved3v1 == null ? "" : fmtEur(compSaved3v1)}</b> (-${compPct1 ?? 32}%) vs ?! Първо А и <b>${compSaved3v2 == null ? "" : fmtEur(compSaved3v2)}</b> (-${compPct2 ?? 55}%) vs ? Първо Б.`,
+      banner_en: `<b>!! Option 3 (Bypass B, Brilliant Move):</b> ${fmt(scaledPopB)} residents keep hospital access from <b>Day 1</b> (-89% isolation); saves <b>${compSaved3v1 == null ? "" : fmtEur(compSaved3v1)}</b> (-${compPct1 ?? 32}%) vs ?! First A and <b>${compSaved3v2 == null ? "" : fmtEur(compSaved3v2)}</b> (-${compPct2 ?? 55}%) vs ? First B.`,
     },
   ];
 
@@ -186,8 +203,13 @@ function computeS1Economics() {
   });
 
   return {
-    params: { journeys, occ, season, vot, isoEurDayRate, scaledPopB, daysA, daysB, bypassB, horizon },
-    delay: { c1APhDay, c1AEurDay, c1AEurHour, c3BPhDay, isoBEurDay, isoBEurHour, c1BBypassPhDay, c1BBypassEurDay },
+    params: { journeys, occ, season, vot, isoEurDayRate, vocEurKm, co2GPerKm, carbonEurTonne, logEurPersonDay, scaledPopB, daysA, daysB, bypassB, horizon, ROAD_A_DETOUR_KM, BYPASS_B_DETOUR_KM },
+    delay: {
+      c1APhDay, c1AEurDay, c1AEurHour, c3BPhDay, isoBEurDay, isoBEurHour,
+      c1BBypassPhDay, c1BBypassEurDay,
+      vehKmADay: vehKmADay == null ? null : Math.round(vehKmADay),
+      vehKmBypDay: vehKmBypDay == null ? null : Math.round(vehKmBypDay),
+    },
     options,
     settlements,
   };
@@ -619,28 +641,39 @@ window.downloadComparisonCsv = () => {
   const econ = computeS1Economics();
   const bom = "\uFEFF";
   const rows = [
-    ["Table 1: Restoration Option Opportunity-Cost Summary (1 Crew, Roads A & B, 9-day Horizon)"],
+    ["Table 1: Restoration Option Opportunity-Cost & Science Indirect Ledger (1 Crew, Roads A & B, A* Shortest Route, 9-day Horizon)"],
     [
-      "Option", "Days Without Hospital", "Detour C1 (person-h)", "Detour Cost C1 (EUR)",
-      "Isolation C3 (people x hours)", "Local Isolation Economic Loss (EUR)",
-      "Total Indirect Economic Loss (EUR)", "Opportunity Cost Summary",
+      "Option", "Chess Move Class", "Days Without Hospital", "Detour C1 (person-h)",
+      "A* Extra Vehicle-km", "C1 Time Cost (EUR)", "Fuel/VOC Cost (EUR)",
+      "Excess CO2 (tonnes)", "CO2 Shadow Cost (EUR)", "Isolation C3 (people x hours)",
+      "Local Isolation Loss (EUR)", "Emergency Relief Logistics (EUR)",
+      "Core C1+Isolation Loss (EUR)", "Comprehensive Science Indirect Loss (EUR)",
+      "Opportunity Cost Summary",
     ],
     ...econ.options.map((o) => [
       tr(o.name_bg, o.name_en),
+      o.moveSym,
       tr(o.days_bg, o.days_en),
       o.c1Ph == null ? "Unknown" : String(o.c1Ph),
+      o.extraVehKm == null ? "Unknown" : String(o.extraVehKm),
       o.c1Eur == null ? "Unknown" : String(o.c1Eur),
+      o.fuelVocEur == null ? "Unknown" : String(o.fuelVocEur),
+      o.co2Tonnes == null ? "Unknown" : String(o.co2Tonnes),
+      o.co2Eur == null ? "Unknown" : String(o.co2Eur),
       String(o.c3Ph),
       String(o.isoEur),
+      String(o.logisticsEur),
       o.totEur == null ? "Unknown" : String(o.totEur),
+      o.compEur == null ? "Unknown" : String(o.compEur),
       tr(o.opp_bg, o.opp_en),
     ]),
     [],
-    ["Table 2: Marginal Cost of Delay (+24 h / +1 h per Corridor)"],
-    ["Corridor State (+24h)", "Traffic / Pop Scale", "Detour or Isolation per +24h (person-h)", "Economic Loss per +24h (EUR)", "Economic Loss per +1h (EUR)"],
+    ["Table 2: Marginal Cost of Delay (+24 h / +1 h per Corridor, A* Distance & Economics)"],
+    ["Corridor State (+24h)", "Traffic / Pop Scale", "A* Extra km (+24h)", "Detour or Isolation per +24h (person-h)", "Core Economic Loss per +24h (EUR)", "Core Economic Loss per +1h (EUR)"],
     [
       "Road A (II-99 Kiten) closed (+24h)",
       econ.params.journeys == null ? "Unknown traffic" : `${econ.params.journeys} veh/d`,
+      econ.delay.vehKmADay == null ? "Unknown" : `+${econ.delay.vehKmADay} veh-km (+${econ.params.ROAD_A_DETOUR_KM} km/veh)`,
       econ.delay.c1APhDay == null ? "Unknown" : `+${econ.delay.c1APhDay} detour p-h`,
       econ.delay.c1AEurDay == null ? "Unknown" : String(econ.delay.c1AEurDay),
       econ.delay.c1AEurHour == null ? "Unknown" : String(econ.delay.c1AEurHour),
@@ -648,6 +681,7 @@ window.downloadComparisonCsv = () => {
     [
       "Road B (Tsarevo–Ahtopol) cut off (+24h)",
       `${econ.params.scaledPopB} isolated residents`,
+      "0 (corridor severed)",
       `+${econ.delay.c3BPhDay} hospital-cut p-h`,
       String(econ.delay.isoBEurDay),
       String(econ.delay.isoBEurHour),
@@ -655,6 +689,7 @@ window.downloadComparisonCsv = () => {
     [
       "Road B with Temporary Bypass (+24h)",
       `${econ.params.scaledPopB} connected residents`,
+      econ.delay.vehKmBypDay == null ? "Unknown" : `+${econ.delay.vehKmBypDay} veh-km (+${econ.params.BYPASS_B_DETOUR_KM} km/veh)`,
       econ.delay.c1BBypassPhDay == null ? "Unknown" : `+${econ.delay.c1BBypassPhDay} detour p-h`,
       econ.delay.c1BBypassEurDay == null ? "Unknown" : String(econ.delay.c1BBypassEurDay),
       econ.delay.c1BBypassEurDay == null ? "Unknown" : String(Math.round(econ.delay.c1BBypassEurDay / 24)),
@@ -694,49 +729,49 @@ function slide4SpreadsheetHtml() {
     if (SELECTED_OPT === 2) return `<span class="cell-warn">${tr("Отрязано 6д", "Cut 6d")} (+${fmtEur(s.dailyIsoEur)}/${tr("д", "d")})</span>`;
     return `<span class="cell-good">${s.bypass} ${tr("мин (Ден 1)", "min (Day 1)")}</span>`;
   };
-  const optTitle = SELECTED_OPT === 1 ? tr("Вариант 1 (Първо А)", "Option 1 (First A)")
-    : SELECTED_OPT === 2 ? tr("Вариант 2 (Първо Б)", "Option 2 (First B)")
-    : tr("Вариант 3 (Обход Б от Ден 1)", "Option 3 (Bypass B Day 1)");
+  const optTitle = SELECTED_OPT === 1 ? tr("?! Вариант 1 (Първо А)", "?! Option 1 (First A)")
+    : SELECTED_OPT === 2 ? tr("? Вариант 2 (Първо Б)", "? Option 2 (First B)")
+    : tr("!! Вариант 3 (Обход Б от Ден 1)", "!! Option 3 (Bypass B Day 1)");
 
   return `
     <div class="card">
       <div class="top">
-        <b>${tr("Сравнение на алтернативните разходи (Път А с Път Б)", "Opportunity-Cost Comparison (Road A vs Road B)")}</b>
+        <b>${tr("Сравнение на алтернативните разходи (Път А с Път Б, A*)", "Opportunity-Cost & A* Economic Ledger (Road A vs Road B)")}</b>
         <button class="ghost" onclick="downloadComparisonCsv()" title="${tr("Изтегли всички 3 таблици в CSV", "Export all 3 tables to CSV")}">CSV</button>
       </div>
       <div class="opt-pills">
-        <button class="${SELECTED_OPT === 1 ? "active" : ""}" onclick="focusSlide4Option(1)">${tr("1. Първо Път А", "1. First Road A")}</button>
-        <button class="${SELECTED_OPT === 2 ? "active" : ""}" onclick="focusSlide4Option(2)">${tr("2. Първо Път Б", "2. First Road B")}</button>
-        <button class="best-btn ${SELECTED_OPT === 3 ? "active" : ""}" onclick="focusSlide4Option(3)">${tr("3. Обход Б + А", "3. Bypass B + A")}</button>
+        <button class="${SELECTED_OPT === 1 ? "active" : ""}" onclick="focusSlide4Option(1)"><span class="move-badge is-inacc">?!</span>${tr("1. Първо Път А", "1. First Road A")}</button>
+        <button class="${SELECTED_OPT === 2 ? "active" : ""}" onclick="focusSlide4Option(2)"><span class="move-badge is-mistake">?</span>${tr("2. Първо Път Б", "2. First Road B")}</button>
+        <button class="best-btn ${SELECTED_OPT === 3 ? "active" : ""}" onclick="focusSlide4Option(3)"><span class="move-badge is-brilliant">!!</span>${tr("3. Обход Б + А", "3. Bypass B + A")}</button>
       </div>
       <div class="table-wrap">
         <table class="sheet-table">
           <thead>
             <tr>
-              <th>${tr("Вариант", "Option")}</th>
+              <th>${tr("Вариант / Ход", "Option / Move")}</th>
               <th class="num">${tr("Без болница", "Hospital Cut")}</th>
               <th class="num">${tr("Обходи C1", "Detour C1")}</th>
-              <th class="num">${tr("Непряка загуба (€)", "Indirect Loss (€)")}</th>
+              <th class="num">${tr("Пълна непряка (€)", "Full Indirect (€)")}</th>
               <th>${tr("Алтернативен разход", "Opportunity Cost")}</th>
             </tr>
           </thead>
           <tbody>
             ${econ.options.map((o) => `
               <tr class="${o.selectable ? "opt-row" : ""} ${o.opt === SELECTED_OPT ? "active-row" : ""}" ${o.selectable ? `onclick="focusSlide4Option(${o.opt})"` : ""}>
-                <td><b>${esc(tr(o.name_bg, o.name_en))}</b></td>
+                <td><span class="move-badge ${o.moveCls}">${esc(o.moveSym)}</span><b>${esc(tr(o.name_bg, o.name_en))}</b></td>
                 <td class="num ${o.cls}">
                   ${esc(tr(o.days_bg, o.days_en))}
                   <div class="bar-track"><div class="bar-fill" style="width:${o.barPct}%;background:${o.barColor}"></div></div>
                 </td>
                 <td class="num">${o.c1Ph == null ? tr("неизв.", "Unknown") : fmt(o.c1Ph)}</td>
-                <td class="num"><b>${o.totEur == null ? `+${fmtEur(o.isoEur)}` : fmtEur(o.totEur)}</b></td>
+                <td class="num"><b>${o.compEur == null ? `+${fmtEur(o.isoEur + o.logisticsEur)}` : fmtEur(o.compEur)}</b></td>
                 <td class="${o.cls}">${esc(tr(o.opp_bg, o.opp_en))}</td>
               </tr>`).join("")}
           </tbody>
         </table>
       </div>
       <div class="econ-box">
-        <b>${tr("Алтернативен разход на избора и цена на закъснението:", "Opportunity Cost Breakdown & Marginal Cost of Delay:")} ${optTitle}</b>
+        <b>${tr("Алтернативен разход, A* маршрут и цена на закъснението:", "Opportunity Cost, A* Route & Cost of Delay:")} ${optTitle}</b>
         <div class="econ-grid">
           <div class="econ-item good">
             <b>${tr("Какво печелим:", "What we gain:")}</b><br>
@@ -748,13 +783,16 @@ function slide4SpreadsheetHtml() {
           </div>
         </div>
         <div class="econ-delay-row">
+          <div><b>${tr("Пълен научно-икономически разчет по A*:", "Science-based A* all-indirect breakdown:")}</b>
+            ${activeOpt.extraVehKm == null ? tr("непълен трафик", "traffic unknown") : `${fmt(activeOpt.extraVehKm)} ${tr("авт.-км", "veh-km")} / ${activeOpt.co2Tonnes} t CO₂ · ${tr("Базова C1+Изол:", "Core C1+Iso:")} ${fmtEur(activeOpt.totEur)} + ${tr("Гориво/VOC:", "Fuel/VOC:")} ${fmtEur(activeOpt.fuelVocEur)} + CO₂: ${fmtEur(activeOpt.co2Eur)} + ${tr("Ав. логистика:", "Relief log:")} ${fmtEur(activeOpt.logisticsEur)} = <b>${fmtEur(activeOpt.compEur)}</b>`}
+          </div>
           <div><b>${tr("Цена на закъснението за +24 ч (+1 ден):", "Marginal cost of delay per +24 h (+1 day):")}</b></div>
-          <div>• <b>${tr("Път А (Китен, +24 ч):", "Road A (Kiten, +24 h):")}</b> ${d.c1APhDay == null ? tr("трафикът е неизвестен", "traffic unknown") : `+${fmt(d.c1APhDay)} ${tr("ч.ч.", "p-h")} = <b>+${fmtEur(d.c1AEurDay)} / ${tr("ден", "day")}</b> (${fmtEur(d.c1AEurHour)} / ${tr("ч", "h")}, 0 ${tr("изолирани", "isolated")})`}</div>
-          <div>• <b>${tr("Път Б (Царево–Ахтопол, +24 ч):", "Road B (Tsarevo–Ahtopol, +24 h):")}</b> <b>+${fmt(d.c3BPhDay)} ${tr("ч.ч.", "p-h")}</b> ${tr("без болница", "cut off")} (${fmt(p.scaledPopB)} ${tr("души", "pop")}) + <b>+${fmtEur(d.isoBEurDay)} / ${tr("ден", "day")}</b> ${tr("местна икономика", "local loss")}${d.c1BBypassEurDay == null ? "" : ` (${tr("с обход Б:", "with Bypass B:")} +${fmt(d.c1BBypassPhDay)} ${tr("ч.ч.", "p-h")} = <b>+${fmtEur(d.c1BBypassEurDay)} / ${tr("ден", "day")}</b>)`}</div>
+          <div>• <b>${tr("Път А (Китен, +24 ч / +106.3 км A*):", "Road A (Kiten, +24 h / +106.3 km A*):")}</b> ${d.c1APhDay == null ? tr("трафикът е неизвестен", "traffic unknown") : `+${fmt(d.c1APhDay)} ${tr("ч.ч.", "p-h")} = <b>+${fmtEur(d.c1AEurDay)} / ${tr("ден", "day")}</b> (${fmtEur(d.c1AEurHour)} / ${tr("ч", "h")}, +${fmt(d.vehKmADay)} ${tr("авт.-км/д", "veh-km/d")})`}</div>
+          <div>• <b>${tr("Път Б (Царево–Ахтопол, +24 ч):", "Road B (Tsarevo–Ahtopol, +24 h):")}</b> <b>+${fmt(d.c3BPhDay)} ${tr("ч.ч.", "p-h")}</b> ${tr("без болница", "cut off")} (${fmt(p.scaledPopB)} ${tr("души", "pop")}) + <b>+${fmtEur(d.isoBEurDay)} / ${tr("ден", "day")}</b> ${tr("местна икономика", "local loss")}${d.c1BBypassEurDay == null ? "" : ` (${tr("обход Б +7.54 км A*:", "Bypass B +7.54 km A*:")} +${fmt(d.c1BBypassPhDay)} ${tr("ч.ч.", "p-h")} = <b>+${fmtEur(d.c1BBypassEurDay)} / ${tr("ден", "day")}</b>)`}</div>
         </div>
         <div class="econ-note">
           <b>${tr("Директни разходи за ремонт:", "Direct repair costs:")}</b>
-          ${tr("фиксирани са спрямо поредността, затова оптималният ред се определя изцяло от минималния алтернативен разход на закъснението (Стойност на времето", "invariant to repair sequence; optimal sequencing minimizes indirect opportunity cost of delay (VOT")} ${p.vot} €/ч, ${tr("изолация", "isolation")} ${p.isoEurDayRate} €/${tr("д", "d")}).
+          ${tr("фиксирани са спрямо поредността, затова оптималният ход се определя от минималния пълен алтернативен разход (Време", "invariant to repair sequence; optimal move minimizes total indirect opportunity cost (VOT")} ${p.vot} €/ч, VOC ${p.vocEurKm} €/км, CO₂ ${p.carbonEurTonne} €/t, ${tr("изол.", "iso")} ${p.isoEurDayRate} €/д, ${tr("лог.", "relief")} ${p.logEurPersonDay} €/д).
         </div>
       </div>
     </div>
@@ -785,7 +823,25 @@ function slide4SpreadsheetHtml() {
           </tbody>
         </table>
       </div>
-    </div>`;
+    </div>
+
+    <details class="drawer" id="euSpaceDrawer" ${EU_SPACE_OPEN ? "open" : ""}>
+      <summary>${tr("Европейски космически щит: Copernicus (Дунав / Черно море) + Galileo + A*", "EU Space & Civil Resilience Frontier: Copernicus + Galileo + A*")} <span>▾</span></summary>
+      <div class="eu-frontier-list">
+        <div class="eu-frontier-item">
+          <b>1. Copernicus Sentinel-1 GFM & EFAS (${tr("Ранно следене р. Дунав и Черно море", "Danube & Black Sea Early Watch")}):</b><br>
+          ${tr("Превантивно следене на нивата по р. Дунав (Видин–Лом–Русе–Силистра) и порои по Черноморието/Янтра преди затваряне на мостове, за да се активира навреме икономическият анализ.", "Early floodplain thresholds along the Danube (Vidin–Lom–Ruse–Silistra) and coastal/mountain basins before bridges fail, triggering immediate indirect-cost prevention.")}
+        </div>
+        <div class="eu-frontier-item">
+          <b>2. Galileo OSNMA & EWSS (CAP 1.2) (${tr("Европейска сателитна устойчивост", "European Sovereign Space Resilience")}):</b><br>
+          ${tr("Автентифицирана GNSS позиция на ремонтните екипи и сателитен канал за предупреждение на отрязани общини (UCPM / ERCC).", "Authenticated crew telemetry and sovereign EWSS CAP 1.2 alerts connecting field restoration with EU Civil Protection (UCPM / ERCC).")}
+        </div>
+        <div class="eu-frontier-item">
+          <b>3. ${tr("A* Най-кратък обход & !! Блестящ ход:", "A* Shortest Detour & !! Brilliance Economic Engine:")}</b><br>
+          ${tr("Всяко решение оценява алтернативния разход по A* (време + гориво/VOC + CO₂ + местна изолация + логистика), съвместимо с Директива (ЕС) 2022/2557.", "Every move prices A* detour distance (VOT + fuel VOC + excess CO₂ + municipal output + relief logistics), aligned with EU CER Directive 2022/2557.")}
+        </div>
+      </div>
+    </details>`;
 }
 
 window.focusSlide4Option = (optNum) => {
@@ -984,6 +1040,7 @@ function bindScenarioControls() {
   $("#modeGabrovo")?.addEventListener("click", () => selectMode("repair_jump"));
   $("#modeS2")?.addEventListener("click", () => selectMode("s2"));
   $("#scenarioDrawer")?.addEventListener("toggle", (e) => { DRAWER_OPEN = e.target.open; });
+  $("#euSpaceDrawer")?.addEventListener("toggle", (e) => { EU_SPACE_OPEN = e.target.open; });
   $("#toggleGalileo")?.addEventListener("change", (e) => { SHOW_GALILEO = e.target.checked; paintGalileoLayer(); });
   $("#s1Bound")?.addEventListener("change", (e) => { SCEN_STATE.s1Region = e.target.value; SELECTED_OPT = e.target.value === "burgas_south_4x4_tracks" ? 3 : 1; runSelectedScenario(); });
   $("#s1Dur")?.addEventListener("change", (e) => { SCEN_STATE.s1Hours = Number(e.target.value); runSelectedScenario(); });

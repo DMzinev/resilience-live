@@ -250,3 +250,41 @@ def test_opportunity_cost_and_delay_comparison():
     assert peak["cost_of_delay"]["road_b_cut_24h"]["eur_per_day"] == round(6213 * 30.0)
     assert any(a["name"] == "economic.default_value_of_time_eur" for a in peak["assumptions"])
     assert any(a["name"] == "economic.default_daily_isolation_cost_eur" for a in peak["assumptions"])
+
+    assert opts[0]["move_symbol"] == "??"
+    assert opts[1]["move_symbol"] == "?!"
+    assert opts[2]["move_symbol"] == "?"
+    assert opts[3]["move_symbol"] == "!!"
+    assert opts[1]["science_indirect_breakdown"]["astar_extra_vehicle_km"] == 797250
+    assert opts[2]["science_indirect_breakdown"]["astar_extra_vehicle_km"] == 2391750
+    assert opts[3]["science_indirect_breakdown"]["astar_extra_vehicle_km"] == 1141959
+    assert opts[1]["science_indirect_breakdown"]["comprehensive_indirect_eur"] == 1352903
+    assert opts[2]["science_indirect_breakdown"]["comprehensive_indirect_eur"] == 2075680
+    assert opts[3]["science_indirect_breakdown"]["comprehensive_indirect_eur"] == 926692
+    assert opts[3]["co2_saved_vs_opt2_tonnes"] == 212.47
+
+
+def test_astar_matches_dijkstra_and_reports_extra_km():
+    n_rez = network.load_region("burgas_south_rezovo")
+    n_4x4 = network.load_region("burgas_south_4x4_tracks")
+    n_bs = network.load()
+
+    closed_a = n_rez.closed_edges(n_bs.map_crossings_by_way(n_rez, ["X027"]))
+    m_a = n_rez.detour_metrics(closed_a)
+    assert m_a["algorithm"] == "A*"
+    assert m_a["max_detour_min"] == 113.6
+    assert m_a["max_detour_km"] == 106.3
+    ei_a = next(iter(closed_a))
+    ea = n_rez.edges[ei_a]
+    fwd_ab = n_rez.times([ea["a"]], closed_a, reverse=False)
+    astar_ab = n_rez.astar_route(ea["a"], {ea["b"]}, closed_a)
+    assert abs(astar_ab["minutes"] - fwd_ab[ea["b"]]) < 1e-9
+    fwd_ba = n_rez.times([ea["b"]], closed_a, reverse=False)
+    astar_ba = n_rez.astar_route(ea["b"], {ea["a"]}, closed_a)
+    assert abs(astar_ba["minutes"] - fwd_ba[ea["a"]]) < 1e-9
+
+    closed_b = n_4x4.closed_edges(n_bs.map_crossings_by_way(n_4x4, ["X045"]))
+    m_b = n_4x4.detour_metrics(closed_b)
+    assert m_b["max_detour_min"] == 21.1
+    assert m_b["max_detour_km"] == 7.54
+    assert m_b["astar_nodes_explored"] < len(n_4x4.nodes)

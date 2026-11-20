@@ -9,6 +9,8 @@ import math
 from functools import lru_cache
 from pathlib import Path
 
+from . import geo
+
 DATA = Path(__file__).resolve().parent.parent / "data" / "burgas_south.json"
 NETWORKS = {
     "burgas_south": DATA,
@@ -37,6 +39,13 @@ class Network:
                 self.backward[e["a"]].append((e["b"], i))
         regional_name = data.get("regional_hospital", REGIONAL_HOSPITAL)
         self.regional = [h for h in data["hospitals"] if h["name"] == regional_name]
+        # Admissible upper bound on speed (km/h) so A* geodesic heuristic never overestimates minutes
+        max_spd = 100.0
+        for e in self.edges:
+            if e.get("min", 0) > 0:
+                span_km = max(float(e.get("km") or 0.0), geo.km(self.nodes[e["a"]], self.nodes[e["b"]]))
+                max_spd = max(max_spd, span_km / (e["min"] / 60.0))
+        self.max_speed_kmh = max_spd * 1.05
 
     def times(self, sources, closed=frozenset(), reverse=True):
         """Minutes from every node to the nearest source (reverse graph) or from sources outward."""
@@ -76,23 +85,127 @@ class Network:
         refs = [n for n in names if any(ch.isdigit() for ch in n)]
         return (refs or names)[:limit]
 
+    def _heuristic_min(self, node_idx: int, target_coords: list[list[float]]) -> float:
+        """Admissible & consistent lower bound on travel minutes using geodesic distance / v_max."""
+        if not target_coords:
+            return 0.0
+        pt = self.nodes[node_idx]
+        min_km = min(geo.km(pt, t) for t in target_coords)
+        return (min_km / self.max_speed_kmh) * 60.0
+
+    def astar_route(
+        self,
+        start: int,
+        targets: set[int] | frozenset[int],
+        closed: frozenset[int] = frozenset(),
+    ) -> dict | None:
+        """A* shortest-time route from start to nearest target avoiding closed edges."""
+        if not targets:
+            return None
+        target_coords = [self.nodes[t] for t in targets]
+        best = {start: 0.0}
+        prev: dict[int, tuple[int, int]] = {}
+        queue = [(self._heuristic_min(start, target_coords), 0.0, start)]
+        explored = 0
+        while queue:
+            _, d, u = heapq.heappop(queue)
+            if d > best.get(u, math.inf):
+                continue
+            explored += 1
+            if u in targets:
+                seq: list[tuple[int, int]] = []
+                cur = u
+                while cur in prev:
+                    p_nd, ei = prev[cur]
+                    seq.append((p_nd, ei))
+                    cur = p_nd
+                seq.reverse()
+                total_km = sum(self.edges[ei].get("km", 0.0) for _, ei in seq)
+                return {"minutes": d, "km": total_km, "target": u, "path": seq, "nodes_explored": explored}
+            for v, ei in self.forward[u]:
+                if ei in closed:
+                    continue
+                nd = d + self.edges[ei]["min"]
+                if nd < best.get(v, math.inf):
+                    best[v] = nd
+                    prev[v] = (u, ei)
+                    heapq.heappush(queue, (nd + self._heuristic_min(v, target_coords), nd, v))
+        return None
+
     def closed_edges(self, ids):
         unknown = [x for x in ids if x not in self.crossings]
         if unknown or not ids:
             raise ValueError(f"Unknown crossing id: {', '.join(unknown) or '(none)'}")
         return frozenset(i for x in ids for i in self.crossings[x]["edges"])
 
+    def _edge_directions(self, ei: int) -> list[tuple[int, int]]:
+        e = self.edges[ei]
+        return [(e["a"], e["b"])] + ([] if e["oneway"] else [(e["b"], e["a"])])
+
     def detour(self, crossing_id, closed):
-        """Extra minutes for a vehicle that would have used this crossing (worst direction)."""
+        """Extra minutes for a vehicle that would have used this crossing via A* shortest alternative route."""
         worst = 0.0
         for i in self.crossings[crossing_id]["edges"]:
             e = self.edges[i]
-            for a, b in [(e["a"], e["b"])] + ([] if e["oneway"] else [(e["b"], e["a"])]):
-                t = self.times([a], closed, reverse=False).get(b)
-                if t is None:
+            for a, b in self._edge_directions(i):
+                res = self.astar_route(a, {b}, closed)
+                if res is None:
                     return None
-                worst = max(worst, t - e["min"])
+                worst = max(worst, res["minutes"] - e["min"])
         return round(worst, 1)
+
+    def detour_metrics(self, closed_indices: frozenset[int]) -> dict:
+        """Compute A* shortest-alternative detour minutes, extra km, and nodes explored across closed edges."""
+        if not closed_indices:
+            return {
+                "max_detour_min": 0.0,
+                "max_detour_km": 0.0,
+                "reroutable_edges": 0,
+                "severed_edges": 0,
+                "road_classes": [],
+                "astar_nodes_explored": 0,
+                "algorithm": "A*",
+            }
+        worst_min: float | None = None
+        worst_km: float | None = None
+        reroutable = severed = explored = 0
+        road_classes: list[str] = []
+        seen_pairs: set[tuple[int, int]] = set()
+        for ei in sorted(closed_indices):
+            e = self.edges[ei]
+            pair = (min(e["a"], e["b"]), max(e["a"], e["b"]))
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            if e.get("road"):
+                road_classes.append(str(e["road"]))
+            edge_min: float | None = 0.0
+            edge_km = 0.0
+            for a, b in self._edge_directions(ei):
+                res = self.astar_route(a, {b}, closed_indices)
+                if res is None:
+                    edge_min = None
+                    break
+                explored += res["nodes_explored"]
+                edge_min = max(edge_min, max(0.0, res["minutes"] - e["min"]))
+                edge_km = max(edge_km, max(0.0, res["km"] - e.get("km", 0.0)))
+            if edge_min is None:
+                severed += 1
+            else:
+                reroutable += 1
+                worst_min = edge_min if worst_min is None else max(worst_min, edge_min)
+                worst_km = edge_km if worst_km is None else max(worst_km, edge_km)
+            if len(seen_pairs) >= 40:
+                break
+        return {
+            "max_detour_min": round(worst_min, 1) if worst_min is not None else None,
+            "max_detour_km": round(worst_km, 2) if worst_km is not None else None,
+            "reroutable_edges": reroutable,
+            "severed_edges": severed,
+            "road_classes": road_classes,
+            "astar_nodes_explored": explored,
+            "algorithm": "A*",
+        }
 
     def map_crossings_by_way(self, target_net: "Network", crossing_ids: list[str]) -> list[str]:
         """Map this network's crossing IDs onto an extended extract via shared OSM way IDs."""
@@ -111,7 +224,7 @@ class Network:
         return mapped or crossing_ids
 
     def trace_tier1_polyline(self, place_name: str, closed: frozenset[int]) -> tuple[float | None, str | None, list[list[float]]]:
-        """Trace shortest-path road coordinates from a place to nearest Tier 1 emergency facility."""
+        """Trace A* shortest-path road coordinates from a place to nearest Tier 1 emergency facility."""
         place = next((p for p in self.data["places"] if p["name"] == place_name), None)
         if not place:
             return None, None, []
@@ -119,38 +232,17 @@ class Network:
         t1 = {f["node"]: f["name"] for f in services if f["tier"] == "life_critical"}
         if not t1:
             t1 = {h["node"]: h["name"] for h in self.data.get("hospitals", [])}
-        best = {place["node"]: 0.0}
-        prev: dict[int, tuple[int, int]] = {}
-        pq = [(0.0, place["node"])]
-        while pq:
-            d, u = heapq.heappop(pq)
-            if u in t1:
-                seq: list[tuple[int, int]] = []
-                cur = u
-                while cur in prev:
-                    p_nd, ei = prev[cur]
-                    seq.append((p_nd, ei))
-                    cur = p_nd
-                seq.reverse()
-                coords: list[list[float]] = []
-                for p_nd, ei in seq:
-                    e = self.edges[ei]
-                    shp = list(e.get("shape") or [self.nodes[e["a"]], self.nodes[e["b"]]])
-                    if self.nodes[p_nd] != shp[0] and e["b"] == p_nd:
-                        shp.reverse()
-                    coords.extend(shp[1:] if coords else shp)
-                return round(d, 1), t1[u], coords
-            if d > best.get(u, math.inf):
-                continue
-            for v, ei in self.forward[u]:
-                if ei in closed:
-                    continue
-                nd = d + self.edges[ei]["min"]
-                if nd < best.get(v, math.inf):
-                    best[v] = nd
-                    prev[v] = (u, ei)
-                    heapq.heappush(pq, (nd, v))
-        return None, None, []
+        res = self.astar_route(place["node"], set(t1.keys()), closed)
+        if not res:
+            return None, None, []
+        coords: list[list[float]] = []
+        for p_nd, ei in res["path"]:
+            e = self.edges[ei]
+            shp = list(e.get("shape") or [self.nodes[e["a"]], self.nodes[e["b"]]])
+            if self.nodes[p_nd] != shp[0] and e["b"] == p_nd:
+                shp.reverse()
+            coords.extend(shp[1:] if coords else shp)
+        return round(res["minutes"], 1), t1[res["target"]], coords
 
 
 @lru_cache(maxsize=8)
@@ -177,6 +269,35 @@ def _trace_used_edges(places, via):
     return used
 
 
+def _score_crossing_closure(net, c, used_h, used_r, hospitals, regional, base_h, base_r, base_rows):
+    closed = net.closed_edges([c["id"]])
+    need_h = any(i in used_h for i in closed)
+    need_r = any(i in used_r for i in closed)
+    lost = cut = affected = 0
+    if need_h or need_r:
+        scen_h = net.times(hospitals, closed) if need_h else base_h
+        scen_r = net.times(regional, closed) if need_r else base_r
+        for node, pop, a, ra in base_rows:
+            val_b = scen_h.get(node) if need_h else a
+            b = None if val_b is None else round(val_b, 1)
+            val_rb = scen_r.get(node) if need_r else ra
+            rb = None if val_rb is None else round(val_rb, 1)
+            disc = b is None and a is not None
+            hd = None if b is None or a is None else round(b - a, 1)
+            rd = None if rb is None or ra is None else round(rb - ra, 1)
+            if a is not None and a <= 30 and (b is None or b > 30) and pop:
+                lost += pop
+            if disc:
+                cut += pop
+            if disc or (hd or 0) >= 1 or (rd or 0) >= 1:
+                affected += 1
+    return {k: c[k] for k in ("id", "name", "road", "lat", "lon", "length_m")} | {
+        "population_losing_access": lost,
+        "population_disconnected": cut,
+        "settlements_affected": affected,
+    }
+
+
 @lru_cache(maxsize=8)
 def _ranked(net):
     """Rank crossings by 24h closure impact, computing baseline trees once and pruning unused crossings."""
@@ -187,43 +308,19 @@ def _ranked(net):
     places = net.data["places"]
     used_h = _trace_used_edges(places, via_h)
     used_r = _trace_used_edges(places, via_r)
-
-    def minutes(table, node):
-        value = table.get(node)
-        return None if value is None else round(value, 1)
-
     base_rows = [
-        (p["node"], p["population"] or 0, minutes(base_h, p["node"]), minutes(base_r, p["node"]))
+        (
+            p["node"],
+            p["population"] or 0,
+            None if base_h.get(p["node"]) is None else round(base_h[p["node"]], 1),
+            None if base_r.get(p["node"]) is None else round(base_r[p["node"]], 1),
+        )
         for p in places
     ]
-
-    rows = []
-    for c in net.data["crossings"]:
-        closed = net.closed_edges([c["id"]])
-        need_h = any(i in used_h for i in closed)
-        need_r = any(i in used_r for i in closed)
-        if not need_h and not need_r:
-            lost = cut = affected = 0
-        else:
-            scen_h = net.times(hospitals, closed) if need_h else base_h
-            scen_r = net.times(regional, closed) if need_r else base_r
-            lost = cut = affected = 0
-            for node, pop, a, ra in base_rows:
-                b = minutes(scen_h, node) if need_h else a
-                rb = minutes(scen_r, node) if need_r else ra
-                disc = b is None and a is not None
-                hd = None if b is None or a is None else round(b - a, 1)
-                rd = None if rb is None or ra is None else round(rb - ra, 1)
-                if a is not None and a <= 30 and (b is None or b > 30) and pop:
-                    lost += pop
-                if disc:
-                    cut += pop
-                if disc or (hd or 0) >= 1 or (rd or 0) >= 1:
-                    affected += 1
-        rows.append({k: c[k] for k in ("id", "name", "road", "lat", "lon", "length_m")} |
-                    {"population_losing_access": lost,
-                     "population_disconnected": cut,
-                     "settlements_affected": affected})
+    rows = [
+        _score_crossing_closure(net, c, used_h, used_r, hospitals, regional, base_h, base_r, base_rows)
+        for c in net.data["crossings"]
+    ]
     return sorted(rows, key=lambda r: (-r["population_disconnected"], -r["population_losing_access"],
                                        -r["settlements_affected"], r["id"]))
 

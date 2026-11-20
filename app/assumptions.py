@@ -69,6 +69,10 @@ DEFAULT_OCCUPANCY = 1.5
 OCCUPANCY_BOUNDS = (1.0, 5.0)
 DEFAULT_VALUE_OF_TIME_EUR = 12.5
 DEFAULT_DAILY_ISOLATION_COST_EUR = 30.0
+DEFAULT_VEHICLE_OPERATING_COST_EUR_KM = 0.28
+DEFAULT_CO2_G_PER_VEH_KM = 170.0
+DEFAULT_CARBON_PRICE_EUR_PER_TONNE = 100.0
+DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY = 8.0
 
 # Assumed daily vehicles by OSM road class (used ONLY when traffic_mode='road_class_default')
 ROAD_CLASS_DEFAULT_TRAFFIC: dict[str, int] = {
@@ -269,6 +273,42 @@ def assumptions_report(overrides: dict[str, Any] | None = None) -> list[dict[str
             "provenance_status": "user_supplied" if "daily_isolation_eur_per_person" in ov else "team_assumption_unverified",
             "source": "Municipal local output & emergency supply disruption allowance per completely isolated resident per day",
             "note": "Applied per full day of settlement isolation (hospital & road cut-off); never multiplied by 24h sleep/wake hours.",
+        },
+        {
+            "name": "economic.vehicle_operating_cost_eur_per_km",
+            "value": ov.get("voc_eur_per_km", DEFAULT_VEHICLE_OPERATING_COST_EUR_KM),
+            "unit": "EUR/vehicle-km",
+            "owner": "user" if "voc_eur_per_km" in ov else "team",
+            "provenance_status": "user_supplied" if "voc_eur_per_km" in ov else "team_assumption_unverified",
+            "source": "EU DG MOVE Handbook on the External Costs of Transport (fuel, tires & maintenance reference)",
+            "note": "Applied along A* shortest-alternative extra vehicle-km on open detour routes.",
+        },
+        {
+            "name": "economic.co2_g_per_vehicle_km",
+            "value": ov.get("co2_g_per_km", DEFAULT_CO2_G_PER_VEH_KM),
+            "unit": "gCO2/vehicle-km",
+            "owner": "user" if "co2_g_per_km" in ov else "team",
+            "provenance_status": "user_supplied" if "co2_g_per_km" in ov else "team_assumption_unverified",
+            "source": "EEA / EU fleet average passenger & light-commercial CO2 emission factor on mountain/secondary detours",
+            "note": "Multiplied by A* extra detour vehicle-km to quantify excess disaster greenhouse emissions.",
+        },
+        {
+            "name": "economic.carbon_price_eur_per_tonne",
+            "value": ov.get("carbon_eur_per_tonne", DEFAULT_CARBON_PRICE_EUR_PER_TONNE),
+            "unit": "EUR/tCO2",
+            "owner": "user" if "carbon_eur_per_tonne" in ov else "team",
+            "provenance_status": "user_supplied" if "carbon_eur_per_tonne" in ov else "team_assumption_unverified",
+            "source": "EIB / EU ETS shadow price of carbon reference (100 EUR/tCO2)",
+            "note": "Monetizes A* detour excess CO2 emissions in the comprehensive indirect-cost ledger.",
+        },
+        {
+            "name": "economic.emergency_logistics_eur_per_person_day",
+            "value": ov.get("emergency_logistics_eur_per_person_day", DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY),
+            "unit": "EUR/person/day",
+            "owner": "user" if "emergency_logistics_eur_per_person_day" in ov else "team",
+            "provenance_status": "user_supplied" if "emergency_logistics_eur_per_person_day" in ov else "team_assumption_unverified",
+            "source": "EU Civil Protection Mechanism (UCPM) mobile medical, water & relief logistics allowance",
+            "note": "Applied per resident-day of complete settlement cut-off alongside municipal economic disruption.",
         },
     ])
     return rows

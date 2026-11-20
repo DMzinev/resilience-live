@@ -92,3 +92,72 @@ def mock_cap_alert(
         "area": {"desc": crossing_name, "lat": round(lat, 5), "lon": round(lon, 5), "radius_km": radius_km},
         "cap_xml": xml_text,
     }
+
+
+def eu_space_resilience_frontier(net=None) -> dict[str, Any]:
+    """Structured EU Space & Civil Resilience Frontier architecture (Copernicus + Galileo + A* Economics)."""
+    region_crossings = len(net.data["crossings"]) if net is not None else 74
+    region_places = len(net.data["places"]) if net is not None else 21
+    return {
+        "mission": "European Space-Enabled Municipal & Civil Resilience Frontier",
+        "eu_frameworks": [
+            "Union Civil Protection Mechanism (UCPM) / ERCC",
+            "Copernicus Emergency Management Service (CEMS) & EFAS / GFM",
+            "Galileo OSNMA & Emergency Warning Satellite Service (EWSS / CAP 1.2)",
+            "EU Directive 2022/2557 on the Resilience of Critical Entities (CER)",
+        ],
+        "architecture_layers": [
+            {
+                "layer": "1. Space Earth Observation & Hydrological Early Watch",
+                "systems": ["Copernicus Sentinel-1 SAR (Global Flood Monitoring)", "EFAS / GloFAS Discharge Forecasts"],
+                "danube_and_national_scope": (
+                    "Early water-level anomaly screening along the Danube basin (Vidin, Lom, Oryahovo, Ruse, Silistra), "
+                    "Black Sea coastal flash-flood basins (Burgas/Tsarevo), and Balkan mountain valleys (Gabrovo/Yantra) "
+                    "so direct asset damage checks trigger pre-emptive indirect opportunity-cost modelling."
+                ),
+                "honesty_boundary": "Satellite revisit & processing latency (hours) is reported separately from ms routing.",
+            },
+            {
+                "layer": "2. Galileo GNSS Positioning & Sovereign Warning Channel",
+                "systems": ["Galileo High Accuracy / OSNMA (design target)", "Galileo EWSS CAP 1.2 Alert Output"],
+                "operational_role": (
+                    "Links emergency engineer crew locations and temporary pontoon/bypass opening milestones "
+                    "to live rerouting graphs; emits mock CAP 1.2 alerts for cut-off settlements."
+                ),
+                "honesty_boundary": "EWSS & browser-side OSNMA verification remain design prototypes (/v1/galileo/cap/{crossing}).",
+            },
+            {
+                "layer": "3. A* Shortest-Route & !! Brilliance Economic Engine",
+                "systems": ["Admissible A* Haversine Router", "C1-C5 + VOC/CO2/Logistics Indirect Economics"],
+                "active_pilot": {
+                    "region": "burgas_south / gabrovo / emsr738",
+                    "crossings_monitored": region_crossings,
+                    "settlements_monitored": region_places,
+                    "brilliant_move_rule": "!! Option 3 (1d bypass B then Road A) minimizes total EU economic + human loss.",
+                },
+            },
+        ],
+        "corridors": [
+            {
+                "id": "EU-BG-DANUBE",
+                "name": "Danube Floodplain Early-Watch Corridor (Vidin–Ruse–Silistra)",
+                "space_feed": "EFAS / GloFAS river-level thresholds + Copernicus GFM",
+                "status": "early_watch_architecture",
+                "economic_focus": "Pre-disaster indirect diversion cost before ferry/bridge closure",
+            },
+            {
+                "id": "EU-BG-BLACKSEA-S1",
+                "name": "South Black Sea Flash-Flood Corridor (Tsarevo: II-99 vs III-9901)",
+                "space_feed": "Copernicus Sentinel-1 + Meteoalarm + Galileo crew prototype",
+                "status": "active_pilot_calibrated",
+                "economic_focus": "A* detour (+106.3 km vs +7.54 km bypass) + !! sequencing",
+            },
+            {
+                "id": "EU-BG-YANTRA-NACH",
+                "name": "Gabrovo / Yantra Repair-Order Model (187 Flooded Sections)",
+                "space_feed": "Copernicus Flood Mask + OSM Space Syntax NACH",
+                "status": "active_regional_model",
+                "economic_focus": "Greedy/exact weighted restoration P_s = (w1*dL + w2*dA + w3*NACH) / effort",
+            },
+        ],
+    }

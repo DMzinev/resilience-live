@@ -267,6 +267,16 @@ def test_opportunity_cost_and_delay_comparison(client):
     assert opts[3]["total_indirect_eur"] == 567650
     assert data["cost_of_delay"]["road_a_24h"]["eur_per_day"] == 88750
     assert data["cost_of_delay"]["road_b_bypass_24h"]["eur_per_day"] == 17263
+    assert opts[3]["move_symbol"] == "!!"
+    assert opts[3]["science_indirect_breakdown"]["comprehensive_indirect_eur"] == 926692
+    assert data["astar_routing"]["algorithm"] == "A*"
+    assert data["astar_routing"]["road_a_extra_km"] == 106.3
 
     r_bad = client.post("/v1/costs/compare", json={"seasonal_multiplier": 10.0})
     assert r_bad.status_code == 422
+
+    r_eu = client.get("/v1/eu/space-resilience")
+    assert r_eu.status_code == 200
+    eu = r_eu.json()
+    assert any("Danube" in c["name"] for c in eu["corridors"])
+    assert any("Galileo" in str(layer["systems"]) for layer in eu["architecture_layers"])
