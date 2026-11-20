@@ -410,6 +410,23 @@ def test_b5_plain_banners_and_switching_vs_winner():
         assert "<b>" not in (opp.get("banner_bg") or "")
 
 
+def test_s1_duration_uncertainty_cost_band():
+    # EMSR738 carries p10=24h, hours=72h, p90=192h -> linear C3 band reported
+    net_emsr = network.load_region("emsr738")
+    emsr_payload = json.loads((ROOT / "data" / "replay" / "emsr738_fire.json").read_text(encoding="utf-8"))
+    fp_emsr = fire.from_replay(net_emsr, emsr_payload)
+    res = costs.evaluate(net_emsr, fp_emsr, traffic_mode="road_class_default", draws=0)
+    band = res["duration_cost_band"]
+    assert band is not None
+    assert band["p10_hours"] == 24.0 and band["p50_hours"] == 72.0 and band["p90_hours"] == 192.0
+    assert band["c3_person_hours"]["p10"] < band["c3_person_hours"]["p50"] < band["c3_person_hours"]["p90"]
+
+    # When p10/p90 absent (manual hours), do not invent a band
+    net_bs = network.load()
+    res_manual = costs.evaluate(net_bs, closed_edges=net_bs.closed_edges(["X027"]), hours=24.0, journeys=2500, occupancy=1.5, draws=0)
+    assert res_manual["duration_cost_band"] is None
+
+
 def test_t6_isolation_cost_renamed_and_boundary_documented():
     res = costs.compare_repair_options()
     for opt in res["options"]:

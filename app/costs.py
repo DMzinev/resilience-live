@@ -505,12 +505,31 @@ def evaluate(
         if row["people_losing_access"] is not None
     )
 
+    duration_cost_band: dict[str, Any] | None = None
+    if p10_h is not None and p90_h is not None and dur_hours is not None and dur_hours > 0:
+        f10 = p10_h / dur_hours
+        f90 = p90_h / dur_hours
+        duration_cost_band = {
+            "p10_hours": p10_h,
+            "p50_hours": dur_hours,
+            "p90_hours": p90_h,
+            "c1_person_hours": (
+                {"p10": round(c1_ph * f10), "p50": round(c1_ph), "p90": round(c1_ph * f90)}
+                if c1_ph is not None else None
+            ),
+            "c3_person_hours": (
+                {"p10": round(c3_ph * f10), "p50": round(c3_ph), "p90": round(c3_ph * f90)}
+                if c3_ph is not None else None
+            ),
+        }
+
     return {
         "hazard": footprint.hazard,
         "event_id": footprint.event_id,
         "has_overlap": bool(edge_set or unique_closed_facs or footprint.displaced_places),
         "closed_edge_count": len(edge_set),
         "affected_crossings": list(footprint.affected_crossings),
+        "duration_cost_band": duration_cost_band,
         "headline": {
             "detour_delay": {
                 "base": round(c1_ph) if c1_ph is not None else None,
