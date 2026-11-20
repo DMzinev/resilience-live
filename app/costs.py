@@ -48,6 +48,8 @@ def _detour_stats(net, closed_indices: frozenset[int]) -> dict[str, Any]:
             "max_detour_km": 0.0,
             "reroutable_edges": 0,
             "severed_edges": 0,
+            "evaluated_edge_pairs": 0,
+            "truncated": False,
             "road_classes": [],
             "astar_nodes_explored": 0,
             "algorithm": "A*",
@@ -56,6 +58,7 @@ def _detour_stats(net, closed_indices: frozenset[int]) -> dict[str, Any]:
     worst: float | None = None
     reroutable = 0
     severed = 0
+    truncated = False
     road_classes: list[str] = []
     seen_pairs: set[tuple[int, int]] = set()
     for ei in sorted(closed_indices):
@@ -63,6 +66,9 @@ def _detour_stats(net, closed_indices: frozenset[int]) -> dict[str, Any]:
         pair = (min(e["a"], e["b"]), max(e["a"], e["b"]))
         if pair in seen_pairs:
             continue
+        if len(seen_pairs) >= 40:
+            truncated = True
+            break
         seen_pairs.add(pair)
         if e.get("road"):
             road_classes.append(str(e["road"]))
@@ -79,14 +85,14 @@ def _detour_stats(net, closed_indices: frozenset[int]) -> dict[str, Any]:
         else:
             reroutable += 1
             worst = edge_worst if worst is None else max(worst, edge_worst)
-        if len(seen_pairs) >= 40:
-            break
 
     return {
         "max_detour_min": round(worst, 1) if worst is not None else None,
         "max_detour_km": None,
         "reroutable_edges": reroutable,
         "severed_edges": severed,
+        "evaluated_edge_pairs": len(seen_pairs),
+        "truncated": truncated,
         "road_classes": road_classes,
         "astar_nodes_explored": 0,
         "algorithm": "Dijkstra-fallback",
@@ -320,6 +326,8 @@ def evaluate(
         data_gaps.append("Daily traffic volume (journeys/day) not supplied; detour delay C1 is unknown.")
 
     detour_info = _detour_stats(net, edge_set)
+    if detour_info.get("truncated"):
+        data_gaps.append("detour_search_truncated_at_40_pairs")
     tiers_map = _facilities_by_tier(net)
     closed_fac_keys = {_facility_key(f) for f in footprint.closed_facilities}
     t1_place_times: list[tuple[float, float | None, float | None]] = []
@@ -343,6 +351,27 @@ def evaluate(
             c1_status = "assumed_fallback" if traffic_source == "road_class_default" else "modelled"
         else:
             c1_ph, c1_status = 0.0, "severed_no_detour"
+
+    blocked_journeys_per_day: float | None = None
+    unserved_demand = "unknown"
+    if c1_status == "severed_no_detour":
+        blocked_journeys_per_day = eff_journeys
+        unserved_demand = "blocked_route_no_detour" if eff_journeys is not None else "unknown"
+    elif (not edge_set or max_detour is not None) and eff_journeys is not None:
+        blocked_journeys_per_day = 0.0
+        unserved_demand = "none"
+
+    c1_proxy_note = (
+        "Worst-detour proxy: applies the maximum detour across evaluated closed edges to all supplied traffic, "
+        "not the baseline Section 4.2 origin-destination sum."
+    )
+    if c1_status == "severed_no_detour":
+        c1_note = (
+            "C1 = 0 under a severed route means no detours were taken because all routes are blocked "
+            "(trips are unserved, not free of loss). " + c1_proxy_note
+        )
+    else:
+        c1_note = c1_proxy_note
 
     t1 = tier_results["life_critical"]
     c2_people, c3_people, c3_ph, t1_thresh = t1["people_losing_access"], t1["people_isolated"], t1["isolation_person_hours"], t1["threshold_min"]
@@ -414,6 +443,9 @@ def evaluate(
                 "p90": c1_range["p90"],
                 "unit": "person-hours (active detour travel time)",
                 "status": c1_status,
+                "blocked_journeys_per_day": blocked_journeys_per_day,
+                "unserved_demand": unserved_demand,
+                "note": c1_note,
                 "range_kind": "assumption-sensitivity range (seeded Monte Carlo P10-P90, non-statistical)",
             },
             "isolation_exposure": {
@@ -444,9 +476,14 @@ def evaluate(
                 "routing_algorithm": detour_info.get("algorithm", "A*"),
                 "reroutable_edges": detour_info["reroutable_edges"],
                 "severed_edges": detour_info["severed_edges"],
+                "evaluated_edge_pairs": detour_info.get("evaluated_edge_pairs"),
+                "truncated": bool(detour_info.get("truncated")),
                 "traffic_source": traffic_source if eff_journeys is not None else "unknown",
                 "daily_journeys": eff_journeys,
                 "occupancy": eff_occupancy,
+                "blocked_journeys_per_day": blocked_journeys_per_day,
+                "unserved_demand": unserved_demand,
+                "note": c1_note,
                 "status": c1_status,
                 "label": "Assumed" if traffic_source == "road_class_default" else ("Modelled" if c1_ph is not None else "Unknown"),
             },

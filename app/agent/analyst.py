@@ -135,7 +135,15 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
         })
 
     parts: list[str] = [f"Scenario {scen['event_id']}:"]
-    if c1["p50"] is not None:
+    if c1.get("status") == "severed_no_detour":
+        c1_val = c1["p50"] if c1["p50"] is not None else c1["person_hours"]
+        bpd = c1.get("blocked_journeys_per_day")
+        bpd_str = f" ({bpd} blocked journeys per day)" if bpd is not None else ""
+        parts.append(
+            f"C1 detour delay: {c1_val} person-hours because the route is severed and no detours were taken"
+            f"{bpd_str}; trips are unserved, not free of loss."
+        )
+    elif c1["p50"] is not None:
         parts.append(
             f"C1 detour delay: {c1['p50']} person-hours (P10 {c1['p10']} to P90 {c1['p90']})."
         )

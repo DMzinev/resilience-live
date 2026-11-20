@@ -306,6 +306,53 @@ def test_t1_conditional_verdict_and_no_hardcoded_recommendation():
     assert "/v1/costs/compare" in app_js
 
 
+def test_t4_blocked_trips_and_detour_truncation():
+    from app.agent import analyst
+
+    net = network.load()
+    # 1. Severed route: X024 + X055 -> C1 = 0 with explicit blocked-demand indicator
+    fp_sev = flood.from_closures(net, ["X024", "X055"], event_id="S1-SEV", duration_hours=24.0)
+    res_sev = costs.evaluate(net, fp_sev, hours=24.0, journeys=2500, occupancy=1.5, draws=0)
+    c1_sev = res_sev["components"]["C1_detour_delay"]
+    assert c1_sev["status"] == "severed_no_detour"
+    assert c1_sev["person_hours"] == 0
+    assert c1_sev["blocked_journeys_per_day"] == 2500
+    assert c1_sev["unserved_demand"] == "blocked_route_no_detour"
+    assert "no detours were taken" in c1_sev["note"].lower()
+    assert "origin-destination" in c1_sev["note"].lower()
+    assert res_sev["headline"]["detour_delay"]["blocked_journeys_per_day"] == 2500
+    assert res_sev["headline"]["detour_delay"]["unserved_demand"] == "blocked_route_no_detour"
+
+    brief_sev = analyst.explain_scenario(net=net, crossings=["X024", "X055"], hours=24.0, journeys=2500, occupancy=1.5, use_cache=False)
+    assert "severed" in brief_sev["narrative"].lower()
+    assert "no detours were taken" in brief_sev["narrative"].lower()
+
+    # 2. Reroutable single crossing: X024 alone -> 1,894 p-h unchanged
+    fp_ok = flood.from_closures(net, ["X024"], event_id="S1-X024", duration_hours=24.0)
+    res_ok = costs.evaluate(net, fp_ok, hours=24.0, journeys=2500, occupancy=1.5, draws=0)
+    c1_ok = res_ok["components"]["C1_detour_delay"]
+    assert c1_ok["person_hours"] == 1894
+    assert c1_ok["blocked_journeys_per_day"] == 0.0
+    assert c1_ok["unserved_demand"] == "none"
+
+    # 3. Closure set reaching >= 40 unique edge pairs triggers truncation data_gaps entry
+    seen_pairs = set()
+    chosen_edges = []
+    for idx, e in enumerate(net.edges):
+        pair = (min(e["a"], e["b"]), max(e["a"], e["b"]))
+        if pair not in seen_pairs:
+            seen_pairs.add(pair)
+            chosen_edges.append(idx)
+        if len(chosen_edges) == 42:
+            break
+    closed_42 = frozenset(chosen_edges)
+    dm = net.detour_metrics(closed_42)
+    assert dm["truncated"] is True
+    assert dm["evaluated_edge_pairs"] == 40
+    res_trunc = costs.evaluate(net, closed_edges=closed_42, hours=24.0, journeys=2500, occupancy=1.5, draws=0)
+    assert "detour_search_truncated_at_40_pairs" in res_trunc["data_gaps"]
+
+
 def test_astar_matches_dijkstra_and_reports_extra_km():
     n_rez = network.load_region("burgas_south_rezovo")
     n_4x4 = network.load_region("burgas_south_4x4_tracks")

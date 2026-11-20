@@ -162,6 +162,8 @@ class Network:
                 "max_detour_km": 0.0,
                 "reroutable_edges": 0,
                 "severed_edges": 0,
+                "evaluated_edge_pairs": 0,
+                "truncated": False,
                 "road_classes": [],
                 "astar_nodes_explored": 0,
                 "algorithm": "A*",
@@ -169,6 +171,7 @@ class Network:
         worst_min: float | None = None
         worst_km: float | None = None
         reroutable = severed = explored = 0
+        truncated = False
         road_classes: list[str] = []
         seen_pairs: set[tuple[int, int]] = set()
         for ei in sorted(closed_indices):
@@ -176,6 +179,9 @@ class Network:
             pair = (min(e["a"], e["b"]), max(e["a"], e["b"]))
             if pair in seen_pairs:
                 continue
+            if len(seen_pairs) >= 40:
+                truncated = True
+                break
             seen_pairs.add(pair)
             if e.get("road"):
                 road_classes.append(str(e["road"]))
@@ -195,13 +201,13 @@ class Network:
                 reroutable += 1
                 worst_min = edge_min if worst_min is None else max(worst_min, edge_min)
                 worst_km = edge_km if worst_km is None else max(worst_km, edge_km)
-            if len(seen_pairs) >= 40:
-                break
         return {
             "max_detour_min": round(worst_min, 1) if worst_min is not None else None,
             "max_detour_km": round(worst_km, 2) if worst_km is not None else None,
             "reroutable_edges": reroutable,
             "severed_edges": severed,
+            "evaluated_edge_pairs": len(seen_pairs),
+            "truncated": truncated,
             "road_classes": road_classes,
             "astar_nodes_explored": explored,
             "algorithm": "A*",
