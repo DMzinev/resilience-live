@@ -154,7 +154,27 @@ class Network:
                 worst = max(worst, res["minutes"] - e["min"])
         return round(worst, 1)
 
-    def detour_metrics(self, closed_indices: frozenset[int]) -> dict:
+    @staticmethod
+    def _edge_priority(e: dict) -> int:
+        road = str(e.get("road") or "").lower()
+        hw = str(e.get("highway") or "").lower()
+        if "motorway" in (road, hw):
+            return 0
+        if "trunk" in (road, hw):
+            return 1
+        if "primary" in (road, hw) or (road.isdigit() and len(road) == 1):
+            return 2
+        if "secondary" in (road, hw) or (road.isdigit() and len(road) == 2):
+            return 3
+        if "tertiary" in (road, hw) or road.isdigit():
+            return 4
+        if "unclassified" in (road, hw):
+            return 5
+        if "residential" in (road, hw):
+            return 6
+        return 7
+
+    def detour_metrics(self, closed_indices: frozenset[int], max_pairs: int | None = 40) -> dict:
         """Compute A* shortest-alternative detour minutes, extra km, and nodes explored across closed edges."""
         if not closed_indices:
             return {
@@ -174,12 +194,13 @@ class Network:
         truncated = False
         road_classes: list[str] = []
         seen_pairs: set[tuple[int, int]] = set()
-        for ei in sorted(closed_indices):
+        prioritized = sorted(closed_indices, key=lambda ei: (self._edge_priority(self.edges[ei]), ei))
+        for ei in prioritized:
             e = self.edges[ei]
             pair = (min(e["a"], e["b"]), max(e["a"], e["b"]))
             if pair in seen_pairs:
                 continue
-            if len(seen_pairs) >= 40:
+            if max_pairs is not None and len(seen_pairs) >= max_pairs:
                 truncated = True
                 break
             seen_pairs.add(pair)

@@ -1227,6 +1227,7 @@ function renderSituation() {
       <div class="kpi"><b style="color:${COLORS.suspected}">${c.suspected}</b><small>${tr("предполагаеми", "suspected")}</small></div>
     </div>
     ${slide4SpreadsheetHtml()}
+    ${x.inspection_voi && x.inspection_voi.top_to_inspect ? `<div class="card"><b>${tr("Провери първо (VOI)", "Inspect first (VOI)")}:</b> ${esc(x.inspection_voi.candidates[0].name)} <span class="label">${tr("очакван ефект", "expected impact")} ${fmtEur(x.inspection_voi.candidates[0].evpi_eur || x.inspection_voi.candidates[0].expected_daily_consequence_eur)}</span></div>` : ""}
     <details class="drawer">
       <summary>${tr("Текущи живи часовници и списък с действия", "Live clocks & action checklist")} <span>▾</span></summary>
       <div class="kpis" style="margin-top:6px">

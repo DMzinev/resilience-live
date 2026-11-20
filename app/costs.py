@@ -12,7 +12,7 @@ import random
 from datetime import datetime, timezone
 from typing import Any
 
-from . import assumptions
+from . import assumptions, network
 from .geo import percentile
 from .hazard_adapters.base import DurationEstimate, EdgeRef, HazardFootprint
 
@@ -587,6 +587,7 @@ def _science_breakdown(
     co2_g_per_km: float | None,
     carbon_eur_per_tonne: float | None,
     emergency_logistics_eur_per_person_day: float | None,
+    stock_depletion_surcharge_eur: int | None = 0,
 ) -> dict[str, Any]:
     fuel_voc_eur = _round_half_up(extra_veh_km * voc_eur_per_km) if (extra_veh_km is not None and voc_eur_per_km is not None) else None
     co2_tonnes = round((extra_veh_km * co2_g_per_km) / 1_000_000.0, 2) if (extra_veh_km is not None and co2_g_per_km is not None) else None
@@ -596,7 +597,8 @@ def _science_breakdown(
     logistics_eur = _round_half_up(cut_days * scaled_pop_b * emergency_logistics_eur_per_person_day) if (
         cut_days is not None and scaled_pop_b is not None and emergency_logistics_eur_per_person_day is not None
     ) else None
-    parts = (c1_eur, fuel_voc_eur, co2_eur, iso_eur, logistics_eur)
+    surcharge = int(stock_depletion_surcharge_eur or 0) if (iso_eur is not None) else None
+    parts = (c1_eur, fuel_voc_eur, co2_eur, iso_eur, logistics_eur, surcharge)
     comp_eur = sum(parts) if all(v is not None for v in parts) else None
     return {
         "c1_time_eur": c1_eur,
@@ -613,6 +615,7 @@ def _science_breakdown(
             )
         },
         "emergency_logistics_eur": logistics_eur,
+        "stock_depletion_surcharge_eur": surcharge,
         "comprehensive_indirect_eur": comp_eur,
     }
 
@@ -664,6 +667,61 @@ def _validate_compare_args(
         raise ValueError("emergency_logistics_eur_per_person_day must be between 0 and 200")
 
 
+def _dynamic_corridor_inputs(region: str, crossing_a: str, crossing_b: str) -> dict[str, Any]:
+    if crossing_a == crossing_b:
+        raise ValueError("crossing_a and crossing_b must be distinct crossings.")
+    net = network.load_region(region)
+    if crossing_a not in net.crossings:
+        raise ValueError(f"Unknown crossing_a '{crossing_a}' in region '{region}'.")
+    if crossing_b not in net.crossings:
+        raise ValueError(f"Unknown crossing_b '{crossing_b}' in region '{region}'.")
+    dm_a = net.detour_metrics(net.closed_edges([crossing_a]))
+    t1_nodes = [f["node"] for f in _facilities_by_tier(net).get("life_critical") or []]
+    base_h = net.times(t1_nodes) if t1_nodes else {}
+    scen_b = net.times(t1_nodes, net.closed_edges([crossing_b])) if t1_nodes else {}
+    setts = []
+    iso_pop_b = 0
+    for p in net.data["places"]:
+        tb = base_h.get(p["node"])
+        ts = scen_b.get(p["node"])
+        if tb is not None and ts is None:
+            pop = int(p.get("population") or 0)
+            iso_pop_b += pop
+            setts.append({
+                "id": str(p["name"]).lower().replace(" ", "_"),
+                "name": p["name"],
+                "name_bg": p["name"],
+                "pop": pop,
+                "base_min": round(tb, 1),
+                "bypass_min": None,
+                "lat": p["lat"],
+                "lon": p["lon"],
+                "dir": "right",
+            })
+    return {
+        "case_study": {
+            "id": f"dynamic_{region}_{crossing_a}_{crossing_b}",
+            "name": f"{region}: {crossing_a} vs {crossing_b}",
+            "dynamic_from_network": True,
+            "scope_note": f"Computed dynamically on '{region}' graph via shortest-path and A* detours.",
+            "frozen_inputs": {
+                "road_a_crossing": crossing_a,
+                "road_b_crossing": crossing_b,
+                "road_a_detour_min": dm_a["max_detour_min"],
+                "road_a_detour_km": dm_a["max_detour_km"],
+                "bypass_b_available": False,
+                "base_isolated_population_b": iso_pop_b,
+                "settlements": setts,
+            },
+        },
+        "detour_min_a": dm_a["max_detour_min"],
+        "detour_km_a": dm_a["max_detour_km"],
+        "base_iso_pop_b": iso_pop_b,
+        "settlements_raw": setts,
+        "bypass_available": False,
+    }
+
+
 def compare_repair_options(
     journeys_a: float | None = 2500.0,
     occupancy: float | None = assumptions.DEFAULT_OCCUPANCY,
@@ -677,19 +735,69 @@ def compare_repair_options(
     co2_g_per_km: float | None = assumptions.DEFAULT_CO2_G_PER_VEH_KM,
     carbon_eur_per_tonne: float | None = assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE,
     emergency_logistics_eur_per_person_day: float | None = assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY,
+    *,
+    region: str | None = None,
+    crossing_a: str | None = None,
+    crossing_b: str | None = None,
+    stock_depletion_threshold_days: float | None = None,
+    stock_depletion_multiplier: float = 1.0,
 ) -> dict[str, Any]:
     """Compare Road A vs Road B repair sequences with conditional objective ranking.
 
-    Keeps active detour person-hours (C1) strictly separate from wall-clock isolation person-hours
-    (C3). Ranks candidate repair options solely by the lowest `comprehensive_indirect_eur` under
-    the caller's stated assumptions, reports ties and missing inputs explicitly, and exposes the
-    frozen Tsarevo (X027/X045) case-study inputs.
+    Supports both the Tsarevo (X027/X045) reference fixture (default when region/crossings omitted)
+    and dynamic graph computation across any bundled region network, plus opt-in Phase 3 stock-depletion
+    (`праг на запасите`) scaling.
     """
     _validate_compare_args(
         journeys_a, occupancy, seasonal_multiplier, value_of_time_eur,
         daily_isolation_eur_per_person, repair_days_a, repair_days_b, bypass_days_b,
         voc_eur_per_km, co2_g_per_km, carbon_eur_per_tonne, emergency_logistics_eur_per_person_day,
     )
+    if stock_depletion_threshold_days is not None and not (0 < stock_depletion_threshold_days <= 90):
+        raise ValueError("stock_depletion_threshold_days must be between 0 and 90")
+    if not (1.0 <= stock_depletion_multiplier <= 5.0):
+        raise ValueError("stock_depletion_multiplier must be between 1.0 and 5.0")
+
+    dynamic_mode = any(x is not None for x in (region, crossing_a, crossing_b))
+    data_gaps: list[str] = []
+    if dynamic_mode:
+        if not crossing_a or not crossing_b:
+            raise ValueError("Provide both crossing_a and crossing_b for dynamic regional A/B comparison.")
+        corridor = _dynamic_corridor_inputs(region or "burgas_south", crossing_a, crossing_b)
+        detour_min_a = corridor["detour_min_a"]
+        detour_km_a = corridor["detour_km_a"]
+        base_iso_pop_b = corridor["base_iso_pop_b"]
+        settlements_src = corridor["settlements_raw"]
+        bypass_available = corridor["bypass_available"]
+        case_study_meta = corridor["case_study"]
+        if detour_min_a is None:
+            data_gaps.append(f"Crossing {crossing_a} is severed (no alternate route in extract); Road A detour EUR excluded.")
+        if not bypass_available:
+            data_gaps.append(f"No 4x4 interim bypass track extract evaluated for region '{region or 'burgas_south'}'; Option 3 omitted.")
+    else:
+        detour_min_a = _ROAD_A_DETOUR_MIN
+        detour_km_a = _ROAD_A_DETOUR_KM
+        base_iso_pop_b = _BASE_ISOLATED_POP_B
+        settlements_src = _COMPARE_SETTLEMENTS
+        bypass_available = True
+        case_study_meta = {
+            "id": "tsarevo_s1_x027_x045",
+            "name": "Tsarevo, X027 & X045",
+            "dynamic_from_network": False,
+            "scope_note": "Case-study inputs frozen from burgas_south_rezovo and burgas_south_4x4_tracks graph runs; supply region + crossing_a + crossing_b to compute dynamically.",
+            "frozen_inputs": {
+                "road_a_crossing": "X027",
+                "road_b_crossing": "X045",
+                "road_a_detour_min": _ROAD_A_DETOUR_MIN,
+                "road_a_detour_km": _ROAD_A_DETOUR_KM,
+                "bypass_b_base_person_hours_per_day": _BYPASS_B_BASE_PH_DAY,
+                "bypass_b_detour_min": 21.1,
+                "bypass_b_detour_km": _BYPASS_B_DETOUR_KM,
+                "bypass_b_reference_daily_vehicles": _BYPASS_B_DAILY_VEHICLES,
+                "base_isolated_population_b": _BASE_ISOLATED_POP_B,
+                "settlements": [dict(s) for s in _COMPARE_SETTLEMENTS],
+            },
+        }
 
     required_map = {
         "journeys_a": journeys_a,
@@ -706,19 +814,18 @@ def compare_repair_options(
         "emergency_logistics_eur_per_person_day": emergency_logistics_eur_per_person_day,
     }
     missing_fields = [k for k, v in required_map.items() if v is None]
-    data_gaps: list[str] = []
     if missing_fields:
         data_gaps.append(
             f"Missing required input(s) for conditional option comparison: {', '.join(missing_fields)}."
         )
 
     horizon_days = (repair_days_a + repair_days_b) if (repair_days_a is not None and repair_days_b is not None) else None
-    scaled_pop_b = _round_half_up(_BASE_ISOLATED_POP_B * seasonal_multiplier) if seasonal_multiplier is not None else None
+    scaled_pop_b = _round_half_up(base_iso_pop_b * seasonal_multiplier) if seasonal_multiplier is not None else None
 
     c1_a_ph_day = (
-        _round_half_up(journeys_a * occupancy * (_ROAD_A_DETOUR_MIN / 60.0))
-        if (journeys_a is not None and occupancy is not None)
-        else None
+        _round_half_up(journeys_a * occupancy * (detour_min_a / 60.0))
+        if (journeys_a is not None and occupancy is not None and detour_min_a is not None)
+        else (0 if detour_min_a is None else None)
     )
     c1_a_eur_day = _round_half_up(c1_a_ph_day * value_of_time_eur) if (c1_a_ph_day is not None and value_of_time_eur is not None) else None
     c3_b_ph_day = (scaled_pop_b * 24) if scaled_pop_b is not None else None
@@ -727,16 +834,16 @@ def compare_repair_options(
     ) else None
     c1_b_bypass_ph_day = (
         _round_half_up(_BYPASS_B_BASE_PH_DAY * (journeys_a / 2500.0) * (occupancy / 1.5))
-        if (journeys_a is not None and occupancy is not None)
-        else None
+        if (bypass_available and journeys_a is not None and occupancy is not None)
+        else (0 if not bypass_available else None)
     )
     c1_b_bypass_eur_day = (
         _round_half_up(c1_b_bypass_ph_day * value_of_time_eur)
         if (c1_b_bypass_ph_day is not None and value_of_time_eur is not None)
         else None
     )
-    veh_km_a_day = (journeys_a * _ROAD_A_DETOUR_KM) if journeys_a is not None else None
-    veh_km_bypass_day = (_BYPASS_B_DAILY_VEHICLES * (journeys_a / 2500.0) * _BYPASS_B_DETOUR_KM) if journeys_a is not None else None
+    veh_km_a_day = (journeys_a * detour_km_a) if (journeys_a is not None and detour_km_a is not None) else (0.0 if detour_km_a is None else None)
+    veh_km_bypass_day = (_BYPASS_B_DAILY_VEHICLES * (journeys_a / 2500.0) * _BYPASS_B_DETOUR_KM) if (bypass_available and journeys_a is not None) else (0.0 if not bypass_available else None)
 
     def _calc(a_days: float | None, cut_days: float | None, byp_days: float | None) -> dict[str, Any]:
         c1_ph = (
@@ -747,6 +854,15 @@ def compare_repair_options(
         c1_eur = _round_half_up(c1_ph * value_of_time_eur) if (c1_ph is not None and value_of_time_eur is not None) else None
         c3_ph = _round_half_up(c3_b_ph_day * cut_days) if (c3_b_ph_day is not None and cut_days is not None) else None
         iso_eur = _round_half_up(iso_b_eur_day * cut_days) if (iso_b_eur_day is not None and cut_days is not None) else None
+        stock_eur = 0
+        if (
+            stock_depletion_threshold_days is not None
+            and stock_depletion_multiplier > 1.0
+            and cut_days is not None
+            and iso_b_eur_day is not None
+        ):
+            excess_d = max(0.0, cut_days - stock_depletion_threshold_days)
+            stock_eur = _round_half_up(iso_b_eur_day * excess_d * (stock_depletion_multiplier - 1.0))
         tot_eur = (c1_eur + iso_eur) if (c1_eur is not None and iso_eur is not None) else None
         vkm = (
             _round_half_up(veh_km_a_day * a_days) + _round_half_up(veh_km_bypass_day * byp_days)
@@ -756,6 +872,7 @@ def compare_repair_options(
         sb = _science_breakdown(
             c1_eur, iso_eur, cut_days, scaled_pop_b, vkm,
             voc_eur_per_km, co2_g_per_km, carbon_eur_per_tonne, emergency_logistics_eur_per_person_day,
+            stock_depletion_surcharge_eur=stock_eur,
         )
         return {"c1_ph": c1_ph, "c1_eur": c1_eur, "c3_ph": c3_ph, "iso_eur": iso_eur, "tot_eur": tot_eur, "vkm": vkm, "sb": sb}
 
@@ -1033,7 +1150,8 @@ def compare_repair_options(
 
     objective = "lowest_comprehensive_indirect_eur"
     tie_tolerance_eur = 1.0
-    candidates = [o for o in options if o["option"] in (1, 2, 3)]
+    eligible_opts = (1, 2, 3) if bypass_available else (1, 2)
+    candidates = [o for o in options if o["option"] in eligible_opts]
     cand_vals = {
         o["code"]: o["science_indirect_breakdown"]["comprehensive_indirect_eur"]
         for o in candidates
@@ -1053,6 +1171,9 @@ def compare_repair_options(
             if o["option"] == 0:
                 o["verdict_en"] = "No-action baseline"
                 o["verdict_bg"] = "База без действие"
+            elif o["option"] == 3 and not bypass_available:
+                o["verdict_en"] = "Bypass unavailable in extract"
+                o["verdict_bg"] = "Липсва временен обход в извлечението"
             else:
                 o["verdict_en"] = "Insufficient data"
                 o["verdict_bg"] = "Недостатъчни данни"
@@ -1075,6 +1196,10 @@ def compare_repair_options(
                     o["difference_from_lowest_eur"] = None
                     o["verdict_en"] = "No-action baseline"
                     o["verdict_bg"] = "База без действие"
+                elif o["option"] == 3 and not bypass_available:
+                    o["difference_from_lowest_eur"] = None
+                    o["verdict_en"] = "Bypass unavailable in extract"
+                    o["verdict_bg"] = "Липсва временен обход в извлечението"
                 else:
                     d_low = int(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] - min_val)
                     o["difference_from_lowest_eur"] = d_low
@@ -1098,6 +1223,11 @@ def compare_repair_options(
                     o["difference_from_lowest_eur"] = None
                     o["verdict_en"] = "No-action baseline"
                     o["verdict_bg"] = "База без действие"
+                elif o["option"] == 3 and not bypass_available:
+                    o["is_lower_cost"] = False
+                    o["difference_from_lowest_eur"] = None
+                    o["verdict_en"] = "Bypass unavailable in extract"
+                    o["verdict_bg"] = "Липсва временен обход в извлечението"
                 elif o["option"] == lower_opt:
                     o["is_lower_cost"] = True
                     o["difference_from_lowest_eur"] = 0
@@ -1114,7 +1244,8 @@ def compare_repair_options(
     # Analytical break-even isolation rate between Opt 1 and Opt 3 (only if all non-isolation inputs exist)
     switching_iso = None
     if (
-        not missing_fields
+        bypass_available
+        and not missing_fields
         and scaled_pop_b is not None
         and scaled_pop_b > 0
         and horizon_days is not None
@@ -1137,27 +1268,11 @@ def compare_repair_options(
                 else None
             ),
         }
-        for s in _COMPARE_SETTLEMENTS
+        for s in settlements_src
     ]
 
     return {
-        "case_study": {
-            "id": "tsarevo_s1_x027_x045",
-            "name": "Tsarevo, X027 & X045",
-            "scope_note": "Case-study inputs frozen from burgas_south_rezovo and burgas_south_4x4_tracks graph runs; not dynamically recomputed for other regions.",
-            "frozen_inputs": {
-                "road_a_crossing": "X027",
-                "road_b_crossing": "X045",
-                "road_a_detour_min": _ROAD_A_DETOUR_MIN,
-                "road_a_detour_km": _ROAD_A_DETOUR_KM,
-                "bypass_b_base_person_hours_per_day": _BYPASS_B_BASE_PH_DAY,
-                "bypass_b_detour_min": 21.1,
-                "bypass_b_detour_km": _BYPASS_B_DETOUR_KM,
-                "bypass_b_reference_daily_vehicles": _BYPASS_B_DAILY_VEHICLES,
-                "base_isolated_population_b": _BASE_ISOLATED_POP_B,
-                "settlements": [dict(s) for s in _COMPARE_SETTLEMENTS],
-            },
-        },
+        "case_study": case_study_meta,
         "comparison": {
             "objective": objective,
             "status": comp_status,
@@ -1189,14 +1304,16 @@ def compare_repair_options(
             "bypass_days_b": bypass_days_b,
             "horizon_days": horizon_days,
             "scaled_isolated_population_b": scaled_pop_b,
+            "stock_depletion_threshold_days": stock_depletion_threshold_days,
+            "stock_depletion_multiplier": stock_depletion_multiplier,
         },
         "astar_routing": {
             "algorithm": "A*",
             "heuristic": "admissible geodesic distance / v_max",
-            "road_a_detour_min": _ROAD_A_DETOUR_MIN,
-            "road_a_extra_km": _ROAD_A_DETOUR_KM,
-            "road_b_bypass_detour_min": 21.1,
-            "road_b_bypass_extra_km": _BYPASS_B_DETOUR_KM,
+            "road_a_detour_min": detour_min_a,
+            "road_a_extra_km": detour_km_a,
+            "road_b_bypass_detour_min": 21.1 if bypass_available else None,
+            "road_b_bypass_extra_km": _BYPASS_B_DETOUR_KM if bypass_available else None,
         },
         "cost_of_delay": {
             "road_a_24h": {
