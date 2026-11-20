@@ -171,6 +171,15 @@ details.drawer[open] summary { margin-bottom:8px; padding-bottom:8px; border-bot
 }
 .bar-fill { height:100%; border-radius:99px; }
 
+.econ-box { border-top:1px solid var(--line); padding-top:8px; margin-top:8px; font-size:12px; }
+.econ-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; margin:8px 0; }
+.econ-item { border-left:2px solid var(--line); padding-left:8px; line-height:1.4; }
+.econ-item.good { border-left-color:var(--ok); }
+.econ-item.bad { border-left-color:var(--confirmed); }
+.econ-item.warn { border-left-color:var(--reported); }
+.econ-delay-row { display:flex; flex-direction:column; gap:4px; margin-top:4px; font-variant-numeric:tabular-nums; }
+.econ-note { margin-top:8px; font-size:11.5px; color:var(--muted); line-height:1.4; }
+
 .opt-pills { display:flex; gap:4px; margin:8px 0; flex-wrap:wrap; }
 .opt-pills button {
   flex:1 1 110px; background:var(--bg); color:var(--muted); border:1px solid var(--line);
@@ -313,6 +322,7 @@ pre.cap {
   .tab { padding:8px; }
   nav button { padding:8px; font-size:12px; }
   .kpi b { font-size:17px; }
+  .econ-grid { grid-template-columns:1fr; }
   .form-row { flex-direction:column; align-items:stretch; }
   .form-row label { display:flex; flex-direction:column; gap:4px; width:100%; }
   .form-row select, .form-row input { width:100% !important; font-size:14px; padding:8px; }

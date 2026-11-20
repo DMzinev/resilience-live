@@ -67,6 +67,8 @@ SEASONAL_MULTIPLIER_RANGE = (1.0, 5.0)
 
 DEFAULT_OCCUPANCY = 1.5
 OCCUPANCY_BOUNDS = (1.0, 5.0)
+DEFAULT_VALUE_OF_TIME_EUR = 12.5
+DEFAULT_DAILY_ISOLATION_COST_EUR = 30.0
 
 # Assumed daily vehicles by OSM road class (used ONLY when traffic_mode='road_class_default')
 ROAD_CLASS_DEFAULT_TRAFFIC: dict[str, int] = {
@@ -249,6 +251,24 @@ def assumptions_report(overrides: dict[str, Any] | None = None) -> list[dict[str
             "provenance_status": "team_assumption_unverified",
             "source": "Technical Proposal Section 4.5 (team engineering band)",
             "note": "Scales occupancy (+-15%, clamped to [1.0, 5.0]).",
+        },
+        {
+            "name": "economic.default_value_of_time_eur",
+            "value": ov.get("value_of_time", DEFAULT_VALUE_OF_TIME_EUR),
+            "unit": "EUR/person-hour",
+            "owner": "user" if "value_of_time" in ov else "team",
+            "provenance_status": "user_supplied" if "value_of_time" in ov else "team_assumption_unverified",
+            "source": "Blended EU/Bulgarian passenger & utility detour value-of-time reference",
+            "note": "Applied exclusively to C1 active detour person-hours, never multiplied against C3 wall-clock hours.",
+        },
+        {
+            "name": "economic.default_daily_isolation_cost_eur",
+            "value": ov.get("daily_isolation_eur_per_person", DEFAULT_DAILY_ISOLATION_COST_EUR),
+            "unit": "EUR/person/day",
+            "owner": "user" if "daily_isolation_eur_per_person" in ov else "team",
+            "provenance_status": "user_supplied" if "daily_isolation_eur_per_person" in ov else "team_assumption_unverified",
+            "source": "Municipal local output & emergency supply disruption allowance per completely isolated resident per day",
+            "note": "Applied per full day of settlement isolation (hospital & road cut-off); never multiplied by 24h sleep/wake hours.",
         },
     ])
     return rows

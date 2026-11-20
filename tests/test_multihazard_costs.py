@@ -219,3 +219,34 @@ def test_assumptions_report_and_c6_optional():
 
     with_vot = costs.evaluate(net, fp, journeys=1000, occupancy=1.5, value_of_time=12.0)
     assert with_vot["components"]["C6_economic_activity"]["eur_p50"] > 0
+
+
+def test_opportunity_cost_and_delay_comparison():
+    base = costs.compare_repair_options()
+    opts = {o["option"]: o for o in base["options"]}
+
+    assert opts[0]["total_indirect_eur"] == 1469700
+    assert opts[1]["hospital_cut_days"] == 9
+    assert opts[1]["total_indirect_eur"] == 937200
+    assert opts[2]["hospital_cut_days"] == 6
+    assert opts[2]["total_indirect_eur"] == 1246050
+    assert opts[2]["opportunity_cost"]["sacrificed_detour_person_hours"] == 42600
+    assert opts[3]["hospital_cut_days"] == 1
+    assert opts[3]["avoided_c3_pct"] == 89
+    assert opts[3]["total_indirect_eur"] == 567650
+    assert opts[3]["saved_vs_opt1_eur"] == 369550
+    assert opts[3]["saved_vs_opt2_eur"] == 678400
+
+    delay = base["cost_of_delay"]
+    assert delay["road_a_24h"]["detour_person_hours"] == 7100
+    assert delay["road_a_24h"]["eur_per_day"] == 88750
+    assert delay["road_b_cut_24h"]["isolation_person_hours"] == 59640
+    assert delay["road_b_cut_24h"]["eur_per_day"] == 74550
+    assert delay["road_b_bypass_24h"]["detour_person_hours"] == 1381
+    assert delay["road_b_bypass_24h"]["eur_per_day"] == 17263
+
+    peak = costs.compare_repair_options(seasonal_multiplier=2.5)
+    assert peak["parameters"]["scaled_isolated_population_b"] == 6213
+    assert peak["cost_of_delay"]["road_b_cut_24h"]["eur_per_day"] == round(6213 * 30.0)
+    assert any(a["name"] == "economic.default_value_of_time_eur" for a in peak["assumptions"])
+    assert any(a["name"] == "economic.default_daily_isolation_cost_eur" for a in peak["assumptions"])

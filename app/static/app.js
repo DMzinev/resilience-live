@@ -3,6 +3,8 @@ const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const safeUrl = (v) => (/^https?:\/\//i.test(String(v ?? "").trim()) ? String(v).trim() : "");
 const fmt = (n) => (n == null ? "–" : Math.round(n).toLocaleString("en-GB"));
+const fmtEur = (n) => (n == null ? "Unknown" : `${Math.round(n).toLocaleString("en-GB")} €`);
+const fmtKEur = (n) => (n == null ? "–" : `${(n / 1000).toFixed(1)}k €`);
 const COLORS = { normal: "#64758a", suspected: "#d4a116", reported: "#e5711c", confirmed: "#d43333" };
 const ago = (iso) => {
   if (!iso) return "never";
@@ -21,6 +23,7 @@ let netReqSeq = 0, scenReqSeq = 0;
 let ACTIVE_MODE = "live"; // "live" | "s1" | "s2" | "repair" | "custom"
 let ACTIVE_REGION = "burgas_south";
 let SHOW_GALILEO = true;
+let DRAWER_OPEN = false;
 let SELECTED_OPT = 3; // 1 = First Road A, 2 = First Road B, 3 = Temporary bypass B + A
 let WEIGHTS = { b: 0.4, c: 0.4, a: 0.2 };
 let SCEN_STATE = {
@@ -28,6 +31,8 @@ let SCEN_STATE = {
   s1Hours: 48,
   s1Journeys: "2500",
   s1Season: 1.0,
+  s1Vot: 12.5,
+  s1IsoEur: 30,
   s2Season: 1.0,
   cost: null,
   brief: null,
@@ -49,46 +54,144 @@ const S1_BRIDGES = {
   B: { id: "X045", lat: 42.15725, lon: 27.85759, bg: "Път Б: III-9901 Царево", en: "Road B: III-9901 Tsarevo" },
 };
 
-const S1_OPTIONS = [
-  {
-    opt: 0, selectable: false,
-    name_bg: "0. Без действие (9 дни)", name_en: "0. No action (9 d)",
-    days_bg: "9 дни", days_en: "9 d",
-    detour: 63900, avoided_bg: "0", avoided_en: "0",
-    cls: "cell-bad", barColor: "#d43333", barPct: 100,
-    verdict_bg: "Критично", verdict_en: "Critical",
-  },
-  {
-    opt: 1, selectable: true,
-    name_bg: "1. Първо А (3д), после Б (6д)", name_en: "1. First A (3d), then B (6d)",
-    days_bg: "9 дни", days_en: "9 d",
-    detour: 21300, avoided_bg: "0 (0%)", avoided_en: "0 (0%)",
-    cls: "cell-bad", barColor: "#d43333", barPct: 100,
-    verdict_bg: "9д без болница", verdict_en: "9d cut off",
-    banner_bg: "<b>Вариант 1 (Първо А):</b> Път А (Китен) се отваря на Ден 3 (зелено), но <b>Път Б остава затворен 9 дни</b>: 2 485 жители са отрязани от болница.",
-    banner_en: "<b>Option 1 (First A):</b> Road A opens Day 3 (green), while <b>Road B stays closed 9 days</b>: 2,485 residents lose emergency care.",
-  },
-  {
-    opt: 2, selectable: true,
-    name_bg: "2. Първо Б (6д), после А (3д)", name_en: "2. First B (6d), then A (3d)",
-    days_bg: "6 дни", days_en: "6 d",
-    detour: 63900, avoided_bg: "+178,920 (-33%)", avoided_en: "+178,920 (-33%)",
-    cls: "cell-warn", barColor: "#e5711c", barPct: 67,
-    verdict_bg: "6д без болница", verdict_en: "6d cut off",
-    banner_bg: "<b>Вариант 2 (Първо Б):</b> Спестява 3 дни изолация (-33%), но 2 485 души чакат <b>6 дни</b> за достъп до болница при постоянен обход по А.",
-    banner_en: "<b>Option 2 (First B):</b> Cuts isolation by 3 days (-33%), yet 2,485 residents wait <b>6 days</b> for hospital access while Road A detours.",
-  },
-  {
-    opt: 3, selectable: true,
-    name_bg: "3. Обход Б (1д), после А (3д)", name_en: "3. Bypass B (1d), then A (3d)",
-    days_bg: "1 ден", days_en: "1 d",
-    detour: 39448, avoided_bg: "+477,120 (-89%)", avoided_en: "+477,120 (-89%)",
-    cls: "cell-good", barColor: "#27b660", barPct: 11,
-    verdict_bg: "Оптимален", verdict_en: "Recommended",
-    banner_bg: "<b>Вариант 3 (Временен обход Б):</b> Всички 5 селища (<b>2 485 души</b>) получават достъп до болница още от <b>Ден 1</b> (-89% изолация) по обходния път.",
-    banner_en: "<b>Option 3 (Temporary bypass B):</b> All 5 settlements (<b>2,485 people</b>) regain hospital access on <b>Day 1</b> (-89% isolation) via bypass.",
-  },
-];
+function computeS1Economics() {
+  const jRaw = SCEN_STATE.s1Journeys;
+  const journeys = jRaw === "unknown" ? null : Math.min(200000, Math.max(0, Number(jRaw || 2500)));
+  const occ = 1.5;
+  const season = Math.min(5, Math.max(1, Number(SCEN_STATE.s1Season || 1)));
+  const vot = Math.min(200, Math.max(0, Number(SCEN_STATE.s1Vot ?? 12.5)));
+  const isoEurDayRate = Math.min(500, Math.max(0, Number(SCEN_STATE.s1IsoEur ?? 30)));
+  const daysA = 3, daysB = 6, bypassB = 1, horizon = daysA + daysB;
+
+  const scaledPopB = Math.round(2485 * season);
+  const c1APhDay = journeys == null ? null : Math.round(journeys * occ * (113.6 / 60.0));
+  const c1AEurDay = c1APhDay == null ? null : Math.round(c1APhDay * vot);
+  const c1AEurHour = c1AEurDay == null ? null : Math.round(c1AEurDay / 24.0);
+
+  const c3BPhDay = scaledPopB * 24;
+  const isoBEurDay = Math.round(scaledPopB * isoEurDayRate);
+  const isoBEurHour = Math.round(isoBEurDay / 24.0);
+
+  const c1BBypassPhDay = journeys == null ? null : Math.round(1381.0 * (journeys / 2500.0) * (occ / 1.5));
+  const c1BBypassEurDay = c1BBypassPhDay == null ? null : Math.round(c1BBypassPhDay * vot);
+
+  const calc = (aDays, cutDays, bypDays) => {
+    const c1Ph = c1APhDay == null ? null : Math.round(c1APhDay * aDays) + Math.round(c1BBypassPhDay * bypDays);
+    const c1Eur = c1Ph == null ? null : Math.round(c1Ph * vot);
+    const c3Ph = Math.round(c3BPhDay * cutDays);
+    const isoEur = Math.round(isoBEurDay * cutDays);
+    return {
+      cutDays,
+      aDays,
+      bypDays,
+      c1Ph,
+      c1Eur,
+      c3Ph,
+      isoEur,
+      totEur: c1Eur == null ? null : c1Eur + isoEur,
+    };
+  };
+
+  const o0 = calc(horizon, horizon, 0);
+  const o1 = calc(daysA, horizon, 0);
+  const o2 = calc(horizon, daysB, 0);
+  const o3 = calc(bypassB + daysA, bypassB, horizon - bypassB);
+
+  const extraIso1v2Eur = o1.isoEur - o2.isoEur;
+  const extraIso1v2Ph = o1.c3Ph - o2.c3Ph;
+  const extraDetour2v1Ph = o2.c1Ph == null ? null : o2.c1Ph - o1.c1Ph;
+  const extraDetour2v1Eur = o2.c1Eur == null ? null : o2.c1Eur - o1.c1Eur;
+  const savedIso3 = o0.c3Ph - o3.c3Ph;
+  const saved3v1Eur = o1.totEur == null ? null : o1.totEur - o3.totEur;
+  const saved3v2Eur = o2.totEur == null ? null : o2.totEur - o3.totEur;
+  const saved3v1Pct = saved3v1Eur != null && o1.totEur ? Math.round((saved3v1Eur / o1.totEur) * 100) : null;
+  const saved3v2Pct = saved3v2Eur != null && o2.totEur ? Math.round((saved3v2Eur / o2.totEur) * 100) : null;
+  const sac3v1Ph = o3.c1Ph == null ? null : o3.c1Ph - o1.c1Ph;
+  const sac3v1Eur = o3.c1Eur == null ? null : o3.c1Eur - o1.c1Eur;
+  const isoGain3Eur = o0.isoEur - o3.isoEur;
+
+  const options = [
+    {
+      ...o0, opt: 0, selectable: false, cls: "cell-bad", barColor: "#d43333", barPct: 100,
+      name_bg: "0. Без действие (9д)", name_en: "0. No action (9d)",
+      days_bg: "9 дни", days_en: "9 d",
+      opp_bg: "Базов риск", opp_en: "Status quo",
+      gain_bg: "Няма (пълно спиране на А и Б).", gain_en: "None (full halt on both roads).",
+      sac_bg: "Максимални загуби по А и Б.", sac_en: "Maximum loss across both corridors.",
+    },
+    {
+      ...o1, opt: 1, selectable: true, cls: "cell-bad", barColor: "#d43333", barPct: 100,
+      name_bg: "1. Първо А (3д), после Б (6д)", name_en: "1. First A (3d), then B (6d)",
+      days_bg: "9 дни", days_en: "9 d",
+      opp_bg: `+3д изолация (+${(extraIso1v2Eur / 1000).toFixed(1)} хил. €)`,
+      opp_en: `+3d cut off (+${fmtKEur(extraIso1v2Eur)})`,
+      gain_bg: extraDetour2v1Eur == null
+        ? "Отваря Път А с 6 дни по-рано."
+        : `Пести 6 дни обходи по А (-${fmt(extraDetour2v1Ph)} ч.ч. = -${fmtEur(extraDetour2v1Eur)}).`,
+      gain_en: extraDetour2v1Eur == null
+        ? "Reopens Road A 6 days earlier."
+        : `Saves 6d Road A detours (-${fmt(extraDetour2v1Ph)} p-h = -${fmtEur(extraDetour2v1Eur)}).`,
+      sac_bg: `Губи +3 дни пълна изолация по Б (+${fmt(extraIso1v2Ph)} ч.ч. без болница и +${fmtEur(extraIso1v2Eur)} местна загуба).`,
+      sac_en: `Loses +3 extra days isolation on B (+${fmt(extraIso1v2Ph)} hospital-cut p-h & +${fmtEur(extraIso1v2Eur)} local loss).`,
+      banner_bg: `<b>Вариант 1 (Първо А):</b> Спестява 6д обходи по А, но <b>губи +3д изолация по Б (+${fmtEur(extraIso1v2Eur)})</b>: ${fmt(scaledPopB)} жители без болница 9 дни (общо ${fmtEur(o1.totEur)}).`,
+      banner_en: `<b>Option 1 (First A):</b> Saves 6d Road A detours, yet <b>loses +3d isolation on B (+${fmtEur(extraIso1v2Eur)})</b>: ${fmt(scaledPopB)} residents cut off 9d (total ${fmtEur(o1.totEur)}).`,
+    },
+    {
+      ...o2, opt: 2, selectable: true, cls: "cell-warn", barColor: "#e5711c", barPct: 67,
+      name_bg: "2. Първо Б (6д), после А (3д)", name_en: "2. First B (6d), then A (3d)",
+      days_bg: "6 дни", days_en: "6 d",
+      opp_bg: extraDetour2v1Eur == null
+        ? "+6д обходи (неизв. €)"
+        : `+6д обходи (+${(extraDetour2v1Eur / 1000).toFixed(1)} хил. €)`,
+      opp_en: extraDetour2v1Eur == null ? "+6d detours (unknown €)" : `+6d detours (+${fmtKEur(extraDetour2v1Eur)})`,
+      gain_bg: `Съкращава изолацията по Б с 3 дни (-${fmt(extraIso1v2Ph)} ч.ч., -${fmtEur(extraIso1v2Eur)}).`,
+      gain_en: `Cuts Road B isolation by 3 days (-${fmt(extraIso1v2Ph)} p-h, -${fmtEur(extraIso1v2Eur)}).`,
+      sac_bg: extraDetour2v1Eur == null
+        ? "Път А остава затворен +6 дни; жителите чакат 6 дни без болница."
+        : `Губи +6 дни тежки обходи по А (+${fmt(extraDetour2v1Ph)} ч.ч. = +${fmtEur(extraDetour2v1Eur)}), докато Б чака 6 дни.`,
+      sac_en: extraDetour2v1Eur == null
+        ? "Road A stays closed +6d; residents remain cut off 6d."
+        : `Loses +6 extra days of Road A detours (+${fmt(extraDetour2v1Ph)} p-h = +${fmtEur(extraDetour2v1Eur)}), while B waits 6d.`,
+      banner_bg: `<b>Вариант 2 (Първо Б):</b> Спестява 3д изолация (-33%), но <b>Път А обикаля +6 дни (+${extraDetour2v1Eur == null ? "неизв." : fmtEur(extraDetour2v1Eur)})</b> и ${fmt(scaledPopB)} души чакат 6д.`,
+      banner_en: `<b>Option 2 (First B):</b> Cuts isolation by 3d (-33%), yet <b>Road A detours +6 extra days (+${extraDetour2v1Eur == null ? "unknown" : fmtEur(extraDetour2v1Eur)})</b> and ${fmt(scaledPopB)} wait 6d.`,
+    },
+    {
+      ...o3, opt: 3, selectable: true, cls: "cell-good", barColor: "#27b660", barPct: 11,
+      name_bg: "3. Обход Б (1д), после А (3д)", name_en: "3. Bypass B (1d), then A (3d)",
+      days_bg: "1 ден", days_en: "1 d",
+      opp_bg: saved3v1Eur == null
+        ? "Оптимален (-89% Б)"
+        : `Оптимален (-${(saved3v1Eur / 1000).toFixed(1)} хил. €)`,
+      opp_en: saved3v1Eur == null ? "Optimal (-89% B)" : `Optimal (-${fmtKEur(saved3v1Eur)})`,
+      gain_bg: saved3v1Eur == null
+        ? `Елиминира 8 дни изолация по Б (-${fmt(savedIso3)} ч.ч., -89% = -${fmtEur(isoGain3Eur)}).`
+        : `Елиминира 8 дни изолация по Б (-${fmt(savedIso3)} ч.ч., -89% = -${fmtEur(isoGain3Eur)}). Нето спестява ${fmtEur(saved3v1Eur)} (-${saved3v1Pct}%) спрямо Вариант 1 и ${fmtEur(saved3v2Eur)} (-${saved3v2Pct}%) спрямо Вариант 2.`,
+      gain_en: saved3v1Eur == null
+        ? `Eliminates 8 days of Road B isolation (-${fmt(savedIso3)} p-h, -89% = -${fmtEur(isoGain3Eur)}).`
+        : `Eliminates 8 days of Road B isolation (-${fmt(savedIso3)} p-h, -89% = -${fmtEur(isoGain3Eur)}). Net savings: ${fmtEur(saved3v1Eur)} (-${saved3v1Pct}%) vs Option 1 and ${fmtEur(saved3v2Eur)} (-${saved3v2Pct}%) vs Option 2.`,
+      sac_bg: sac3v1Eur == null
+        ? "Само +1 ден забавяне на ремонта по Път А."
+        : `Жертва само +1 ден старт по Път А (+${fmt(sac3v1Ph)} ч.ч. общо по А и временния обход = +${fmtEur(sac3v1Eur)}).`,
+      sac_en: sac3v1Eur == null
+        ? "Only +1 day delay starting Road A."
+        : `Sacrifices only +1 day delaying Road A (+${fmt(sac3v1Ph)} detour p-h incl. bypass = +${fmtEur(sac3v1Eur)}).`,
+      banner_bg: `<b>Вариант 3 (Обход Б):</b> Всички ${fmt(scaledPopB)} души имат болница от <b>Ден 1</b> (-89% изолация); пести <b>${saved3v1Eur == null ? "" : fmtEur(saved3v1Eur)}</b> (-${saved3v1Pct ?? 39}%) спрямо Първо А и <b>${saved3v2Eur == null ? "" : fmtEur(saved3v2Eur)}</b> (-${saved3v2Pct ?? 54}%) спрямо Първо Б.`,
+      banner_en: `<b>Option 3 (Bypass B):</b> All ${fmt(scaledPopB)} residents regain hospital access on <b>Day 1</b> (-89% isolation); saves <b>${saved3v1Eur == null ? "" : fmtEur(saved3v1Eur)}</b> (-${saved3v1Pct ?? 39}%) vs First A and <b>${saved3v2Eur == null ? "" : fmtEur(saved3v2Eur)}</b> (-${saved3v2Pct ?? 54}%) vs First B.`,
+    },
+  ];
+
+  const settlements = S1_SETTLEMENTS.map((s) => {
+    const pop = Math.round(s.pop * season);
+    return { ...s, scaledPop: pop, dailyIsoEur: Math.round(pop * isoEurDayRate) };
+  });
+
+  return {
+    params: { journeys, occ, season, vot, isoEurDayRate, scaledPopB, daysA, daysB, bypassB, horizon },
+    delay: { c1APhDay, c1AEurDay, c1AEurHour, c3BPhDay, isoBEurDay, isoBEurHour, c1BBypassPhDay, c1BBypassEurDay },
+    options,
+    settlements,
+  };
+}
 
 const map = L.map("map", { zoomControl: true }).setView([42.3, 27.6], 10);
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap contributors" }).addTo(map);
@@ -112,7 +215,8 @@ function updateMapBanner() {
     impactBanner.hidden = true;
     return;
   }
-  const opt = S1_OPTIONS.find((o) => o.opt === SELECTED_OPT) || S1_OPTIONS[3];
+  const econ = computeS1Economics();
+  const opt = econ.options.find((o) => o.opt === SELECTED_OPT) || econ.options[3];
   impactBanner.hidden = false;
   impactBanner.innerHTML = `<div class="map-impact-inner opt-${SELECTED_OPT}">${tr(opt.banner_bg, opt.banner_en)}</div>`;
 }
@@ -335,24 +439,25 @@ function paintS1VisualImpact() {
   s1VisualLayer = L.layerGroup().addTo(map);
   const bA = S1_BRIDGES.A, bB = S1_BRIDGES.B;
 
+  const econ = computeS1Economics();
   const optVisuals = {
     1: {
       colA: "#27b660", labelA_bg: "Път А (Отворен Ден 3)", labelA_en: "Road A (Opens Day 3)",
       colB: "#d43333", labelB_bg: "Път Б (Затворен 9д)", labelB_en: "Road B (Cut 9d)",
       vColor: "#d43333", tipCls: "is-bad",
-      vBadge: (p) => tr(`${fmt(p.pop)} души / 9д без болница`, `${fmt(p.pop)} pop / 9d cut off`),
+      vBadge: (p) => tr(`${fmt(p.scaledPop)} души / 9д без болница`, `${fmt(p.scaledPop)} pop / 9d cut off`),
     },
     2: {
       colA: "#e5711c", labelA_bg: "Път А (Обход 9д)", labelA_en: "Road A (Detour 9d)",
       colB: "#e5711c", labelB_bg: "Път Б (Ремонт 6д)", labelB_en: "Road B (Repair 6d)",
       vColor: "#e5711c", tipCls: "is-warn",
-      vBadge: (p) => tr(`${fmt(p.pop)} души / 6д без болница`, `${fmt(p.pop)} pop / 6d cut off`),
+      vBadge: (p) => tr(`${fmt(p.scaledPop)} души / 6д без болница`, `${fmt(p.scaledPop)} pop / 6d cut off`),
     },
     3: {
       colA: "#27b660", labelA_bg: "Път А (Отворен Ден 4)", labelA_en: "Road A (Opens Day 4)",
       colB: "#27b660", labelB_bg: "Обход Б от Ден 1", labelB_en: "Bypass B Day 1",
       vColor: "#27b660", tipCls: "is-good",
-      vBadge: (p) => tr(`${fmt(p.pop)} души / Ден 1 (${p.bypass} мин)`, `${fmt(p.pop)} pop / Day 1 (${p.bypass} min)`),
+      vBadge: (p) => tr(`${fmt(p.scaledPop)} души / Ден 1 (${p.bypass} мин)`, `${fmt(p.scaledPop)} pop / Day 1 (${p.bypass} min)`),
     },
   };
   const cfg = optVisuals[SELECTED_OPT] || optVisuals[3];
@@ -369,7 +474,7 @@ function paintS1VisualImpact() {
     }).addTo(s1VisualLayer);
   });
 
-  S1_SETTLEMENTS.forEach((p) => {
+  econ.settlements.forEach((p) => {
     const name = tr(p.bg, p.en);
     const label = `${name}: ${cfg.vBadge(p)}`;
     L.circleMarker([p.lat, p.lon], {
@@ -509,26 +614,59 @@ window.showCap = async (id) => {
   box.innerHTML = `<div class="ev"><span class="badge-galileo">Galileo EWSS CAP 1.2 (${esc(r.status)})</span><pre class="cap">${esc(r.cap_xml)}</pre></div>`;
 };
 
-// ---------------------------------------------------------------- Spreadsheet Summary & Settlement Impact (Slide 4)
+// ---------------------------------------------------------------- Spreadsheet Summary & Opportunity-Cost Comparison
 window.downloadComparisonCsv = () => {
+  const econ = computeS1Economics();
   const bom = "\uFEFF";
   const rows = [
-    ["Table 1: Restoration Option Summary (1 Repair Crew, 9-day Horizon)"],
-    ["Option", "Days Without Hospital Access", "Detour Delay C1 (person-h)", "Avoided Hospital Isolation (person-h)", "Verdict"],
-    ...S1_OPTIONS.map((o) => [
+    ["Table 1: Restoration Option Opportunity-Cost Summary (1 Crew, Roads A & B, 9-day Horizon)"],
+    [
+      "Option", "Days Without Hospital", "Detour C1 (person-h)", "Detour Cost C1 (EUR)",
+      "Isolation C3 (people x hours)", "Local Isolation Economic Loss (EUR)",
+      "Total Indirect Economic Loss (EUR)", "Opportunity Cost Summary",
+    ],
+    ...econ.options.map((o) => [
       tr(o.name_bg, o.name_en),
       tr(o.days_bg, o.days_en),
-      String(o.detour),
-      tr(o.avoided_bg, o.avoided_en),
-      tr(o.verdict_bg, o.verdict_en),
+      o.c1Ph == null ? "Unknown" : String(o.c1Ph),
+      o.c1Eur == null ? "Unknown" : String(o.c1Eur),
+      String(o.c3Ph),
+      String(o.isoEur),
+      o.totEur == null ? "Unknown" : String(o.totEur),
+      tr(o.opp_bg, o.opp_en),
     ]),
     [],
-    [`Table 2: Impact by Settlement Under Option ${SELECTED_OPT} (Total 2,485 residents)`],
-    ["Settlement", "Population", "Normal Hospital Time (min)", `Status Under Option ${SELECTED_OPT}`, "Hospital Time Under Option (min)"],
-    ...S1_SETTLEMENTS.map((p) => {
+    ["Table 2: Marginal Cost of Delay (+24 h / +1 h per Corridor)"],
+    ["Corridor State (+24h)", "Traffic / Pop Scale", "Detour or Isolation per +24h (person-h)", "Economic Loss per +24h (EUR)", "Economic Loss per +1h (EUR)"],
+    [
+      "Road A (II-99 Kiten) closed (+24h)",
+      econ.params.journeys == null ? "Unknown traffic" : `${econ.params.journeys} veh/d`,
+      econ.delay.c1APhDay == null ? "Unknown" : `+${econ.delay.c1APhDay} detour p-h`,
+      econ.delay.c1AEurDay == null ? "Unknown" : String(econ.delay.c1AEurDay),
+      econ.delay.c1AEurHour == null ? "Unknown" : String(econ.delay.c1AEurHour),
+    ],
+    [
+      "Road B (Tsarevo–Ahtopol) cut off (+24h)",
+      `${econ.params.scaledPopB} isolated residents`,
+      `+${econ.delay.c3BPhDay} hospital-cut p-h`,
+      String(econ.delay.isoBEurDay),
+      String(econ.delay.isoBEurHour),
+    ],
+    [
+      "Road B with Temporary Bypass (+24h)",
+      `${econ.params.scaledPopB} connected residents`,
+      econ.delay.c1BBypassPhDay == null ? "Unknown" : `+${econ.delay.c1BBypassPhDay} detour p-h`,
+      econ.delay.c1BBypassEurDay == null ? "Unknown" : String(econ.delay.c1BBypassEurDay),
+      econ.delay.c1BBypassEurDay == null ? "Unknown" : String(Math.round(econ.delay.c1BBypassEurDay / 24)),
+    ],
+    [],
+    [`Table 3: Settlement Economic & Hospital Impact Under Option ${SELECTED_OPT} (Total ${econ.params.scaledPopB} residents)`],
+    ["Settlement", "Scaled Population", "Normal Hospital Time (min)", `Status Under Option ${SELECTED_OPT}`, "Hospital Time (min)", "Daily Isolation Loss (EUR/day)"],
+    ...econ.settlements.map((p) => {
       const timeStr = SELECTED_OPT === 3 ? `${p.bypass} min (+${(p.bypass - p.base).toFixed(1)} min)` : "Cut off (standard roads)";
       const stStr = SELECTED_OPT === 1 ? "Isolated 9 days" : SELECTED_OPT === 2 ? "Isolated 6 days" : "Hospital access restored Day 1";
-      return [tr(p.bg, p.en), String(p.pop), String(p.base), stStr, timeStr];
+      const lossStr = SELECTED_OPT === 3 ? "0" : String(p.dailyIsoEur);
+      return [tr(p.bg, p.en), String(p.scaledPop), String(p.base), stStr, timeStr, lossStr];
     }),
   ];
   const csv = bom + rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
@@ -546,10 +684,15 @@ window.focusSettlement = (lat, lon) => {
 };
 
 function slide4SpreadsheetHtml() {
-  const sRowStatus = (p) => {
-    if (SELECTED_OPT === 1) return `<span class="cell-bad">${tr("Отрязано 9 дни", "Cut off 9 d")}</span>`;
-    if (SELECTED_OPT === 2) return `<span class="cell-warn">${tr("Отрязано 6 дни", "Cut off 6 d")}</span>`;
-    return `<span class="cell-good">${p.bypass} ${tr("мин (Ден 1)", "min (Day 1)")}</span>`;
+  const econ = computeS1Economics();
+  const activeOpt = econ.options.find((o) => o.opt === SELECTED_OPT) || econ.options[3];
+  const d = econ.delay;
+  const p = econ.params;
+
+  const sRowStatus = (s) => {
+    if (SELECTED_OPT === 1) return `<span class="cell-bad">${tr("Отрязано 9д", "Cut 9d")} (+${fmtEur(s.dailyIsoEur)}/${tr("д", "d")})</span>`;
+    if (SELECTED_OPT === 2) return `<span class="cell-warn">${tr("Отрязано 6д", "Cut 6d")} (+${fmtEur(s.dailyIsoEur)}/${tr("д", "d")})</span>`;
+    return `<span class="cell-good">${s.bypass} ${tr("мин (Ден 1)", "min (Day 1)")}</span>`;
   };
   const optTitle = SELECTED_OPT === 1 ? tr("Вариант 1 (Първо А)", "Option 1 (First A)")
     : SELECTED_OPT === 2 ? tr("Вариант 2 (Първо Б)", "Option 2 (First B)")
@@ -558,8 +701,8 @@ function slide4SpreadsheetHtml() {
   return `
     <div class="card">
       <div class="top">
-        <b>${tr("Сравнение на вариантите (1 екип, 2 пътя А и Б)", "Option Comparison Spreadsheet (1 Crew, Roads A & B)")}</b>
-        <button class="ghost" onclick="downloadComparisonCsv()" title="${tr("Изтегли таблицата за Excel", "Export spreadsheet as CSV")}">CSV</button>
+        <b>${tr("Сравнение на алтернативните разходи (Път А с Път Б)", "Opportunity-Cost Comparison (Road A vs Road B)")}</b>
+        <button class="ghost" onclick="downloadComparisonCsv()" title="${tr("Изтегли всички 3 таблици в CSV", "Export all 3 tables to CSV")}">CSV</button>
       </div>
       <div class="opt-pills">
         <button class="${SELECTED_OPT === 1 ? "active" : ""}" onclick="focusSlide4Option(1)">${tr("1. Първо Път А", "1. First Road A")}</button>
@@ -573,35 +716,53 @@ function slide4SpreadsheetHtml() {
               <th>${tr("Вариант", "Option")}</th>
               <th class="num">${tr("Без болница", "Hospital Cut")}</th>
               <th class="num">${tr("Обходи C1", "Detour C1")}</th>
-              <th class="num">${tr("Спестено (C3)", "Avoided (C3)")}</th>
-              <th>${tr("Оценка", "Verdict")}</th>
+              <th class="num">${tr("Непряка загуба (€)", "Indirect Loss (€)")}</th>
+              <th>${tr("Алтернативен разход", "Opportunity Cost")}</th>
             </tr>
           </thead>
           <tbody>
-            ${S1_OPTIONS.map((o) => `
+            ${econ.options.map((o) => `
               <tr class="${o.selectable ? "opt-row" : ""} ${o.opt === SELECTED_OPT ? "active-row" : ""}" ${o.selectable ? `onclick="focusSlide4Option(${o.opt})"` : ""}>
                 <td><b>${esc(tr(o.name_bg, o.name_en))}</b></td>
                 <td class="num ${o.cls}">
                   ${esc(tr(o.days_bg, o.days_en))}
                   <div class="bar-track"><div class="bar-fill" style="width:${o.barPct}%;background:${o.barColor}"></div></div>
                 </td>
-                <td class="num">${fmt(o.detour)}</td>
-                <td class="num ${o.cls}">${esc(tr(o.avoided_bg, o.avoided_en))}</td>
-                <td class="${o.cls}">${esc(tr(o.verdict_bg, o.verdict_en))}</td>
+                <td class="num">${o.c1Ph == null ? tr("неизв.", "Unknown") : fmt(o.c1Ph)}</td>
+                <td class="num"><b>${o.totEur == null ? `+${fmtEur(o.isoEur)}` : fmtEur(o.totEur)}</b></td>
+                <td class="${o.cls}">${esc(tr(o.opp_bg, o.opp_en))}</td>
               </tr>`).join("")}
           </tbody>
         </table>
       </div>
-      <div class="muted" style="font-size:11.5px;margin-top:4px">
-        <b>${tr("Цена на забавянето:", "Cost of delay:")}</b>
-        ${tr("всеки +24 ч затворен Път Б добавя +7 100 ч.ч. обходи и +59 640 ч.ч. без болница (2 485 души).", "each +24 h closed Road B adds +7,100 detour p-h and +59,640 p-h without hospital (2,485 people).")}
+      <div class="econ-box">
+        <b>${tr("Алтернативен разход на избора и цена на закъснението:", "Opportunity Cost Breakdown & Marginal Cost of Delay:")} ${optTitle}</b>
+        <div class="econ-grid">
+          <div class="econ-item good">
+            <b>${tr("Какво печелим:", "What we gain:")}</b><br>
+            ${esc(tr(activeOpt.gain_bg, activeOpt.gain_en))}
+          </div>
+          <div class="econ-item ${SELECTED_OPT === 3 ? "warn" : "bad"}">
+            <b>${tr("Алтернативен разход (какво губим):", "Opportunity cost (sacrificed):")}</b><br>
+            ${esc(tr(activeOpt.sac_bg, activeOpt.sac_en))}
+          </div>
+        </div>
+        <div class="econ-delay-row">
+          <div><b>${tr("Цена на закъснението за +24 ч (+1 ден):", "Marginal cost of delay per +24 h (+1 day):")}</b></div>
+          <div>• <b>${tr("Път А (Китен, +24 ч):", "Road A (Kiten, +24 h):")}</b> ${d.c1APhDay == null ? tr("трафикът е неизвестен", "traffic unknown") : `+${fmt(d.c1APhDay)} ${tr("ч.ч.", "p-h")} = <b>+${fmtEur(d.c1AEurDay)} / ${tr("ден", "day")}</b> (${fmtEur(d.c1AEurHour)} / ${tr("ч", "h")}, 0 ${tr("изолирани", "isolated")})`}</div>
+          <div>• <b>${tr("Път Б (Царево–Ахтопол, +24 ч):", "Road B (Tsarevo–Ahtopol, +24 h):")}</b> <b>+${fmt(d.c3BPhDay)} ${tr("ч.ч.", "p-h")}</b> ${tr("без болница", "cut off")} (${fmt(p.scaledPopB)} ${tr("души", "pop")}) + <b>+${fmtEur(d.isoBEurDay)} / ${tr("ден", "day")}</b> ${tr("местна икономика", "local loss")}${d.c1BBypassEurDay == null ? "" : ` (${tr("с обход Б:", "with Bypass B:")} +${fmt(d.c1BBypassPhDay)} ${tr("ч.ч.", "p-h")} = <b>+${fmtEur(d.c1BBypassEurDay)} / ${tr("ден", "day")}</b>)`}</div>
+        </div>
+        <div class="econ-note">
+          <b>${tr("Директни разходи за ремонт:", "Direct repair costs:")}</b>
+          ${tr("фиксирани са спрямо поредността, затова оптималният ред се определя изцяло от минималния алтернативен разход на закъснението (Стойност на времето", "invariant to repair sequence; optimal sequencing minimizes indirect opportunity cost of delay (VOT")} ${p.vot} €/ч, ${tr("изолация", "isolation")} ${p.isoEurDayRate} €/${tr("д", "d")}).
+        </div>
       </div>
     </div>
 
     <div class="card">
       <div class="top">
         <b>${tr("Ефект върху хората по селища:", "People Affected by Settlement:")} ${optTitle}</b>
-        <span class="label">2,485 ${tr("души", "residents")}</span>
+        <span class="label">${fmt(p.scaledPopB)} ${tr("души", "residents")}</span>
       </div>
       <div class="table-wrap" style="margin-top:8px">
         <table class="sheet-table">
@@ -610,16 +771,16 @@ function slide4SpreadsheetHtml() {
               <th>${tr("Населено място", "Settlement")}</th>
               <th class="num">${tr("Жители", "Pop.")}</th>
               <th class="num">${tr("Норма", "Normal")}</th>
-              <th>${tr("Ефект (кликни за карта)", "Effect (click to focus)")}</th>
+              <th>${tr("Болница / Дневна загуба (€)", "Hospital / Daily Loss (€)")}</th>
             </tr>
           </thead>
           <tbody>
-            ${S1_SETTLEMENTS.map((p) => `
-              <tr class="opt-row" onclick="focusSettlement(${p.lat}, ${p.lon})">
-                <td><b>${esc(tr(p.bg, p.en))}</b></td>
-                <td class="num">${fmt(p.pop)}</td>
-                <td class="num">${p.base} ${tr("мин", "min")}</td>
-                <td>${sRowStatus(p)}</td>
+            ${econ.settlements.map((s) => `
+              <tr class="opt-row" onclick="focusSettlement(${s.lat}, ${s.lon})">
+                <td><b>${esc(tr(s.bg, s.en))}</b></td>
+                <td class="num">${fmt(s.scaledPop)}</td>
+                <td class="num">${s.base} ${tr("мин", "min")}</td>
+                <td>${sRowStatus(s)}</td>
               </tr>`).join("")}
           </tbody>
         </table>
@@ -683,6 +844,7 @@ async function runSelectedScenario(seqOverride) {
       occupancy: jVal == null ? null : 1.5,
       traffic_mode: "user",
       seasonal_multiplier: Number(SCEN_STATE.s1Season),
+      value_of_time: Number(SCEN_STATE.s1Vot),
     };
   } else if (ACTIVE_MODE === "s2") {
     targetRegion = "emsr738";
@@ -750,10 +912,12 @@ async function runSelectedScenario(seqOverride) {
 }
 
 function scenarioBarHtml() {
+  const showEconInputs = ACTIVE_MODE === "live" || ACTIVE_MODE === "s1";
+  const econ = computeS1Economics();
   return `
     <p class="lead-line">${tr(
-      "Изберете Вариант 1, 2 или 3 в таблицата, за да видите ефекта върху 2 485 жители върху картата.",
-      "Select Option 1, 2 or 3 below to inspect how each action affects 2,485 residents on the map."
+      `Изберете Вариант 1, 2 или 3 в таблицата, за да видите ефекта върху ${fmt(econ.params.scaledPopB)} жители и цената на закъснението.`,
+      `Select Option 1, 2 or 3 below to inspect how each action affects ${fmt(econ.params.scaledPopB)} residents and delay cost.`
     )}</p>
     <div class="card">
       <div class="seg">
@@ -762,14 +926,28 @@ function scenarioBarHtml() {
         <button id="modeGabrovo" class="${ACTIVE_MODE === "repair" ? "active" : ""}">${tr("Габрово: NACH", "Gabrovo: NACH")}</button>
         <button id="modeS2" class="${ACTIVE_MODE === "s2" ? "active" : ""}">${tr("S2: Пожар", "S2: Fire")}<span class="badge-roadmap">${tr("Roadmap", "Roadmap")}</span></button>
       </div>
-      <details class="drawer">
-        <summary>${tr("Параметри на сценария и Galileo GNSS следи", "Scenario parameters & Galileo GNSS traces")} <span>▾</span></summary>
+      <details class="drawer" id="scenarioDrawer" ${DRAWER_OPEN ? "open" : ""}>
+        <summary>${tr("Параметри на сценария и икономическа оценка", "Scenario parameters & economic valuation")} <span>▾</span></summary>
         <div class="form-row">
           <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
             <input type="checkbox" id="toggleGalileo" ${SHOW_GALILEO ? "checked" : ""}>
             <span>${tr("Симулирани Galileo GNSS позиции на ремонтните екипи", "Simulated Galileo GNSS repair-crew traces")}</span>
           </label>
         </div>
+        ${showEconInputs ? `
+          <div class="form-row">
+            <label>${tr("Трафик Път А", "Traffic Road A")}
+              <select id="s1Traff">
+                <option value="1000" ${SCEN_STATE.s1Journeys === "1000" ? "selected" : ""}>1,000 ${tr("авт./д", "veh/d")}</option>
+                <option value="2500" ${SCEN_STATE.s1Journeys === "2500" ? "selected" : ""}>2,500 ${tr("авт./д", "veh/d")}</option>
+                <option value="5000" ${SCEN_STATE.s1Journeys === "5000" ? "selected" : ""}>5,000 ${tr("авт./д", "veh/d")}</option>
+                <option value="unknown" ${SCEN_STATE.s1Journeys === "unknown" ? "selected" : ""}>${tr("Неизвестен", "Unknown")}</option>
+              </select>
+            </label>
+            <label>${tr("Сезон ×", "Season ×")} <input id="s1Season" type="number" min="1" max="5" step="0.5" value="${SCEN_STATE.s1Season}" style="width:58px"></label>
+            <label>${tr("Време (€/ч)", "VOT (€/h)")} <input id="s1Vot" type="number" min="0" max="200" step="0.5" value="${SCEN_STATE.s1Vot}" style="width:64px"></label>
+            <label>${tr("Изолация (€/д)", "Isolation (€/d)")} <input id="s1IsoEur" type="number" min="0" max="500" step="5" value="${SCEN_STATE.s1IsoEur}" style="width:64px"></label>
+          </div>` : ""}
         ${ACTIVE_MODE === "s1" ? `
           <div class="form-row">
             <label>${tr("Проходимост", "Road passability")}
@@ -779,23 +957,12 @@ function scenarioBarHtml() {
                 <option value="burgas_south_all_roads" ${SCEN_STATE.s1Region === "burgas_south_all_roads" ? "selected" : ""}>${tr("Всички проходими улици", "All drivable roads")}</option>
               </select>
             </label>
-          </div>
-          <div class="form-row">
             <label>${tr("Продължителност", "Duration")}
               <select id="s1Dur">
                 <option value="48" ${SCEN_STATE.s1Hours === 48 ? "selected" : ""}>48 ч (2 дни)</option>
                 <option value="528" ${SCEN_STATE.s1Hours === 528 ? "selected" : ""}>528 ч (22 дни)</option>
               </select>
             </label>
-            <label>${tr("Трафик", "Traffic")}
-              <select id="s1Traff">
-                <option value="1000" ${SCEN_STATE.s1Journeys === "1000" ? "selected" : ""}>1,000 ${tr("авт./д", "veh/d")}</option>
-                <option value="2500" ${SCEN_STATE.s1Journeys === "2500" ? "selected" : ""}>2,500 ${tr("авт./д", "veh/d")}</option>
-                <option value="5000" ${SCEN_STATE.s1Journeys === "5000" ? "selected" : ""}>5,000 ${tr("авт./д", "veh/d")}</option>
-                <option value="unknown" ${SCEN_STATE.s1Journeys === "unknown" ? "selected" : ""}>${tr("Неизвестен", "Unknown")}</option>
-              </select>
-            </label>
-            <label>${tr("Сезон ×", "Season ×")} <input id="s1Season" type="number" min="1" max="5" step="0.5" value="${SCEN_STATE.s1Season}" style="width:54px"></label>
           </div>` : ""}
         ${ACTIVE_MODE === "s2" ? `
           <div class="form-row">
@@ -807,15 +974,23 @@ function scenarioBarHtml() {
 }
 
 function bindScenarioControls() {
+  const applyEconUi = () => {
+    paintS1VisualImpact();
+    renderSituation();
+    if (ACTIVE_MODE === "s1") runSelectedScenario();
+  };
   $("#modeLive")?.addEventListener("click", () => selectMode("live"));
   $("#modeS1")?.addEventListener("click", () => selectMode("s1"));
   $("#modeGabrovo")?.addEventListener("click", () => selectMode("repair_jump"));
   $("#modeS2")?.addEventListener("click", () => selectMode("s2"));
+  $("#scenarioDrawer")?.addEventListener("toggle", (e) => { DRAWER_OPEN = e.target.open; });
   $("#toggleGalileo")?.addEventListener("change", (e) => { SHOW_GALILEO = e.target.checked; paintGalileoLayer(); });
   $("#s1Bound")?.addEventListener("change", (e) => { SCEN_STATE.s1Region = e.target.value; SELECTED_OPT = e.target.value === "burgas_south_4x4_tracks" ? 3 : 1; runSelectedScenario(); });
   $("#s1Dur")?.addEventListener("change", (e) => { SCEN_STATE.s1Hours = Number(e.target.value); runSelectedScenario(); });
-  $("#s1Traff")?.addEventListener("change", (e) => { SCEN_STATE.s1Journeys = e.target.value; runSelectedScenario(); });
-  $("#s1Season")?.addEventListener("change", (e) => { SCEN_STATE.s1Season = Number(e.target.value || 1); runSelectedScenario(); });
+  $("#s1Traff")?.addEventListener("change", (e) => { SCEN_STATE.s1Journeys = e.target.value; applyEconUi(); });
+  $("#s1Season")?.addEventListener("change", (e) => { SCEN_STATE.s1Season = Math.min(5, Math.max(1, Number(e.target.value === "" ? 1 : e.target.value))); applyEconUi(); });
+  $("#s1Vot")?.addEventListener("change", (e) => { SCEN_STATE.s1Vot = Math.min(200, Math.max(0, Number(e.target.value === "" ? 12.5 : e.target.value))); applyEconUi(); });
+  $("#s1IsoEur")?.addEventListener("change", (e) => { SCEN_STATE.s1IsoEur = Math.min(500, Math.max(0, Number(e.target.value === "" ? 30 : e.target.value))); applyEconUi(); });
   $("#s2Rerun")?.addEventListener("click", () => { SCEN_STATE.s2Season = Number($("#s2Season").value || 1); runSelectedScenario(); });
 }
 

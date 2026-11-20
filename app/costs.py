@@ -7,6 +7,7 @@ and never summed. Missing data is always reported as unknown, never as safe or z
 """
 from __future__ import annotations
 
+import math
 import random
 from datetime import datetime, timezone
 from typing import Any
@@ -502,4 +503,270 @@ def evaluate(
         },
         "data_gaps": list(dict.fromkeys(data_gaps)),
         "attribution": [assumptions.CEMS_ATTRIBUTION, assumptions.OSM_ATTRIBUTION],
+    }
+
+
+_ROAD_A_DETOUR_MIN = 113.6
+_BYPASS_B_BASE_PH_DAY = 1381.0
+_BASE_ISOLATED_POP_B = 2485
+_COMPARE_SETTLEMENTS = (
+    {"id": "ahtopol", "name": "Ahtopol", "pop": 1419, "base_min": 16.8, "bypass_min": 35.1},
+    {"id": "sinemorets", "name": "Sinemorets", "pop": 410, "base_min": 22.9, "bypass_min": 42.2},
+    {"id": "varvara", "name": "Varvara", "pop": 302, "base_min": 10.5, "bypass_min": 28.8},
+    {"id": "brodilovo", "name": "Brodilovo", "pop": 284, "base_min": 19.9, "bypass_min": 30.2},
+    {"id": "rezovo", "name": "Rezovo", "pop": 70, "base_min": 37.2, "bypass_min": 55.5},
+)
+
+
+def _round_half_up(value: float) -> int:
+    return int(math.floor(value + 0.5))
+
+
+def _validate_compare_args(
+    journeys_a: float,
+    occupancy: float,
+    seasonal_multiplier: float,
+    value_of_time_eur: float,
+    daily_isolation_eur_per_person: float,
+    repair_days_a: float,
+    repair_days_b: float,
+    bypass_days_b: float,
+) -> None:
+    _validate_evaluate_args(seasonal_multiplier, occupancy, journeys_a, repair_days_a * 24.0, value_of_time_eur, "user")
+    if not (0 <= daily_isolation_eur_per_person <= 500):
+        raise ValueError("daily_isolation_eur_per_person must be between 0 and 500")
+    if not (0 < repair_days_a <= 90) or not (0 < repair_days_b <= 90):
+        raise ValueError("repair_days_a and repair_days_b must be between 0 and 90")
+    if not (0 < bypass_days_b <= repair_days_b):
+        raise ValueError("bypass_days_b must be positive and not exceed repair_days_b")
+
+
+def compare_repair_options(
+    journeys_a: float = 2500.0,
+    occupancy: float = assumptions.DEFAULT_OCCUPANCY,
+    seasonal_multiplier: float = assumptions.SEASONAL_MULTIPLIER_DEFAULT,
+    value_of_time_eur: float = assumptions.DEFAULT_VALUE_OF_TIME_EUR,
+    daily_isolation_eur_per_person: float = assumptions.DEFAULT_DAILY_ISOLATION_COST_EUR,
+    repair_days_a: float = 3.0,
+    repair_days_b: float = 6.0,
+    bypass_days_b: float = 1.0,
+) -> dict[str, Any]:
+    """Compare Road A vs Road B repair sequences on opportunity cost and marginal delay cost.
+
+    Keeps active detour person-hours (C1) strictly separate from wall-clock isolation person-hours
+    (C3). Monetizes active detour hours via VOT (EUR/h) and full-day economic/supply isolation via
+    daily_isolation_eur_per_person (EUR/resident/day).
+    """
+    _validate_compare_args(
+        journeys_a, occupancy, seasonal_multiplier, value_of_time_eur,
+        daily_isolation_eur_per_person, repair_days_a, repair_days_b, bypass_days_b,
+    )
+
+    horizon_days = repair_days_a + repair_days_b
+    scaled_pop_b = _round_half_up(_BASE_ISOLATED_POP_B * seasonal_multiplier)
+
+    c1_a_ph_day = _round_half_up(journeys_a * occupancy * (_ROAD_A_DETOUR_MIN / 60.0))
+    c1_a_eur_day = _round_half_up(c1_a_ph_day * value_of_time_eur)
+    c3_b_ph_day = scaled_pop_b * 24
+    iso_b_eur_day = _round_half_up(scaled_pop_b * daily_isolation_eur_per_person)
+    c1_b_bypass_ph_day = _round_half_up(_BYPASS_B_BASE_PH_DAY * (journeys_a / 2500.0) * (occupancy / 1.5))
+    c1_b_bypass_eur_day = _round_half_up(c1_b_bypass_ph_day * value_of_time_eur)
+
+    # Option 0: No action over horizon
+    opt0_c1_ph = _round_half_up(c1_a_ph_day * horizon_days)
+    opt0_c1_eur = _round_half_up(opt0_c1_ph * value_of_time_eur)
+    opt0_c3_ph = _round_half_up(c3_b_ph_day * horizon_days)
+    opt0_iso_eur = _round_half_up(iso_b_eur_day * horizon_days)
+    opt0_tot_eur = opt0_c1_eur + opt0_iso_eur
+
+    # Option 1: Repair Road A first, then Road B (Road B isolated the entire horizon)
+    opt1_c1_ph = _round_half_up(c1_a_ph_day * repair_days_a)
+    opt1_c1_eur = _round_half_up(opt1_c1_ph * value_of_time_eur)
+    opt1_c3_ph = _round_half_up(c3_b_ph_day * horizon_days)
+    opt1_iso_eur = _round_half_up(iso_b_eur_day * horizon_days)
+    opt1_tot_eur = opt1_c1_eur + opt1_iso_eur
+
+    # Option 2: Repair Road B first, then Road A (Road A closed for the entire horizon)
+    opt2_c1_ph = _round_half_up(c1_a_ph_day * horizon_days)
+    opt2_c1_eur = _round_half_up(opt2_c1_ph * value_of_time_eur)
+    opt2_c3_ph = _round_half_up(c3_b_ph_day * repair_days_b)
+    opt2_iso_eur = _round_half_up(iso_b_eur_day * repair_days_b)
+    opt2_tot_eur = opt2_c1_eur + opt2_iso_eur
+
+    # Option 3: Build temporary bypass B first, then repair Road A, then finish Road B
+    opt3_a_days = bypass_days_b + repair_days_a
+    opt3_bypass_days = horizon_days - bypass_days_b
+    opt3_c1_ph = _round_half_up(c1_a_ph_day * opt3_a_days) + _round_half_up(c1_b_bypass_ph_day * opt3_bypass_days)
+    opt3_c1_eur = _round_half_up(opt3_c1_ph * value_of_time_eur)
+    opt3_c3_ph = _round_half_up(c3_b_ph_day * bypass_days_b)
+    opt3_iso_eur = _round_half_up(iso_b_eur_day * bypass_days_b)
+    opt3_tot_eur = opt3_c1_eur + opt3_iso_eur
+
+    saved_iso_opt2 = opt0_c3_ph - opt2_c3_ph
+    saved_iso_opt3 = opt0_c3_ph - opt3_c3_ph
+    extra_iso_opt1_vs_opt2_eur = opt1_iso_eur - opt2_iso_eur
+    extra_detour_opt2_vs_opt1_eur = opt2_c1_eur - opt1_c1_eur
+    opt3_saved_vs_opt1 = opt1_tot_eur - opt3_tot_eur
+    opt3_saved_vs_opt2 = opt2_tot_eur - opt3_tot_eur
+
+    options = [
+        {
+            "option": 0,
+            "code": "no_action",
+            "name": f"0. No action ({horizon_days:g} d)",
+            "hospital_cut_days": horizon_days,
+            "road_a_closed_days": horizon_days,
+            "bypass_b_active_days": 0.0,
+            "c1_detour_person_hours": opt0_c1_ph,
+            "c1_detour_eur": opt0_c1_eur,
+            "c3_isolation_person_hours": opt0_c3_ph,
+            "isolation_economic_eur": opt0_iso_eur,
+            "total_indirect_eur": opt0_tot_eur,
+            "avoided_c3_person_hours": 0,
+            "avoided_c3_pct": 0,
+            "saved_vs_no_action_eur": 0,
+            "opportunity_cost": {
+                "gained": "None (status quo baseline)",
+                "sacrificed": "Full horizon disruption on both corridors",
+                "eur_delta_vs_opt1": opt0_tot_eur - opt1_tot_eur,
+            },
+            "verdict": "Critical",
+        },
+        {
+            "option": 1,
+            "code": "first_a",
+            "name": f"1. First A ({repair_days_a:g}d), then B ({repair_days_b:g}d)",
+            "hospital_cut_days": horizon_days,
+            "road_a_closed_days": repair_days_a,
+            "bypass_b_active_days": 0.0,
+            "c1_detour_person_hours": opt1_c1_ph,
+            "c1_detour_eur": opt1_c1_eur,
+            "c3_isolation_person_hours": opt1_c3_ph,
+            "isolation_economic_eur": opt1_iso_eur,
+            "total_indirect_eur": opt1_tot_eur,
+            "avoided_c3_person_hours": 0,
+            "avoided_c3_pct": 0,
+            "saved_vs_no_action_eur": opt0_tot_eur - opt1_tot_eur,
+            "opportunity_cost": {
+                "gained_on_a_days": repair_days_b,
+                "gained_detour_person_hours": opt2_c1_ph - opt1_c1_ph,
+                "gained_detour_eur": extra_detour_opt2_vs_opt1_eur,
+                "sacrificed_on_b_days": horizon_days - repair_days_b,
+                "sacrificed_c3_person_hours": opt1_c3_ph - opt2_c3_ph,
+                "sacrificed_isolation_eur": extra_iso_opt1_vs_opt2_eur,
+                "summary": f"+{repair_days_a:g}d extra isolation on Road B (+{extra_iso_opt1_vs_opt2_eur:,} EUR; +{opt1_c3_ph - opt2_c3_ph:,} hospital-cut p-h)",
+            },
+            "verdict": f"{horizon_days:g}d cut off",
+        },
+        {
+            "option": 2,
+            "code": "first_b",
+            "name": f"2. First B ({repair_days_b:g}d), then A ({repair_days_a:g}d)",
+            "hospital_cut_days": repair_days_b,
+            "road_a_closed_days": horizon_days,
+            "bypass_b_active_days": 0.0,
+            "c1_detour_person_hours": opt2_c1_ph,
+            "c1_detour_eur": opt2_c1_eur,
+            "c3_isolation_person_hours": opt2_c3_ph,
+            "isolation_economic_eur": opt2_iso_eur,
+            "total_indirect_eur": opt2_tot_eur,
+            "avoided_c3_person_hours": saved_iso_opt2,
+            "avoided_c3_pct": _round_half_up((saved_iso_opt2 / opt0_c3_ph) * 100) if opt0_c3_ph else 0,
+            "saved_vs_no_action_eur": opt0_tot_eur - opt2_tot_eur,
+            "opportunity_cost": {
+                "gained_on_b_days": repair_days_a,
+                "gained_c3_person_hours": saved_iso_opt2,
+                "gained_isolation_eur": extra_iso_opt1_vs_opt2_eur,
+                "sacrificed_on_a_days": repair_days_b,
+                "sacrificed_detour_person_hours": opt2_c1_ph - opt1_c1_ph,
+                "sacrificed_detour_eur": extra_detour_opt2_vs_opt1_eur,
+                "summary": f"+{repair_days_b:g}d extra Road A detours (+{extra_detour_opt2_vs_opt1_eur:,} EUR; +{opt2_c1_ph - opt1_c1_ph:,} detour p-h)",
+            },
+            "verdict": f"{repair_days_b:g}d cut off",
+        },
+        {
+            "option": 3,
+            "code": "bypass_b_then_a",
+            "name": f"3. Bypass B ({bypass_days_b:g}d), then A ({repair_days_a:g}d)",
+            "hospital_cut_days": bypass_days_b,
+            "road_a_closed_days": opt3_a_days,
+            "bypass_b_active_days": opt3_bypass_days,
+            "c1_detour_person_hours": opt3_c1_ph,
+            "c1_detour_eur": opt3_c1_eur,
+            "c3_isolation_person_hours": opt3_c3_ph,
+            "isolation_economic_eur": opt3_iso_eur,
+            "total_indirect_eur": opt3_tot_eur,
+            "avoided_c3_person_hours": saved_iso_opt3,
+            "avoided_c3_pct": _round_half_up((saved_iso_opt3 / opt0_c3_ph) * 100) if opt0_c3_ph else 0,
+            "saved_vs_no_action_eur": opt0_tot_eur - opt3_tot_eur,
+            "saved_vs_opt1_eur": opt3_saved_vs_opt1,
+            "saved_vs_opt2_eur": opt3_saved_vs_opt2,
+            "opportunity_cost": {
+                "gained_vs_opt1_eur": opt3_saved_vs_opt1,
+                "gained_vs_opt2_eur": opt3_saved_vs_opt2,
+                "gained_c3_person_hours": saved_iso_opt3,
+                "sacrificed_on_a_days": bypass_days_b,
+                "sacrificed_detour_person_hours": opt3_c1_ph - opt1_c1_ph,
+                "sacrificed_detour_eur": opt3_c1_eur - opt1_c1_eur,
+                "summary": f"Saves {opt3_saved_vs_opt1:,} EUR (-{_round_half_up((opt3_saved_vs_opt1 / opt1_tot_eur) * 100) if opt1_tot_eur else 0}%) vs Opt 1; costs only +{bypass_days_b:g}d delay on A",
+            },
+            "verdict": "Recommended",
+        },
+    ]
+
+    settlements = [
+        {
+            **s,
+            "scaled_pop": _round_half_up(s["pop"] * seasonal_multiplier),
+            "daily_isolation_eur": _round_half_up(s["pop"] * seasonal_multiplier * daily_isolation_eur_per_person),
+        }
+        for s in _COMPARE_SETTLEMENTS
+    ]
+
+    return {
+        "parameters": {
+            "journeys_a": journeys_a,
+            "occupancy": occupancy,
+            "seasonal_multiplier": seasonal_multiplier,
+            "value_of_time_eur": value_of_time_eur,
+            "daily_isolation_eur_per_person": daily_isolation_eur_per_person,
+            "repair_days_a": repair_days_a,
+            "repair_days_b": repair_days_b,
+            "bypass_days_b": bypass_days_b,
+            "horizon_days": horizon_days,
+            "scaled_isolated_population_b": scaled_pop_b,
+        },
+        "cost_of_delay": {
+            "road_a_24h": {
+                "detour_person_hours": c1_a_ph_day,
+                "eur_per_day": c1_a_eur_day,
+                "eur_per_hour": _round_half_up(c1_a_eur_day / 24.0),
+                "people_isolated": 0,
+            },
+            "road_b_cut_24h": {
+                "isolation_person_hours": c3_b_ph_day,
+                "eur_per_day": iso_b_eur_day,
+                "eur_per_hour": _round_half_up(iso_b_eur_day / 24.0),
+                "people_isolated": scaled_pop_b,
+            },
+            "road_b_bypass_24h": {
+                "detour_person_hours": c1_b_bypass_ph_day,
+                "eur_per_day": c1_b_bypass_eur_day,
+                "eur_per_hour": _round_half_up(c1_b_bypass_eur_day / 24.0),
+                "people_isolated": 0,
+            },
+        },
+        "options": options,
+        "settlements": settlements,
+        "methodology_note": (
+            "Direct physical repair costs do not depend on repair sequence; optimal sequencing minimizes "
+            "indirect opportunity cost (active C1 detour hours * VOT + full-day settlement isolation loss). "
+            "C1 detour person-hours and C3 wall-clock isolation person-hours are never summed as raw hours."
+        ),
+        "assumptions": assumptions.assumptions_report({
+            "seasonal_multiplier": seasonal_multiplier,
+            "occupancy": occupancy,
+            "value_of_time": value_of_time_eur,
+            "daily_isolation_eur_per_person": daily_isolation_eur_per_person,
+        }),
     }

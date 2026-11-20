@@ -296,6 +296,17 @@ class CostScenario(BaseModel):
     buffer_m: Optional[float] = Field(None, ge=0, le=5000)
 
 
+class RepairComparisonRequest(BaseModel):
+    journeys_a: float = 2500.0
+    occupancy: float = assumptions.DEFAULT_OCCUPANCY
+    seasonal_multiplier: float = assumptions.SEASONAL_MULTIPLIER_DEFAULT
+    value_of_time_eur: float = assumptions.DEFAULT_VALUE_OF_TIME_EUR
+    daily_isolation_eur_per_person: float = assumptions.DEFAULT_DAILY_ISOLATION_COST_EUR
+    repair_days_a: float = 3.0
+    repair_days_b: float = 6.0
+    bypass_days_b: float = 1.0
+
+
 def _map_crossings_by_way(base_net: network.Network, target_net: network.Network, crossing_ids: list[str]) -> list[str]:
     """Map burgas_south crossing IDs onto any extended/track network via shared OSM way IDs."""
     return base_net.map_crossings_by_way(target_net, crossing_ids)
@@ -465,6 +476,25 @@ async def post_cost_scenario(request: Request, body: CostScenario):
     """Multi-hazard indirect-cost model (C1-C6, service tiers, seasonal demand, Monte Carlo P10-P90)."""
     try:
         return await asyncio.to_thread(_compute_cost_scenario, request.app.state.net, _engine(request), body)
+    except ValueError as err:
+        raise HTTPException(422, str(err))
+
+
+@app.post("/v1/costs/compare")
+async def post_cost_compare(body: RepairComparisonRequest):
+    """Compare Road A vs Road B repair sequences by indirect opportunity cost and marginal delay cost."""
+    try:
+        return await asyncio.to_thread(
+            costs.compare_repair_options,
+            journeys_a=body.journeys_a,
+            occupancy=body.occupancy,
+            seasonal_multiplier=body.seasonal_multiplier,
+            value_of_time_eur=body.value_of_time_eur,
+            daily_isolation_eur_per_person=body.daily_isolation_eur_per_person,
+            repair_days_a=body.repair_days_a,
+            repair_days_b=body.repair_days_b,
+            bypass_days_b=body.bypass_days_b,
+        )
     except ValueError as err:
         raise HTTPException(422, str(err))
 

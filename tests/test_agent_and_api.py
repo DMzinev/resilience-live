@@ -248,3 +248,25 @@ def test_v1_endpoints_and_timing(client):
     assert r_exp.status_code == 200
     assert r_exp.json()["narrative"]
     assert r_exp.json()["priority_actions"]
+
+
+def test_opportunity_cost_and_delay_comparison(client):
+    r = client.post("/v1/costs/compare", json={
+        "journeys_a": 2500,
+        "occupancy": 1.5,
+        "seasonal_multiplier": 1.0,
+        "value_of_time_eur": 12.5,
+        "daily_isolation_eur_per_person": 30.0,
+    })
+    assert r.status_code == 200
+    data = r.json()
+    assert len(data["options"]) == 4
+    opts = {o["option"]: o for o in data["options"]}
+    assert opts[1]["total_indirect_eur"] == 937200
+    assert opts[2]["total_indirect_eur"] == 1246050
+    assert opts[3]["total_indirect_eur"] == 567650
+    assert data["cost_of_delay"]["road_a_24h"]["eur_per_day"] == 88750
+    assert data["cost_of_delay"]["road_b_bypass_24h"]["eur_per_day"] == 17263
+
+    r_bad = client.post("/v1/costs/compare", json={"seasonal_multiplier": 10.0})
+    assert r_bad.status_code == 422
