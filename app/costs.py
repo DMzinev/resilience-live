@@ -528,11 +528,11 @@ _BYPASS_B_DETOUR_KM = 7.54
 _BYPASS_B_DAILY_VEHICLES = 1309.0
 _BASE_ISOLATED_POP_B = 2485
 _COMPARE_SETTLEMENTS = (
-    {"id": "ahtopol", "name": "Ahtopol", "pop": 1419, "base_min": 16.8, "bypass_min": 35.1},
-    {"id": "sinemorets", "name": "Sinemorets", "pop": 410, "base_min": 22.9, "bypass_min": 42.2},
-    {"id": "varvara", "name": "Varvara", "pop": 302, "base_min": 10.5, "bypass_min": 28.8},
-    {"id": "brodilovo", "name": "Brodilovo", "pop": 284, "base_min": 19.9, "bypass_min": 30.2},
-    {"id": "rezovo", "name": "Rezovo", "pop": 70, "base_min": 37.2, "bypass_min": 55.5},
+    {"id": "ahtopol", "name": "Ahtopol", "name_bg": "Ахтопол", "pop": 1419, "base_min": 16.8, "bypass_min": 35.1, "lat": 42.09959, "lon": 27.94341, "dir": "right"},
+    {"id": "sinemorets", "name": "Sinemorets", "name_bg": "Синеморец", "pop": 410, "base_min": 22.9, "bypass_min": 42.2, "lat": 42.06105, "lon": 27.97615, "dir": "right"},
+    {"id": "varvara", "name": "Varvara", "name_bg": "Варвара", "pop": 302, "base_min": 10.5, "bypass_min": 28.8, "lat": 42.12065, "lon": 27.90074, "dir": "left"},
+    {"id": "brodilovo", "name": "Brodilovo", "name_bg": "Бродилово", "pop": 284, "base_min": 19.9, "bypass_min": 30.2, "lat": 42.08820, "lon": 27.85703, "dir": "left"},
+    {"id": "rezovo", "name": "Rezovo", "name_bg": "Резово", "pop": 70, "base_min": 37.2, "bypass_min": 55.5, "lat": 41.98556, "lon": 28.02962, "dir": "left"},
 )
 
 
@@ -541,21 +541,26 @@ def _round_half_up(value: float) -> int:
 
 
 def _science_breakdown(
-    c1_eur: int,
-    iso_eur: int,
-    cut_days: float,
-    scaled_pop_b: int,
-    extra_veh_km: int,
-    voc_eur_per_km: float,
-    co2_g_per_km: float,
-    carbon_eur_per_tonne: float,
-    emergency_logistics_eur_per_person_day: float,
+    c1_eur: int | None,
+    iso_eur: int | None,
+    cut_days: float | None,
+    scaled_pop_b: int | None,
+    extra_veh_km: int | None,
+    voc_eur_per_km: float | None,
+    co2_g_per_km: float | None,
+    carbon_eur_per_tonne: float | None,
+    emergency_logistics_eur_per_person_day: float | None,
 ) -> dict[str, Any]:
-    fuel_voc_eur = _round_half_up(extra_veh_km * voc_eur_per_km)
-    co2_tonnes = round((extra_veh_km * co2_g_per_km) / 1_000_000.0, 2)
-    co2_eur = _round_half_up((extra_veh_km * co2_g_per_km / 1_000_000.0) * carbon_eur_per_tonne)
-    logistics_eur = _round_half_up(cut_days * scaled_pop_b * emergency_logistics_eur_per_person_day)
-    comp_eur = c1_eur + fuel_voc_eur + co2_eur + iso_eur + logistics_eur
+    fuel_voc_eur = _round_half_up(extra_veh_km * voc_eur_per_km) if (extra_veh_km is not None and voc_eur_per_km is not None) else None
+    co2_tonnes = round((extra_veh_km * co2_g_per_km) / 1_000_000.0, 2) if (extra_veh_km is not None and co2_g_per_km is not None) else None
+    co2_eur = _round_half_up((extra_veh_km * co2_g_per_km / 1_000_000.0) * carbon_eur_per_tonne) if (
+        extra_veh_km is not None and co2_g_per_km is not None and carbon_eur_per_tonne is not None
+    ) else None
+    logistics_eur = _round_half_up(cut_days * scaled_pop_b * emergency_logistics_eur_per_person_day) if (
+        cut_days is not None and scaled_pop_b is not None and emergency_logistics_eur_per_person_day is not None
+    ) else None
+    parts = (c1_eur, fuel_voc_eur, co2_eur, iso_eur, logistics_eur)
+    comp_eur = sum(parts) if all(v is not None for v in parts) else None
     return {
         "c1_time_eur": c1_eur,
         "astar_extra_vehicle_km": extra_veh_km,
@@ -569,51 +574,72 @@ def _science_breakdown(
 
 
 def _validate_compare_args(
-    journeys_a: float,
-    occupancy: float,
-    seasonal_multiplier: float,
-    value_of_time_eur: float,
-    daily_isolation_eur_per_person: float,
-    repair_days_a: float,
-    repair_days_b: float,
-    bypass_days_b: float,
-    voc_eur_per_km: float,
-    co2_g_per_km: float,
-    carbon_eur_per_tonne: float,
-    emergency_logistics_eur_per_person_day: float,
+    journeys_a: float | None,
+    occupancy: float | None,
+    seasonal_multiplier: float | None,
+    value_of_time_eur: float | None,
+    daily_isolation_eur_per_person: float | None,
+    repair_days_a: float | None,
+    repair_days_b: float | None,
+    bypass_days_b: float | None,
+    voc_eur_per_km: float | None,
+    co2_g_per_km: float | None,
+    carbon_eur_per_tonne: float | None,
+    emergency_logistics_eur_per_person_day: float | None,
 ) -> None:
-    _validate_evaluate_args(seasonal_multiplier, occupancy, journeys_a, repair_days_a * 24.0, value_of_time_eur, "user")
-    if not (0 <= daily_isolation_eur_per_person <= 500):
+    if seasonal_multiplier is not None and not (
+        assumptions.SEASONAL_MULTIPLIER_RANGE[0] <= seasonal_multiplier <= assumptions.SEASONAL_MULTIPLIER_RANGE[1]
+    ):
+        raise ValueError(
+            f"seasonal_multiplier must be between {assumptions.SEASONAL_MULTIPLIER_RANGE[0]} "
+            f"and {assumptions.SEASONAL_MULTIPLIER_RANGE[1]}"
+        )
+    if occupancy is not None and not (assumptions.OCCUPANCY_BOUNDS[0] <= occupancy <= assumptions.OCCUPANCY_BOUNDS[1]):
+        raise ValueError(f"occupancy must be between {assumptions.OCCUPANCY_BOUNDS[0]} and {assumptions.OCCUPANCY_BOUNDS[1]}")
+    if journeys_a is not None and not (0 <= journeys_a <= 200000):
+        raise ValueError("journeys_a must be between 0 and 200000")
+    if value_of_time_eur is not None and not (0 <= value_of_time_eur <= 200):
+        raise ValueError("value_of_time_eur must be between 0 and 200")
+    if daily_isolation_eur_per_person is not None and not (0 <= daily_isolation_eur_per_person <= 500):
         raise ValueError("daily_isolation_eur_per_person must be between 0 and 500")
-    if not (0 < repair_days_a <= 90) or not (0 < repair_days_b <= 90):
-        raise ValueError("repair_days_a and repair_days_b must be between 0 and 90")
-    if not (0 < bypass_days_b <= repair_days_b):
-        raise ValueError("bypass_days_b must be positive and not exceed repair_days_b")
-    if not (0 <= voc_eur_per_km <= 5.0) or not (0 <= co2_g_per_km <= 2000.0) or not (0 <= carbon_eur_per_tonne <= 1000.0):
-        raise ValueError("VOC, CO2 factor, or carbon price out of valid bounds")
-    if not (0 <= emergency_logistics_eur_per_person_day <= 200.0):
+    if repair_days_a is not None and not (0 < repair_days_a <= 90):
+        raise ValueError("repair_days_a must be between 0 and 90")
+    if repair_days_b is not None and not (0 < repair_days_b <= 90):
+        raise ValueError("repair_days_b must be between 0 and 90")
+    if bypass_days_b is not None:
+        max_byp = repair_days_b if repair_days_b is not None else 90.0
+        if not (0 < bypass_days_b <= max_byp):
+            raise ValueError("bypass_days_b must be positive and not exceed repair_days_b")
+    if voc_eur_per_km is not None and not (0 <= voc_eur_per_km <= 5.0):
+        raise ValueError("voc_eur_per_km must be between 0 and 5.0")
+    if co2_g_per_km is not None and not (0 <= co2_g_per_km <= 2000.0):
+        raise ValueError("co2_g_per_km must be between 0 and 2000.0")
+    if carbon_eur_per_tonne is not None and not (0 <= carbon_eur_per_tonne <= 1000.0):
+        raise ValueError("carbon_eur_per_tonne must be between 0 and 1000.0")
+    if emergency_logistics_eur_per_person_day is not None and not (0 <= emergency_logistics_eur_per_person_day <= 200.0):
         raise ValueError("emergency_logistics_eur_per_person_day must be between 0 and 200")
 
 
 def compare_repair_options(
-    journeys_a: float = 2500.0,
-    occupancy: float = assumptions.DEFAULT_OCCUPANCY,
-    seasonal_multiplier: float = assumptions.SEASONAL_MULTIPLIER_DEFAULT,
-    value_of_time_eur: float = assumptions.DEFAULT_VALUE_OF_TIME_EUR,
-    daily_isolation_eur_per_person: float = assumptions.DEFAULT_DAILY_ISOLATION_COST_EUR,
-    repair_days_a: float = 3.0,
-    repair_days_b: float = 6.0,
-    bypass_days_b: float = 1.0,
-    voc_eur_per_km: float = assumptions.DEFAULT_VEHICLE_OPERATING_COST_EUR_KM,
-    co2_g_per_km: float = assumptions.DEFAULT_CO2_G_PER_VEH_KM,
-    carbon_eur_per_tonne: float = assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE,
-    emergency_logistics_eur_per_person_day: float = assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY,
+    journeys_a: float | None = 2500.0,
+    occupancy: float | None = assumptions.DEFAULT_OCCUPANCY,
+    seasonal_multiplier: float | None = assumptions.SEASONAL_MULTIPLIER_DEFAULT,
+    value_of_time_eur: float | None = assumptions.DEFAULT_VALUE_OF_TIME_EUR,
+    daily_isolation_eur_per_person: float | None = assumptions.DEFAULT_DAILY_ISOLATION_COST_EUR,
+    repair_days_a: float | None = 3.0,
+    repair_days_b: float | None = 6.0,
+    bypass_days_b: float | None = 1.0,
+    voc_eur_per_km: float | None = assumptions.DEFAULT_VEHICLE_OPERATING_COST_EUR_KM,
+    co2_g_per_km: float | None = assumptions.DEFAULT_CO2_G_PER_VEH_KM,
+    carbon_eur_per_tonne: float | None = assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE,
+    emergency_logistics_eur_per_person_day: float | None = assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY,
 ) -> dict[str, Any]:
-    """Compare Road A vs Road B repair sequences with A* shortest-detour VOC/CO2 and relief logistics.
+    """Compare Road A vs Road B repair sequences with conditional objective ranking.
 
     Keeps active detour person-hours (C1) strictly separate from wall-clock isolation person-hours
-    (C3). Combines A* vehicle operating cost, CO2 shadow cost, travel time, local isolation disruption,
-    and EU civil-protection logistics into a science-based comprehensive indirect-cost ledger.
+    (C3). Ranks candidate repair options solely by the lowest `comprehensive_indirect_eur` under
+    the caller's stated assumptions, reports ties and missing inputs explicitly, and exposes the
+    frozen Tsarevo (X027/X045) case-study inputs.
     """
     _validate_compare_args(
         journeys_a, occupancy, seasonal_multiplier, value_of_time_eur,
@@ -621,187 +647,489 @@ def compare_repair_options(
         voc_eur_per_km, co2_g_per_km, carbon_eur_per_tonne, emergency_logistics_eur_per_person_day,
     )
 
-    horizon_days = repair_days_a + repair_days_b
-    scaled_pop_b = _round_half_up(_BASE_ISOLATED_POP_B * seasonal_multiplier)
+    required_map = {
+        "journeys_a": journeys_a,
+        "occupancy": occupancy,
+        "seasonal_multiplier": seasonal_multiplier,
+        "value_of_time_eur": value_of_time_eur,
+        "daily_isolation_eur_per_person": daily_isolation_eur_per_person,
+        "repair_days_a": repair_days_a,
+        "repair_days_b": repair_days_b,
+        "bypass_days_b": bypass_days_b,
+        "voc_eur_per_km": voc_eur_per_km,
+        "co2_g_per_km": co2_g_per_km,
+        "carbon_eur_per_tonne": carbon_eur_per_tonne,
+        "emergency_logistics_eur_per_person_day": emergency_logistics_eur_per_person_day,
+    }
+    missing_fields = [k for k, v in required_map.items() if v is None]
+    data_gaps: list[str] = []
+    if missing_fields:
+        data_gaps.append(
+            f"Missing required input(s) for conditional option comparison: {', '.join(missing_fields)}."
+        )
 
-    c1_a_ph_day = _round_half_up(journeys_a * occupancy * (_ROAD_A_DETOUR_MIN / 60.0))
-    c1_a_eur_day = _round_half_up(c1_a_ph_day * value_of_time_eur)
-    c3_b_ph_day = scaled_pop_b * 24
-    iso_b_eur_day = _round_half_up(scaled_pop_b * daily_isolation_eur_per_person)
-    c1_b_bypass_ph_day = _round_half_up(_BYPASS_B_BASE_PH_DAY * (journeys_a / 2500.0) * (occupancy / 1.5))
-    c1_b_bypass_eur_day = _round_half_up(c1_b_bypass_ph_day * value_of_time_eur)
-    veh_km_a_day = journeys_a * _ROAD_A_DETOUR_KM
-    veh_km_bypass_day = _BYPASS_B_DAILY_VEHICLES * (journeys_a / 2500.0) * _BYPASS_B_DETOUR_KM
+    horizon_days = (repair_days_a + repair_days_b) if (repair_days_a is not None and repair_days_b is not None) else None
+    scaled_pop_b = _round_half_up(_BASE_ISOLATED_POP_B * seasonal_multiplier) if seasonal_multiplier is not None else None
 
-    # Option 0: No action over horizon
-    opt0_c1_ph = _round_half_up(c1_a_ph_day * horizon_days)
-    opt0_c1_eur = _round_half_up(opt0_c1_ph * value_of_time_eur)
-    opt0_c3_ph = _round_half_up(c3_b_ph_day * horizon_days)
-    opt0_iso_eur = _round_half_up(iso_b_eur_day * horizon_days)
-    opt0_tot_eur = opt0_c1_eur + opt0_iso_eur
-    opt0_vkm = _round_half_up(veh_km_a_day * horizon_days)
+    c1_a_ph_day = (
+        _round_half_up(journeys_a * occupancy * (_ROAD_A_DETOUR_MIN / 60.0))
+        if (journeys_a is not None and occupancy is not None)
+        else None
+    )
+    c1_a_eur_day = _round_half_up(c1_a_ph_day * value_of_time_eur) if (c1_a_ph_day is not None and value_of_time_eur is not None) else None
+    c3_b_ph_day = (scaled_pop_b * 24) if scaled_pop_b is not None else None
+    iso_b_eur_day = _round_half_up(scaled_pop_b * daily_isolation_eur_per_person) if (
+        scaled_pop_b is not None and daily_isolation_eur_per_person is not None
+    ) else None
+    c1_b_bypass_ph_day = (
+        _round_half_up(_BYPASS_B_BASE_PH_DAY * (journeys_a / 2500.0) * (occupancy / 1.5))
+        if (journeys_a is not None and occupancy is not None)
+        else None
+    )
+    c1_b_bypass_eur_day = (
+        _round_half_up(c1_b_bypass_ph_day * value_of_time_eur)
+        if (c1_b_bypass_ph_day is not None and value_of_time_eur is not None)
+        else None
+    )
+    veh_km_a_day = (journeys_a * _ROAD_A_DETOUR_KM) if journeys_a is not None else None
+    veh_km_bypass_day = (_BYPASS_B_DAILY_VEHICLES * (journeys_a / 2500.0) * _BYPASS_B_DETOUR_KM) if journeys_a is not None else None
 
-    # Option 1: Repair Road A first, then Road B (Road B isolated the entire horizon)
-    opt1_c1_ph = _round_half_up(c1_a_ph_day * repair_days_a)
-    opt1_c1_eur = _round_half_up(opt1_c1_ph * value_of_time_eur)
-    opt1_c3_ph = _round_half_up(c3_b_ph_day * horizon_days)
-    opt1_iso_eur = _round_half_up(iso_b_eur_day * horizon_days)
-    opt1_tot_eur = opt1_c1_eur + opt1_iso_eur
-    opt1_vkm = _round_half_up(veh_km_a_day * repair_days_a)
+    def _calc(a_days: float | None, cut_days: float | None, byp_days: float | None) -> dict[str, Any]:
+        c1_ph = (
+            _round_half_up(c1_a_ph_day * a_days) + _round_half_up(c1_b_bypass_ph_day * byp_days)
+            if (c1_a_ph_day is not None and c1_b_bypass_ph_day is not None and a_days is not None and byp_days is not None)
+            else None
+        )
+        c1_eur = _round_half_up(c1_ph * value_of_time_eur) if (c1_ph is not None and value_of_time_eur is not None) else None
+        c3_ph = _round_half_up(c3_b_ph_day * cut_days) if (c3_b_ph_day is not None and cut_days is not None) else None
+        iso_eur = _round_half_up(iso_b_eur_day * cut_days) if (iso_b_eur_day is not None and cut_days is not None) else None
+        tot_eur = (c1_eur + iso_eur) if (c1_eur is not None and iso_eur is not None) else None
+        vkm = (
+            _round_half_up(veh_km_a_day * a_days) + _round_half_up(veh_km_bypass_day * byp_days)
+            if (veh_km_a_day is not None and veh_km_bypass_day is not None and a_days is not None and byp_days is not None)
+            else None
+        )
+        sb = _science_breakdown(
+            c1_eur, iso_eur, cut_days, scaled_pop_b, vkm,
+            voc_eur_per_km, co2_g_per_km, carbon_eur_per_tonne, emergency_logistics_eur_per_person_day,
+        )
+        return {"c1_ph": c1_ph, "c1_eur": c1_eur, "c3_ph": c3_ph, "iso_eur": iso_eur, "tot_eur": tot_eur, "vkm": vkm, "sb": sb}
 
-    # Option 2: Repair Road B first, then Road A (Road A closed for the entire horizon)
-    opt2_c1_ph = _round_half_up(c1_a_ph_day * horizon_days)
-    opt2_c1_eur = _round_half_up(opt2_c1_ph * value_of_time_eur)
-    opt2_c3_ph = _round_half_up(c3_b_ph_day * repair_days_b)
-    opt2_iso_eur = _round_half_up(iso_b_eur_day * repair_days_b)
-    opt2_tot_eur = opt2_c1_eur + opt2_iso_eur
-    opt2_vkm = _round_half_up(veh_km_a_day * horizon_days)
+    def _sub(a: int | float | None, b: int | float | None) -> int | float | None:
+        return (a - b) if (a is not None and b is not None) else None
 
-    # Option 3: Build temporary bypass B first, then repair Road A, then finish Road B
-    opt3_a_days = bypass_days_b + repair_days_a
-    opt3_bypass_days = horizon_days - bypass_days_b
-    opt3_c1_ph = _round_half_up(c1_a_ph_day * opt3_a_days) + _round_half_up(c1_b_bypass_ph_day * opt3_bypass_days)
-    opt3_c1_eur = _round_half_up(opt3_c1_ph * value_of_time_eur)
-    opt3_c3_ph = _round_half_up(c3_b_ph_day * bypass_days_b)
-    opt3_iso_eur = _round_half_up(iso_b_eur_day * bypass_days_b)
-    opt3_tot_eur = opt3_c1_eur + opt3_iso_eur
-    opt3_vkm = _round_half_up(veh_km_a_day * opt3_a_days) + _round_half_up(veh_km_bypass_day * opt3_bypass_days)
+    o0 = _calc(horizon_days, horizon_days, 0.0 if horizon_days is not None else None)
+    o1 = _calc(repair_days_a, horizon_days, 0.0 if repair_days_a is not None else None)
+    o2 = _calc(horizon_days, repair_days_b, 0.0 if horizon_days is not None else None)
+    opt3_a_days = (bypass_days_b + repair_days_a) if (bypass_days_b is not None and repair_days_a is not None) else None
+    opt3_bypass_days = (horizon_days - bypass_days_b) if (horizon_days is not None and bypass_days_b is not None) else None
+    o3 = _calc(opt3_a_days, bypass_days_b, opt3_bypass_days)
 
-    saved_iso_opt2 = opt0_c3_ph - opt2_c3_ph
-    saved_iso_opt3 = opt0_c3_ph - opt3_c3_ph
-    extra_iso_opt1_vs_opt2_eur = opt1_iso_eur - opt2_iso_eur
-    extra_detour_opt2_vs_opt1_eur = opt2_c1_eur - opt1_c1_eur
-    opt3_saved_vs_opt1 = opt1_tot_eur - opt3_tot_eur
-    opt3_saved_vs_opt2 = opt2_tot_eur - opt3_tot_eur
-
-    sb_args = (voc_eur_per_km, co2_g_per_km, carbon_eur_per_tonne, emergency_logistics_eur_per_person_day)
-    sb0 = _science_breakdown(opt0_c1_eur, opt0_iso_eur, horizon_days, scaled_pop_b, opt0_vkm, *sb_args)
-    sb1 = _science_breakdown(opt1_c1_eur, opt1_iso_eur, horizon_days, scaled_pop_b, opt1_vkm, *sb_args)
-    sb2 = _science_breakdown(opt2_c1_eur, opt2_iso_eur, repair_days_b, scaled_pop_b, opt2_vkm, *sb_args)
-    sb3 = _science_breakdown(opt3_c1_eur, opt3_iso_eur, bypass_days_b, scaled_pop_b, opt3_vkm, *sb_args)
+    saved_iso_opt2 = _sub(o0["c3_ph"], o2["c3_ph"])
+    saved_iso_opt3 = _sub(o0["c3_ph"], o3["c3_ph"])
+    extra_iso_opt1_vs_opt2_eur = _sub(o1["iso_eur"], o2["iso_eur"])
+    extra_detour_opt2_vs_opt1_eur = _sub(o2["c1_eur"], o1["c1_eur"])
+    extra_detour_opt2_vs_opt1_ph = _sub(o2["c1_ph"], o1["c1_ph"])
+    extra_iso_opt1_vs_opt2_ph = _sub(o1["c3_ph"], o2["c3_ph"])
+    opt3_saved_vs_opt1 = _sub(o1["tot_eur"], o3["tot_eur"])
+    opt3_saved_vs_opt2 = _sub(o2["tot_eur"], o3["tot_eur"])
+    comp_saved_3_v_1 = _sub(o1["sb"]["comprehensive_indirect_eur"], o3["sb"]["comprehensive_indirect_eur"])
+    comp_saved_3_v_2 = _sub(o2["sb"]["comprehensive_indirect_eur"], o3["sb"]["comprehensive_indirect_eur"])
+    sac_3_v_1_ph = _sub(o3["c1_ph"], o1["c1_ph"])
+    sac_3_v_1_eur = _sub(o3["c1_eur"], o1["c1_eur"])
+    co2_diff_2_v_3 = _sub(o2["sb"]["astar_co2_tonnes"], o3["sb"]["astar_co2_tonnes"])
+    pop_str = f"{scaled_pop_b:,}" if scaled_pop_b is not None else "unknown"
+    h_str = f"{horizon_days:g}" if horizon_days is not None else "?"
+    a_str = f"{repair_days_a:g}" if repair_days_a is not None else "?"
+    b_str = f"{repair_days_b:g}" if repair_days_b is not None else "?"
+    byp_str = f"{bypass_days_b:g}" if bypass_days_b is not None else "?"
 
     options = [
         {
             "option": 0,
             "code": "no_action",
-            "name": f"0. No action ({horizon_days:g} d)",
+            "name": f"0. No action ({h_str} d)",
+            "name_bg": f"0. Без действие ({h_str}д)",
             "hospital_cut_days": horizon_days,
+            "days_bg": f"{h_str} дни" if horizon_days is not None else "неизв.",
+            "days_en": f"{h_str} d" if horizon_days is not None else "Unknown",
             "road_a_closed_days": horizon_days,
             "bypass_b_active_days": 0.0,
-            "c1_detour_person_hours": opt0_c1_ph,
-            "c1_detour_eur": opt0_c1_eur,
-            "c3_isolation_person_hours": opt0_c3_ph,
-            "isolation_economic_eur": opt0_iso_eur,
-            "total_indirect_eur": opt0_tot_eur,
-            "science_indirect_breakdown": sb0,
+            "c1_detour_person_hours": o0["c1_ph"],
+            "c1_detour_eur": o0["c1_eur"],
+            "c3_isolation_person_hours": o0["c3_ph"],
+            "isolation_economic_eur": o0["iso_eur"],
+            "total_indirect_eur": o0["tot_eur"],
+            "science_indirect_breakdown": o0["sb"],
             "avoided_c3_person_hours": 0,
             "avoided_c3_pct": 0,
             "saved_vs_no_action_eur": 0,
             "opportunity_cost": {
                 "gained": "None (status quo baseline)",
+                "gained_bg": "Няма (пълно спиране на А и Б).",
                 "sacrificed": "Full horizon disruption on both corridors",
-                "eur_delta_vs_opt1": opt0_tot_eur - opt1_tot_eur,
+                "sacrificed_bg": "Максимални загуби по А и Б.",
+                "short_en": "Baseline risk",
+                "short_bg": "Базов риск",
+                "eur_delta_vs_opt1": _sub(o0["tot_eur"], o1["tot_eur"]),
             },
-            "verdict": "Critical",
         },
         {
             "option": 1,
             "code": "first_a",
-            "name": f"1. First A ({repair_days_a:g}d), then B ({repair_days_b:g}d)",
+            "name": f"1. First A ({a_str}d), then B ({b_str}d)",
+            "name_bg": f"1. Първо А ({a_str}д), после Б ({b_str}д)",
             "hospital_cut_days": horizon_days,
+            "days_bg": f"{h_str} дни" if horizon_days is not None else "неизв.",
+            "days_en": f"{h_str} d" if horizon_days is not None else "Unknown",
             "road_a_closed_days": repair_days_a,
             "bypass_b_active_days": 0.0,
-            "c1_detour_person_hours": opt1_c1_ph,
-            "c1_detour_eur": opt1_c1_eur,
-            "c3_isolation_person_hours": opt1_c3_ph,
-            "isolation_economic_eur": opt1_iso_eur,
-            "total_indirect_eur": opt1_tot_eur,
-            "science_indirect_breakdown": sb1,
+            "c1_detour_person_hours": o1["c1_ph"],
+            "c1_detour_eur": o1["c1_eur"],
+            "c3_isolation_person_hours": o1["c3_ph"],
+            "isolation_economic_eur": o1["iso_eur"],
+            "total_indirect_eur": o1["tot_eur"],
+            "science_indirect_breakdown": o1["sb"],
             "avoided_c3_person_hours": 0,
             "avoided_c3_pct": 0,
-            "saved_vs_no_action_eur": opt0_tot_eur - opt1_tot_eur,
+            "saved_vs_no_action_eur": _sub(o0["tot_eur"], o1["tot_eur"]),
             "opportunity_cost": {
                 "gained_on_a_days": repair_days_b,
-                "gained_detour_person_hours": opt2_c1_ph - opt1_c1_ph,
+                "gained_detour_person_hours": extra_detour_opt2_vs_opt1_ph,
                 "gained_detour_eur": extra_detour_opt2_vs_opt1_eur,
-                "sacrificed_on_b_days": horizon_days - repair_days_b,
-                "sacrificed_c3_person_hours": opt1_c3_ph - opt2_c3_ph,
+                "gained": (
+                    f"Saves {b_str}d Road A detours (-{extra_detour_opt2_vs_opt1_ph:,} p-h = -{extra_detour_opt2_vs_opt1_eur:,} EUR)."
+                    if extra_detour_opt2_vs_opt1_eur is not None else "Reopens Road A earlier (detour EUR unknown)."
+                ),
+                "gained_bg": (
+                    f"Пести {b_str} дни обходи по А (-{extra_detour_opt2_vs_opt1_ph:,} ч.ч. = -{extra_detour_opt2_vs_opt1_eur:,} €)."
+                    if extra_detour_opt2_vs_opt1_eur is not None else "Отваря Път А по-рано (обходи неизвестни)."
+                ),
+                "sacrificed_on_b_days": _sub(horizon_days, repair_days_b),
+                "sacrificed_c3_person_hours": extra_iso_opt1_vs_opt2_ph,
                 "sacrificed_isolation_eur": extra_iso_opt1_vs_opt2_eur,
-                "summary": f"+{repair_days_a:g}d extra isolation on Road B (+{extra_iso_opt1_vs_opt2_eur:,} EUR; +{opt1_c3_ph - opt2_c3_ph:,} hospital-cut p-h)",
+                "sacrificed": (
+                    f"Loses +{a_str}d isolation on B (+{extra_iso_opt1_vs_opt2_ph:,} hospital-cut p-h & +{extra_iso_opt1_vs_opt2_eur:,} EUR isolation cost)."
+                    if extra_iso_opt1_vs_opt2_eur is not None else "Road B remains isolated for the full horizon (isolation cost unknown)."
+                ),
+                "sacrificed_bg": (
+                    f"Губи +{a_str} дни пълна изолация по Б (+{extra_iso_opt1_vs_opt2_ph:,} ч.ч. без болница и +{extra_iso_opt1_vs_opt2_eur:,} €)."
+                    if extra_iso_opt1_vs_opt2_eur is not None else "Път Б остава отрязан за целия период (разходът е неизвестен)."
+                ),
+                "short_en": (
+                    f"+{a_str}d cut off (+{extra_iso_opt1_vs_opt2_eur / 1000:.1f}k EUR)"
+                    if extra_iso_opt1_vs_opt2_eur is not None else f"+{a_str}d cut off (unknown EUR)"
+                ),
+                "short_bg": (
+                    f"+{a_str}д изолация (+{extra_iso_opt1_vs_opt2_eur / 1000:.1f} хил. €)"
+                    if extra_iso_opt1_vs_opt2_eur is not None else f"+{a_str}д изолация (неизв. €)"
+                ),
+                "summary": (
+                    f"+{a_str}d extra isolation on Road B (+{extra_iso_opt1_vs_opt2_eur:,} EUR; +{extra_iso_opt1_vs_opt2_ph:,} hospital-cut p-h)"
+                    if extra_iso_opt1_vs_opt2_eur is not None else "Insufficient data for Road B isolation comparison"
+                ),
+                "banner_en": (
+                    f"<b>Option 1 (First A):</b> Conditional comprehensive cost "
+                    f"{o1['sb']['comprehensive_indirect_eur']:,} EUR; {pop_str} residents cut off {h_str}d."
+                    if o1["sb"]["comprehensive_indirect_eur"] is not None
+                    else f"<b>Option 1 (First A):</b> Insufficient data; {pop_str} residents cut off {h_str}d."
+                ),
+                "banner_bg": (
+                    f"<b>Вариант 1 (Първо А):</b> Моделиран пълен разход "
+                    f"{o1['sb']['comprehensive_indirect_eur']:,} €; {pop_str} жители без болница {h_str}д."
+                    if o1["sb"]["comprehensive_indirect_eur"] is not None
+                    else f"<b>Вариант 1 (Първо А):</b> Недостатъчни данни; {pop_str} жители без болница {h_str}д."
+                ),
             },
-            "verdict": f"{horizon_days:g}d cut off",
         },
         {
             "option": 2,
             "code": "first_b",
-            "name": f"2. First B ({repair_days_b:g}d), then A ({repair_days_a:g}d)",
+            "name": f"2. First B ({b_str}d), then A ({a_str}d)",
+            "name_bg": f"2. Първо Б ({b_str}д), после А ({a_str}д)",
             "hospital_cut_days": repair_days_b,
+            "days_bg": f"{b_str} дни" if repair_days_b is not None else "неизв.",
+            "days_en": f"{b_str} d" if repair_days_b is not None else "Unknown",
             "road_a_closed_days": horizon_days,
             "bypass_b_active_days": 0.0,
-            "c1_detour_person_hours": opt2_c1_ph,
-            "c1_detour_eur": opt2_c1_eur,
-            "c3_isolation_person_hours": opt2_c3_ph,
-            "isolation_economic_eur": opt2_iso_eur,
-            "total_indirect_eur": opt2_tot_eur,
-            "science_indirect_breakdown": sb2,
+            "c1_detour_person_hours": o2["c1_ph"],
+            "c1_detour_eur": o2["c1_eur"],
+            "c3_isolation_person_hours": o2["c3_ph"],
+            "isolation_economic_eur": o2["iso_eur"],
+            "total_indirect_eur": o2["tot_eur"],
+            "science_indirect_breakdown": o2["sb"],
             "avoided_c3_person_hours": saved_iso_opt2,
-            "avoided_c3_pct": _round_half_up((saved_iso_opt2 / opt0_c3_ph) * 100) if opt0_c3_ph else 0,
-            "saved_vs_no_action_eur": opt0_tot_eur - opt2_tot_eur,
+            "avoided_c3_pct": _round_half_up((saved_iso_opt2 / o0["c3_ph"]) * 100) if (saved_iso_opt2 is not None and o0["c3_ph"]) else None,
+            "saved_vs_no_action_eur": _sub(o0["tot_eur"], o2["tot_eur"]),
             "opportunity_cost": {
                 "gained_on_b_days": repair_days_a,
                 "gained_c3_person_hours": saved_iso_opt2,
                 "gained_isolation_eur": extra_iso_opt1_vs_opt2_eur,
+                "gained": (
+                    f"Cuts Road B isolation by {a_str} days (-{extra_iso_opt1_vs_opt2_ph:,} p-h, -{extra_iso_opt1_vs_opt2_eur:,} EUR)."
+                    if extra_iso_opt1_vs_opt2_eur is not None else "Cuts Road B isolation (cost unknown)."
+                ),
+                "gained_bg": (
+                    f"Съкращава изолацията по Б с {a_str} дни (-{extra_iso_opt1_vs_opt2_ph:,} ч.ч., -{extra_iso_opt1_vs_opt2_eur:,} €)."
+                    if extra_iso_opt1_vs_opt2_eur is not None else "Съкращава изолацията по Б (разходът е неизвестен)."
+                ),
                 "sacrificed_on_a_days": repair_days_b,
-                "sacrificed_detour_person_hours": opt2_c1_ph - opt1_c1_ph,
+                "sacrificed_detour_person_hours": extra_detour_opt2_vs_opt1_ph,
                 "sacrificed_detour_eur": extra_detour_opt2_vs_opt1_eur,
-                "summary": f"+{repair_days_b:g}d extra Road A detours (+{extra_detour_opt2_vs_opt1_eur:,} EUR; +{opt2_c1_ph - opt1_c1_ph:,} detour p-h)",
+                "sacrificed": (
+                    f"Loses +{b_str}d Road A detours (+{extra_detour_opt2_vs_opt1_ph:,} p-h = +{extra_detour_opt2_vs_opt1_eur:,} EUR), while B waits {b_str}d."
+                    if extra_detour_opt2_vs_opt1_eur is not None else f"Road A stays closed +{b_str}d (detour EUR unknown)."
+                ),
+                "sacrificed_bg": (
+                    f"Губи +{b_str} дни обходи по Път А (+{extra_detour_opt2_vs_opt1_ph:,} ч.ч. = +{extra_detour_opt2_vs_opt1_eur:,} €), докато Б чака {b_str} дни."
+                    if extra_detour_opt2_vs_opt1_eur is not None else f"Път А остава затворен +{b_str} дни (обходи неизвестни)."
+                ),
+                "short_en": (
+                    f"+{b_str}d detours (+{extra_detour_opt2_vs_opt1_eur / 1000:.1f}k EUR)"
+                    if extra_detour_opt2_vs_opt1_eur is not None else f"+{b_str}d detours (unknown EUR)"
+                ),
+                "short_bg": (
+                    f"+{b_str}д обходи (+{extra_detour_opt2_vs_opt1_eur / 1000:.1f} хил. €)"
+                    if extra_detour_opt2_vs_opt1_eur is not None else f"+{b_str}д обходи (неизв. €)"
+                ),
+                "summary": (
+                    f"+{b_str}d extra Road A detours (+{extra_detour_opt2_vs_opt1_eur:,} EUR; +{extra_detour_opt2_vs_opt1_ph:,} detour p-h)"
+                    if extra_detour_opt2_vs_opt1_eur is not None else "Insufficient data for Road A detour comparison"
+                ),
+                "banner_en": (
+                    f"<b>Option 2 (First B):</b> Conditional comprehensive cost "
+                    f"{o2['sb']['comprehensive_indirect_eur']:,} EUR; {pop_str} wait {b_str}d."
+                    if o2["sb"]["comprehensive_indirect_eur"] is not None
+                    else f"<b>Option 2 (First B):</b> Insufficient data; {pop_str} wait {b_str}d."
+                ),
+                "banner_bg": (
+                    f"<b>Вариант 2 (Първо Б):</b> Моделиран пълен разход "
+                    f"{o2['sb']['comprehensive_indirect_eur']:,} €; {pop_str} души чакат {b_str}д."
+                    if o2["sb"]["comprehensive_indirect_eur"] is not None
+                    else f"<b>Вариант 2 (Първо Б):</b> Недостатъчни данни; {pop_str} души чакат {b_str}д."
+                ),
             },
-            "verdict": f"{repair_days_b:g}d cut off",
         },
         {
             "option": 3,
             "code": "bypass_b_then_a",
-            "name": f"3. Bypass B ({bypass_days_b:g}d), then A ({repair_days_a:g}d)",
+            "name": f"3. Bypass B ({byp_str}d), then A ({a_str}d)",
+            "name_bg": f"3. Обход Б ({byp_str}д), после А ({a_str}д)",
             "hospital_cut_days": bypass_days_b,
+            "days_bg": f"{byp_str} ден" if bypass_days_b == 1 else (f"{byp_str} дни" if bypass_days_b is not None else "неизв."),
+            "days_en": f"{byp_str} d" if bypass_days_b is not None else "Unknown",
             "road_a_closed_days": opt3_a_days,
             "bypass_b_active_days": opt3_bypass_days,
-            "c1_detour_person_hours": opt3_c1_ph,
-            "c1_detour_eur": opt3_c1_eur,
-            "c3_isolation_person_hours": opt3_c3_ph,
-            "isolation_economic_eur": opt3_iso_eur,
-            "total_indirect_eur": opt3_tot_eur,
-            "science_indirect_breakdown": sb3,
+            "c1_detour_person_hours": o3["c1_ph"],
+            "c1_detour_eur": o3["c1_eur"],
+            "c3_isolation_person_hours": o3["c3_ph"],
+            "isolation_economic_eur": o3["iso_eur"],
+            "total_indirect_eur": o3["tot_eur"],
+            "science_indirect_breakdown": o3["sb"],
             "avoided_c3_person_hours": saved_iso_opt3,
-            "avoided_c3_pct": _round_half_up((saved_iso_opt3 / opt0_c3_ph) * 100) if opt0_c3_ph else 0,
-            "saved_vs_no_action_eur": opt0_tot_eur - opt3_tot_eur,
+            "avoided_c3_pct": _round_half_up((saved_iso_opt3 / o0["c3_ph"]) * 100) if (saved_iso_opt3 is not None and o0["c3_ph"]) else None,
+            "saved_vs_no_action_eur": _sub(o0["tot_eur"], o3["tot_eur"]),
             "saved_vs_opt1_eur": opt3_saved_vs_opt1,
             "saved_vs_opt2_eur": opt3_saved_vs_opt2,
-            "comprehensive_saved_vs_opt1_eur": sb1["comprehensive_indirect_eur"] - sb3["comprehensive_indirect_eur"],
-            "comprehensive_saved_vs_opt2_eur": sb2["comprehensive_indirect_eur"] - sb3["comprehensive_indirect_eur"],
-            "co2_saved_vs_opt2_tonnes": round(sb2["astar_co2_tonnes"] - sb3["astar_co2_tonnes"], 2),
+            "comprehensive_saved_vs_opt1_eur": comp_saved_3_v_1,
+            "comprehensive_saved_vs_opt2_eur": comp_saved_3_v_2,
+            "co2_saved_vs_opt2_tonnes": round(co2_diff_2_v_3, 2) if co2_diff_2_v_3 is not None else None,
             "opportunity_cost": {
                 "gained_vs_opt1_eur": opt3_saved_vs_opt1,
                 "gained_vs_opt2_eur": opt3_saved_vs_opt2,
                 "gained_c3_person_hours": saved_iso_opt3,
+                "gained": (
+                    f"Reduces Road B isolation by {(horizon_days - bypass_days_b):g}d (-{saved_iso_opt3:,} p-h); comprehensive diff vs Opt 1: {(-comp_saved_3_v_1):+,} EUR."
+                    if (comp_saved_3_v_1 is not None and saved_iso_opt3 is not None and horizon_days is not None and bypass_days_b is not None)
+                    else "Reduces Road B isolation duration via interim bypass (cost comparison incomplete)."
+                ),
+                "gained_bg": (
+                    f"Съкращава изолацията по Б с {(horizon_days - bypass_days_b):g}д (-{saved_iso_opt3:,} ч.ч.); разлика в пълния разход спрямо Вар. 1: {(-comp_saved_3_v_1):+,} €."
+                    if (comp_saved_3_v_1 is not None and saved_iso_opt3 is not None and horizon_days is not None and bypass_days_b is not None)
+                    else "Съкращава изолацията по Б чрез временен обход (непълни данни за разходите)."
+                ),
                 "sacrificed_on_a_days": bypass_days_b,
-                "sacrificed_detour_person_hours": opt3_c1_ph - opt1_c1_ph,
-                "sacrificed_detour_eur": opt3_c1_eur - opt1_c1_eur,
-                "summary": f"Saves {opt3_saved_vs_opt1:,} EUR (-{_round_half_up((opt3_saved_vs_opt1 / opt1_tot_eur) * 100) if opt1_tot_eur else 0}%) vs Opt 1; costs only +{bypass_days_b:g}d delay on A",
+                "sacrificed_detour_person_hours": sac_3_v_1_ph,
+                "sacrificed_detour_eur": sac_3_v_1_eur,
+                "sacrificed": (
+                    f"+{byp_str}d delay starting Road A (+{sac_3_v_1_ph:,} p-h across A and bypass B = +{sac_3_v_1_eur:,} EUR travel time)."
+                    if sac_3_v_1_eur is not None else f"+{byp_str}d delay starting Road A (detour cost unknown)."
+                ),
+                "sacrificed_bg": (
+                    f"+{byp_str} ден отложен старт по Път А (+{sac_3_v_1_ph:,} ч.ч. по А и обход Б = +{sac_3_v_1_eur:,} €)."
+                    if sac_3_v_1_eur is not None else f"+{byp_str} ден забавяне на Път А (разходът е неизвестен)."
+                ),
+                "short_en": (
+                    f"-89% iso; {(-comp_saved_3_v_1):+,} EUR vs Opt 1"
+                    if comp_saved_3_v_1 is not None else "Missing inputs"
+                ),
+                "short_bg": (
+                    f"-89% изол.; {(-comp_saved_3_v_1):+,} € спрямо Вар. 1"
+                    if comp_saved_3_v_1 is not None else "Недостатъчни данни"
+                ),
+                "summary": (
+                    f"Comprehensive delta vs Opt 1: {(-comp_saved_3_v_1):+,} EUR; +{byp_str}d delay on A"
+                    if comp_saved_3_v_1 is not None else f"Insufficient data; +{byp_str}d delay on A"
+                ),
+                "banner_en": (
+                    f"<b>Option 3 (Bypass B):</b> {pop_str} residents regain hospital access on Day {byp_str}; "
+                    f"conditional comprehensive cost {o3['sb']['comprehensive_indirect_eur']:,} EUR."
+                    if o3["sb"]["comprehensive_indirect_eur"] is not None
+                    else f"<b>Option 3 (Bypass B):</b> {pop_str} residents regain access on Day {byp_str}; insufficient data for EUR comparison."
+                ),
+                "banner_bg": (
+                    f"<b>Вариант 3 (Обход Б):</b> {pop_str} души имат достъп до болница от Ден {byp_str}; "
+                    f"моделиран пълен разход {o3['sb']['comprehensive_indirect_eur']:,} €."
+                    if o3["sb"]["comprehensive_indirect_eur"] is not None
+                    else f"<b>Вариант 3 (Обход Б):</b> {pop_str} души имат достъп от Ден {byp_str}; недостатъчни данни за € сравнение."
+                ),
             },
-            "verdict": "Recommended",
         },
     ]
+
+    objective = "lowest_comprehensive_indirect_eur"
+    tie_tolerance_eur = 1.0
+    candidates = [o for o in options if o["option"] in (1, 2, 3)]
+    cand_vals = {
+        o["code"]: o["science_indirect_breakdown"]["comprehensive_indirect_eur"]
+        for o in candidates
+    }
+    if any(v is None for v in cand_vals.values()):
+        comp_status = "insufficient_data"
+        lower_opt = None
+        lower_code = None
+        min_val = None
+        runner_diff = None
+        label_en = "Insufficient data for cost comparison under these assumptions"
+        label_bg = "Недостатъчни данни за сравнение на разходите при тези допускания"
+        diffs_by_code = {k: None for k in cand_vals}
+        for o in options:
+            o["is_lower_cost"] = False
+            o["difference_from_lowest_eur"] = None
+            if o["option"] == 0:
+                o["verdict_en"] = "No-action baseline"
+                o["verdict_bg"] = "База без действие"
+            else:
+                o["verdict_en"] = "Insufficient data"
+                o["verdict_bg"] = "Недостатъчни данни"
+            o["verdict"] = o["verdict_en"]
+    else:
+        sorted_vals = sorted(cand_vals.values())
+        min_val = sorted_vals[0]
+        winners = [o for o in candidates if abs(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] - min_val) <= tie_tolerance_eur]
+        diffs_by_code = {k: int(v - min_val) for k, v in cand_vals.items()}
+        runner_diff = int(sorted_vals[1] - min_val) if len(sorted_vals) > 1 else 0
+        if len(winners) > 1:
+            comp_status = "tie"
+            lower_opt = None
+            lower_code = None
+            label_en = "Tie: equal modelled cost under these assumptions"
+            label_bg = "Равенство: еднакъв моделиран разход при тези допускания"
+            for o in options:
+                o["is_lower_cost"] = False
+                if o["option"] == 0:
+                    o["difference_from_lowest_eur"] = None
+                    o["verdict_en"] = "No-action baseline"
+                    o["verdict_bg"] = "База без действие"
+                else:
+                    d_low = int(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] - min_val)
+                    o["difference_from_lowest_eur"] = d_low
+                    if d_low <= tie_tolerance_eur:
+                        o["verdict_en"] = "Tie under these assumptions"
+                        o["verdict_bg"] = "Равенство при тези допускания"
+                    else:
+                        o["verdict_en"] = f"+{d_low:,} EUR vs lowest under these assumptions"
+                        o["verdict_bg"] = f"+{d_low:,} € спрямо най-ниския при тези допускания"
+                o["verdict"] = o["verdict_en"]
+        else:
+            winner = winners[0]
+            comp_status = "conditional_comparison"
+            lower_opt = winner["option"]
+            lower_code = winner["code"]
+            label_en = "Lower modelled cost under these assumptions"
+            label_bg = "По-нисък моделиран разход при тези допускания"
+            for o in options:
+                if o["option"] == 0:
+                    o["is_lower_cost"] = False
+                    o["difference_from_lowest_eur"] = None
+                    o["verdict_en"] = "No-action baseline"
+                    o["verdict_bg"] = "База без действие"
+                elif o["option"] == lower_opt:
+                    o["is_lower_cost"] = True
+                    o["difference_from_lowest_eur"] = 0
+                    o["verdict_en"] = label_en
+                    o["verdict_bg"] = label_bg
+                else:
+                    o["is_lower_cost"] = False
+                    d_low = int(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] - min_val)
+                    o["difference_from_lowest_eur"] = d_low
+                    o["verdict_en"] = f"+{d_low:,} EUR vs lowest ({o['hospital_cut_days']:g}d cut off)"
+                    o["verdict_bg"] = f"+{d_low:,} € спрямо най-ниския ({o['hospital_cut_days']:g}д без болница)"
+                o["verdict"] = o["verdict_en"]
+
+    # Analytical break-even isolation rate between Opt 1 and Opt 3 (only if all non-isolation inputs exist)
+    switching_iso = None
+    if (
+        not missing_fields
+        and scaled_pop_b is not None
+        and scaled_pop_b > 0
+        and horizon_days is not None
+        and bypass_days_b is not None
+        and (horizon_days - bypass_days_b) > 0
+    ):
+        non_iso_1 = o1["sb"]["comprehensive_indirect_eur"] - o1["sb"]["isolation_gdp_eur"]
+        non_iso_3 = o3["sb"]["comprehensive_indirect_eur"] - o3["sb"]["isolation_gdp_eur"]
+        sw = (non_iso_3 - non_iso_1) / ((horizon_days - bypass_days_b) * scaled_pop_b)
+        if sw >= 0:
+            switching_iso = round(sw, 2)
 
     settlements = [
         {
             **s,
-            "scaled_pop": _round_half_up(s["pop"] * seasonal_multiplier),
-            "daily_isolation_eur": _round_half_up(s["pop"] * seasonal_multiplier * daily_isolation_eur_per_person),
+            "scaled_pop": _round_half_up(s["pop"] * seasonal_multiplier) if seasonal_multiplier is not None else None,
+            "daily_isolation_eur": (
+                _round_half_up(s["pop"] * seasonal_multiplier * daily_isolation_eur_per_person)
+                if (seasonal_multiplier is not None and daily_isolation_eur_per_person is not None)
+                else None
+            ),
         }
         for s in _COMPARE_SETTLEMENTS
     ]
 
     return {
+        "case_study": {
+            "id": "tsarevo_s1_x027_x045",
+            "name": "Tsarevo, X027 & X045",
+            "scope_note": "Case-study inputs frozen from burgas_south_rezovo and burgas_south_4x4_tracks graph runs; not dynamically recomputed for other regions.",
+            "frozen_inputs": {
+                "road_a_crossing": "X027",
+                "road_b_crossing": "X045",
+                "road_a_detour_min": _ROAD_A_DETOUR_MIN,
+                "road_a_detour_km": _ROAD_A_DETOUR_KM,
+                "bypass_b_base_person_hours_per_day": _BYPASS_B_BASE_PH_DAY,
+                "bypass_b_detour_min": 21.1,
+                "bypass_b_detour_km": _BYPASS_B_DETOUR_KM,
+                "bypass_b_reference_daily_vehicles": _BYPASS_B_DAILY_VEHICLES,
+                "base_isolated_population_b": _BASE_ISOLATED_POP_B,
+                "settlements": [dict(s) for s in _COMPARE_SETTLEMENTS],
+            },
+        },
+        "comparison": {
+            "objective": objective,
+            "status": comp_status,
+            "conditional": True,
+            "tie_tolerance_eur": tie_tolerance_eur,
+            "lower_cost_option": lower_opt,
+            "lower_cost_code": lower_code,
+            "lowest_comprehensive_indirect_eur": min_val,
+            "difference_vs_runner_up_eur": runner_diff,
+            "values_by_option": cand_vals,
+            "differences_from_lowest_eur": diffs_by_code,
+            "label_en": label_en,
+            "label_bg": label_bg,
+            "switching_isolation_eur_per_person_day_opt1_vs_opt3": switching_iso,
+        },
+        "data_gaps": data_gaps,
         "parameters": {
             "journeys_a": journeys_a,
             "occupancy": occupancy,
@@ -829,41 +1157,41 @@ def compare_repair_options(
         "cost_of_delay": {
             "road_a_24h": {
                 "detour_person_hours": c1_a_ph_day,
-                "extra_vehicle_km": _round_half_up(veh_km_a_day),
+                "extra_vehicle_km": _round_half_up(veh_km_a_day) if veh_km_a_day is not None else None,
                 "eur_per_day": c1_a_eur_day,
-                "eur_per_hour": _round_half_up(c1_a_eur_day / 24.0),
+                "eur_per_hour": _round_half_up(c1_a_eur_day / 24.0) if c1_a_eur_day is not None else None,
                 "people_isolated": 0,
             },
             "road_b_cut_24h": {
                 "isolation_person_hours": c3_b_ph_day,
                 "eur_per_day": iso_b_eur_day,
-                "eur_per_hour": _round_half_up(iso_b_eur_day / 24.0),
+                "eur_per_hour": _round_half_up(iso_b_eur_day / 24.0) if iso_b_eur_day is not None else None,
                 "people_isolated": scaled_pop_b,
             },
             "road_b_bypass_24h": {
                 "detour_person_hours": c1_b_bypass_ph_day,
-                "extra_vehicle_km": _round_half_up(veh_km_bypass_day),
+                "extra_vehicle_km": _round_half_up(veh_km_bypass_day) if veh_km_bypass_day is not None else None,
                 "eur_per_day": c1_b_bypass_eur_day,
-                "eur_per_hour": _round_half_up(c1_b_bypass_eur_day / 24.0),
+                "eur_per_hour": _round_half_up(c1_b_bypass_eur_day / 24.0) if c1_b_bypass_eur_day is not None else None,
                 "people_isolated": 0,
             },
         },
         "options": options,
         "settlements": settlements,
         "methodology_note": (
-            "Direct physical repair costs do not depend on repair sequence; optimal sequencing minimizes "
-            "indirect opportunity cost (active C1 detour hours * VOT + A* shortest-route fuel/VOC + excess CO2 "
-            "+ full-day settlement isolation loss + civil-protection relief logistics). "
+            "Conditional comparison under stated assumptions (direct physical repair costs excluded/invariant): "
+            "each option's comprehensive indirect loss combines active C1 detour hours * VOT + shortest-route fuel/VOC "
+            "+ excess CO2 + assumed settlement isolation cost + civil-protection relief logistics. "
             "C1 detour person-hours and C3 wall-clock isolation person-hours are never summed as raw hours."
         ),
         "assumptions": assumptions.assumptions_report({
-            "seasonal_multiplier": seasonal_multiplier,
-            "occupancy": occupancy,
-            "value_of_time": value_of_time_eur,
-            "daily_isolation_eur_per_person": daily_isolation_eur_per_person,
-            "voc_eur_per_km": voc_eur_per_km,
-            "co2_g_per_km": co2_g_per_km,
-            "carbon_eur_per_tonne": carbon_eur_per_tonne,
-            "emergency_logistics_eur_per_person_day": emergency_logistics_eur_per_person_day,
+            "seasonal_multiplier": seasonal_multiplier if seasonal_multiplier is not None else assumptions.SEASONAL_MULTIPLIER_DEFAULT,
+            "occupancy": occupancy if occupancy is not None else assumptions.DEFAULT_OCCUPANCY,
+            "value_of_time": value_of_time_eur if value_of_time_eur is not None else assumptions.DEFAULT_VALUE_OF_TIME_EUR,
+            "daily_isolation_eur_per_person": daily_isolation_eur_per_person if daily_isolation_eur_per_person is not None else assumptions.DEFAULT_DAILY_ISOLATION_COST_EUR,
+            "voc_eur_per_km": voc_eur_per_km if voc_eur_per_km is not None else assumptions.DEFAULT_VEHICLE_OPERATING_COST_EUR_KM,
+            "co2_g_per_km": co2_g_per_km if co2_g_per_km is not None else assumptions.DEFAULT_CO2_G_PER_VEH_KM,
+            "carbon_eur_per_tonne": carbon_eur_per_tonne if carbon_eur_per_tonne is not None else assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE,
+            "emergency_logistics_eur_per_person_day": emergency_logistics_eur_per_person_day if emergency_logistics_eur_per_person_day is not None else assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY,
         }),
     }

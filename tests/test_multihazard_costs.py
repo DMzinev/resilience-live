@@ -262,6 +262,50 @@ def test_opportunity_cost_and_delay_comparison():
     assert opts[3]["co2_saved_vs_opt2_tonnes"] == 212.47
 
 
+def test_t1_conditional_verdict_and_no_hardcoded_recommendation():
+    default = costs.compare_repair_options()
+    default_opts = {o["option"]: o for o in default["options"]}
+    assert default["case_study"]["id"] == "tsarevo_s1_x027_x045"
+    assert default["case_study"]["frozen_inputs"]["road_a_detour_min"] == 113.6
+    assert default["comparison"]["objective"] == "lowest_comprehensive_indirect_eur"
+    assert default["comparison"]["status"] == "conditional_comparison"
+    assert default["comparison"]["lower_cost_code"] == "bypass_b_then_a"
+    assert default["comparison"]["lower_cost_option"] == 3
+    assert default_opts[3]["is_lower_cost"] is True
+    assert "Lower modelled cost under these assumptions" in default_opts[3]["verdict_en"]
+    assert "Recommended" not in str(default)
+    sw = default["comparison"].get("switching_isolation_eur_per_person_day_opt1_vs_opt3")
+    assert sw is not None and 8.0 < sw < 9.5
+
+    iso0 = costs.compare_repair_options(daily_isolation_eur_per_person=0)
+    opts0 = {o["option"]: o for o in iso0["options"]}
+    assert iso0["comparison"]["status"] == "conditional_comparison"
+    assert iso0["comparison"]["lower_cost_code"] == "first_a"
+    assert iso0["comparison"]["lower_cost_option"] == 1
+    assert opts0[1]["is_lower_cost"] is True
+    assert opts0[3]["is_lower_cost"] is False
+    assert "Recommended" not in opts0[3]["verdict"]
+    assert opts0[1]["science_indirect_breakdown"]["comprehensive_indirect_eur"] < opts0[3]["science_indirect_breakdown"]["comprehensive_indirect_eur"]
+
+    tie = costs.compare_repair_options(journeys_a=0, daily_isolation_eur_per_person=0, emergency_logistics_eur_per_person_day=0)
+    assert tie["comparison"]["status"] == "tie"
+    assert tie["comparison"]["lower_cost_option"] is None
+    assert tie["comparison"]["lower_cost_code"] is None
+    assert all(not o["is_lower_cost"] for o in tie["options"])
+
+    missing = costs.compare_repair_options(journeys_a=None)
+    assert missing["comparison"]["status"] == "insufficient_data"
+    assert missing["comparison"]["lower_cost_option"] is None
+    assert missing["comparison"]["lower_cost_code"] is None
+    assert missing["data_gaps"]
+    assert missing["options"][3]["science_indirect_breakdown"]["comprehensive_indirect_eur"] is None
+
+    app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "Recommended" not in app_js
+    assert "Оптимален" not in app_js
+    assert "/v1/costs/compare" in app_js
+
+
 def test_astar_matches_dijkstra_and_reports_extra_km():
     n_rez = network.load_region("burgas_south_rezovo")
     n_4x4 = network.load_region("burgas_south_4x4_tracks")

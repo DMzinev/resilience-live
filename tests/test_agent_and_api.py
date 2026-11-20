@@ -281,3 +281,25 @@ def test_opportunity_cost_and_delay_comparison(client):
     eu = r_eu.json()
     assert any("Danube" in c["name"] for c in eu["corridors"])
     assert any("Galileo" in str(layer["systems"]) for layer in eu["architecture_layers"])
+
+
+def test_t1_compare_endpoint_conditional_verdict_and_missing_input(client):
+    r_iso0 = client.post("/v1/costs/compare", json={
+        "journeys_a": 2500,
+        "occupancy": 1.5,
+        "seasonal_multiplier": 1.0,
+        "value_of_time_eur": 12.5,
+        "daily_isolation_eur_per_person": 0.0,
+    })
+    assert r_iso0.status_code == 200
+    d0 = r_iso0.json()
+    assert d0["comparison"]["lower_cost_code"] == "first_a"
+    assert d0["comparison"]["lower_cost_option"] == 1
+    assert "Recommended" not in str(d0)
+
+    r_missing = client.post("/v1/costs/compare", json={"journeys_a": None})
+    assert r_missing.status_code == 200
+    dm = r_missing.json()
+    assert dm["comparison"]["status"] == "insufficient_data"
+    assert dm["comparison"]["lower_cost_option"] is None
+    assert dm["data_gaps"]

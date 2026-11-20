@@ -318,18 +318,18 @@ class CostScenario(BaseModel):
 
 
 class RepairComparisonRequest(BaseModel):
-    journeys_a: float = 2500.0
-    occupancy: float = assumptions.DEFAULT_OCCUPANCY
-    seasonal_multiplier: float = assumptions.SEASONAL_MULTIPLIER_DEFAULT
-    value_of_time_eur: float = assumptions.DEFAULT_VALUE_OF_TIME_EUR
-    daily_isolation_eur_per_person: float = assumptions.DEFAULT_DAILY_ISOLATION_COST_EUR
-    repair_days_a: float = 3.0
-    repair_days_b: float = 6.0
-    bypass_days_b: float = 1.0
-    voc_eur_per_km: float = assumptions.DEFAULT_VEHICLE_OPERATING_COST_EUR_KM
-    co2_g_per_km: float = assumptions.DEFAULT_CO2_G_PER_VEH_KM
-    carbon_eur_per_tonne: float = assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE
-    emergency_logistics_eur_per_person_day: float = assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY
+    journeys_a: Optional[float] = 2500.0
+    occupancy: Optional[float] = assumptions.DEFAULT_OCCUPANCY
+    seasonal_multiplier: Optional[float] = assumptions.SEASONAL_MULTIPLIER_DEFAULT
+    value_of_time_eur: Optional[float] = assumptions.DEFAULT_VALUE_OF_TIME_EUR
+    daily_isolation_eur_per_person: Optional[float] = assumptions.DEFAULT_DAILY_ISOLATION_COST_EUR
+    repair_days_a: Optional[float] = 3.0
+    repair_days_b: Optional[float] = 6.0
+    bypass_days_b: Optional[float] = 1.0
+    voc_eur_per_km: Optional[float] = assumptions.DEFAULT_VEHICLE_OPERATING_COST_EUR_KM
+    co2_g_per_km: Optional[float] = assumptions.DEFAULT_CO2_G_PER_VEH_KM
+    carbon_eur_per_tonne: Optional[float] = assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE
+    emergency_logistics_eur_per_person_day: Optional[float] = assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY
 
 
 def _map_crossings_by_way(base_net: network.Network, target_net: network.Network, crossing_ids: list[str]) -> list[str]:
