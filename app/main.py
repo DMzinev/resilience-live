@@ -598,7 +598,7 @@ async def post_cost_compare(request: Request, body: RepairComparisonRequest):
 
 @app.get("/v1/eu/space-resilience")
 async def get_eu_space_resilience(request: Request):
-    """European Space & Civil Resilience Frontier metadata (Copernicus EFAS/GFM, Galileo, A* economics)."""
+    """EU space prototype metadata (Copernicus feeds, mock Galileo EWSS CAP 1.2, routing, future design targets)."""
     return galileo.eu_space_resilience_frontier(request.app.state.net)
 
 

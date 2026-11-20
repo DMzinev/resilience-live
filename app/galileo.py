@@ -95,49 +95,76 @@ def mock_cap_alert(
 
 
 def eu_space_resilience_frontier(net=None) -> dict[str, Any]:
-    """Structured EU Space & Civil Resilience Frontier architecture (Copernicus + Galileo + A* Economics)."""
+    """Structured EU Space & Civil Resilience metadata (Copernicus + Galileo prototype + routing)."""
     region_crossings = len(net.data["crossings"]) if net is not None else 74
     region_places = len(net.data["places"]) if net is not None else 21
     return {
-        "mission": "European Space-Enabled Municipal & Civil Resilience Frontier",
+        "mission": "European Space-Enabled Municipal & Civil Resilience Prototype",
         "eu_frameworks": [
-            "Union Civil Protection Mechanism (UCPM) / ERCC",
+            "Union Civil Protection Mechanism (UCPM) / ERCC context",
             "Copernicus Emergency Management Service (CEMS) & EFAS / GFM",
-            "Galileo OSNMA & Emergency Warning Satellite Service (EWSS / CAP 1.2)",
-            "EU Directive 2022/2557 on the Resilience of Critical Entities (CER)",
+            "Galileo EWSS CAP 1.2 Mock Alert Channel Prototype (status=Test)",
         ],
         "architecture_layers": [
             {
                 "layer": "1. Space Earth Observation & Hydrological Early Watch",
                 "systems": ["Copernicus Sentinel-1 SAR (Global Flood Monitoring)", "EFAS / GloFAS Discharge Forecasts"],
                 "danube_and_national_scope": (
-                    "Early water-level anomaly screening along the Danube basin (Vidin, Lom, Oryahovo, Ruse, Silistra), "
-                    "Black Sea coastal flash-flood basins (Burgas/Tsarevo), and Balkan mountain valleys (Gabrovo/Yantra) "
-                    "so direct asset damage checks trigger pre-emptive indirect opportunity-cost modelling."
+                    "Flood/discharge screening along the Danube basin (Vidin, Lom, Oryahovo, Ruse, Silistra), "
+                    "Black Sea coastal flash-flood basins (Burgas/Tsarevo), and Balkan mountain valleys (Gabrovo/Yantra)."
                 ),
-                "honesty_boundary": "Satellite revisit & processing latency (hours) is reported separately from ms routing.",
+                "honesty_boundary": "Satellite revisit & processing latency (hours) is tracked separately from ms routing.",
             },
             {
-                "layer": "2. Galileo GNSS Positioning & Sovereign Warning Channel",
-                "systems": ["Galileo High Accuracy / OSNMA (design target)", "Galileo EWSS CAP 1.2 Alert Output"],
+                "layer": "2. Alert Output & Simulated Crew Trace Prototype",
+                "systems": [
+                    "Mock CAP 1.2 Alert Output Prototype (Galileo EWSS interface design)",
+                    "Simulated Field Crew Map Traces (standard/unauthenticated GNSS placeholder)",
+                ],
                 "operational_role": (
-                    "Links emergency engineer crew locations and temporary pontoon/bypass opening milestones "
-                    "to live rerouting graphs; emits mock CAP 1.2 alerts for cut-off settlements."
+                    "Demonstrates the alert output schema (CAP 1.2 status=Test XML) and map overlay pattern "
+                    "without claiming active Galileo service reception or responder authentication."
                 ),
-                "honesty_boundary": "EWSS & browser-side OSNMA verification remain design prototypes (/v1/galileo/cap/{crossing}).",
+                "honesty_boundary": (
+                    "Prototype only (/v1/galileo/cap/{crossing}); Galileo does not provide road or damage data, "
+                    "and browser geolocation does not verify GNSS constellation or authentication."
+                ),
             },
             {
-                "layer": "3. A* Shortest-Route & Indirect Opportunity-Cost Engine",
-                "systems": ["Admissible A* Haversine Router", "C1-C5 + VOC/CO2/Logistics Indirect Economics"],
+                "layer": "3. Shortest-Path Routing (A* / Dijkstra) & Conditional Indirect-Cost Engine",
+                "systems": ["Admissible A* / Dijkstra Shortest-Time Router", "C1-C5 + VOC/CO2/Logistics Indirect Cost Model"],
                 "active_pilot": {
                     "region": "burgas_south / gabrovo / emsr738",
                     "crossings_monitored": region_crossings,
                     "settlements_monitored": region_places,
-                    "optimal_sequence_rule": (
-                        "Option 3 (1-day temporary bypass on Road B followed by Road A repair) "
-                        "minimizes hospital isolation and total indirect economic loss."
+                    "routing_note": (
+                        "A* and Dijkstra compute identical shortest-path travel times; repair-sequence "
+                        "comparisons are conditional on stated assumptions via POST /v1/costs/compare."
                     ),
                 },
+            },
+        ],
+        "future_design_targets": [
+            {
+                "id": "galileo-has-osnma",
+                "name": "Galileo High Accuracy Service (HAS) & OSNMA Responder Authentication",
+                "status": "future_design_target",
+                "implemented": False,
+                "note": "Requires compatible OSNMA GNSS receivers for cryptographic position proof during field checks (Baseline Section 7).",
+            },
+            {
+                "id": "galileo-ewss-live",
+                "name": "Operational Galileo Emergency Warning Satellite Service (EWSS)",
+                "status": "future_design_target",
+                "implemented": False,
+                "note": "EWSS remains under EU preparation; currently only a non-operational mock CAP 1.2 XML prototype is generated.",
+            },
+            {
+                "id": "eu-cer-2022-2557",
+                "name": "EU Directive 2022/2557 (CER Directive) Critical Entity Resilience Reporting",
+                "status": "future_design_target",
+                "implemented": False,
+                "note": "Targeted regulatory alignment for municipal/national resilience reporting; not verified as compliant.",
             },
         ],
         "corridors": [
@@ -146,21 +173,21 @@ def eu_space_resilience_frontier(net=None) -> dict[str, Any]:
                 "name": "Danube Floodplain Early-Watch Corridor (Vidin–Ruse–Silistra)",
                 "space_feed": "EFAS / GloFAS river-level thresholds + Copernicus GFM",
                 "status": "early_watch_architecture",
-                "economic_focus": "Pre-disaster indirect diversion cost before ferry/bridge closure",
+                "economic_focus": "Pre-disaster indirect diversion screening before ferry/bridge closure",
             },
             {
                 "id": "EU-BG-BLACKSEA-S1",
                 "name": "South Black Sea Flash-Flood Corridor (Tsarevo: II-99 vs III-9901)",
-                "space_feed": "Copernicus Sentinel-1 + Meteoalarm + Galileo crew prototype",
-                "status": "active_pilot_calibrated",
-                "economic_focus": "A* detour (+106.3 km vs +7.54 km bypass) & repair-sequence optimization",
+                "space_feed": "Copernicus Sentinel-1 + Meteoalarm + simulated crew trace prototype",
+                "status": "active_pilot_case_study",
+                "economic_focus": "Shortest-path detour (+106.3 km vs +7.54 km bypass) conditional sequence ledger",
             },
             {
                 "id": "EU-BG-YANTRA-NACH",
                 "name": "Gabrovo / Yantra Repair-Order Model (187 Flooded Sections)",
                 "space_feed": "Copernicus Flood Mask + OSM Space Syntax NACH",
                 "status": "active_regional_model",
-                "economic_focus": "Greedy/exact weighted restoration P_s = (w1*dL + w2*dA + w3*NACH) / effort",
+                "economic_focus": "Greedy/weighted restoration priority P_s = (w1*dL + w2*dA + w3*NACH) / effort",
             },
         ],
     }

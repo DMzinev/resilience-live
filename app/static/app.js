@@ -915,19 +915,19 @@ function slide4SpreadsheetHtml() {
     </details>
 
     <details class="drawer" id="euSpaceDrawer" ${EU_SPACE_OPEN ? "open" : ""}>
-      <summary>${tr("Европейски космически щит: Copernicus + Galileo + маршрутизация", "EU Space & Civil Resilience: Copernicus + Galileo + Routing")} <span>▾</span></summary>
+      <summary>${tr("Космически прототип: Copernicus + макет Galileo + A* маршрутизация", "EU Space Prototype: Copernicus + Mock Galileo + A* Routing")} <span>▾</span></summary>
       <div class="eu-frontier-list">
         <div class="eu-frontier-item">
-          <b>1. Copernicus Sentinel-1 GFM & EFAS (${tr("Дунав, Черно море и Янтра / Габрово", "Danube, Black Sea & Yantra / Gabrovo")}):</b>
-          ${tr("Ранно следене по Дунав (Видин–Силистра), Черно море и Янтра/Габрово преди затваряне на мостове.", "Early floodplain thresholds along the Danube (Vidin–Silistra), Black Sea coast, and Yantra/Gabrovo basins before bridges fail.")}
+          <b>1. Copernicus &amp; GloFAS (${tr("Дунав, Черно море и Янтра / Габрово", "Danube, Black Sea & Yantra / Gabrovo")}):</b>
+          ${tr("Входящи сигнали от CEMS/GloFAS и сателитни полигони (времето за сателитна снимка се отчита отделно).", "Upstream CEMS/GloFAS signals and flood extent feeds (satellite acquisition latency tracked separately).")}
         </div>
         <div class="eu-frontier-item">
-          <b>2. Galileo GNSS OSNMA & EWSS (CAP 1.2):</b>
-          ${tr("Автентифицирана GNSS позиция на екипите и сателитни предупреждения до отрязани общини (UCPM / ERCC).", "Authenticated GNSS crew telemetry and sovereign EWSS CAP 1.2 municipal alerts (UCPM / ERCC).")}
+          <b>2. Galileo HAS/OSNMA &amp; EWSS (${tr("само прототип / бъдеща цел", "prototype / future design target")}):</b>
+          ${tr("В момента генерира само тестов макет на CAP 1.2 (status=Test) и симулирани следи; Galileo OSNMA/EWSS и Директива (ЕС) 2022/2557 са бъдещи проектни цели.", "Currently emits only mock CAP 1.2 (status=Test) and simulated map traces; Galileo HAS/OSNMA, live EWSS, and EU CER Directive 2022/2557 alignment are future design targets.")}
         </div>
         <div class="eu-frontier-item">
-          <b>3. ${tr("Най-кратък обход (A*) и условна оценка:", "Shortest-Path Routing (A*) & Conditional Cost Engine:")}</b>
-          ${tr("Оценява поредността на ремонта по обходи, гориво/VOC, CO₂, изолация и логистика при зададени допускания.", "Ranks repair sequencing under detour time, Fuel/VOC, CO₂, isolation & logistics under stated assumptions.")}
+          <b>3. ${tr("Най-кратък път (A* / Dijkstra) и условна оценка:", "Shortest-Path Routing (A* / Dijkstra) & Conditional Ledger:")}</b>
+          ${tr("A* е алгоритъм за най-кратък маршрут (еквивалентен на Dijkstra по време); икономическото сравнение зависи изцяло от зададените допускания.", "A* is a shortest-path routing algorithm (same travel times as Dijkstra); cost comparisons depend strictly on stated assumptions.")}
         </div>
       </div>
     </details>`;
