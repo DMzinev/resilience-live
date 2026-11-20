@@ -1,0 +1,240 @@
+# Independent Assessment: Execution vs. Technical Proposal
+
+Assessor role: independent code and concept reviewer. Date: 20 Nov 2026. Commit assessed: `be18f81`.
+
+## 0. Baseline and lineage
+
+| Version | Date | Location | Role in this assessment |
+|---|---|---|---|
+| Proposal v2 (EN) | 5 Nov 2026 | `colibri-main/resilience/PROPOSAL.md` (local) | Origin of pitch, F1–F4 fusion, "satellite flags, human confirms" |
+| Техническо предложение (BG) | 6 Nov 2026 | `Resilience Watch – техническо предложение.docx` (local) | Origin of GFM-first detection, `PH = V/24·k·Δt·h`, EU hosting (Frankfurt), GHSL |
+| **Technical Proposal (baseline)** | **14 Nov 2026** | [`technical-proposal-baseline.md`](technical-proposal-baseline.md) | **Scored baseline.** The code cites its sections (e.g. `app/costs.py:1`, `app/assumptions.py:22`) |
+
+The baseline was not in the repository before this assessment, so the "Technical Proposal Section x.y" references in the code could not be checked by readers. It is now committed unchanged.
+
+Method: read every module against the proposal, ran the test suite (`40 passed, 8 skipped`), and ran independent probes against the bundled `burgas_south` graph. Appendix B records the probe inputs and reproducibility limitations.
+
+---
+
+## 1. Score (withdrawn)
+
+**The 80/100 figure previously given here is withdrawn and should not be quoted.** The weights did not change the result (the weighted total, 79.75, is close to the unweighted mean), and several area scores were inflated: WP2 scored 80 while the headline C1 overstated X027 detour delay about 2.4× (7,100 vs 2,995 person-hours/day under the OD method); WP5 scored 90 with no live LLM call ever run; WP6 scored 70 while S1 still ignored the interim route through Tsarevo; WP7 scored 80 for a mock. The table below is kept as a list of gaps per area, without scores.
+
+| Area (proposal section) | Gaps and evidence |
+|---|---|
+| WP1 Hazard adapters (§5) | `HazardFootprint` matches §5.1 field for field; flood + fire (EMSR738) end-to-end; `no_overlap` and `unknown` honoured. Earthquake (stretch) only exists as a type and a buffer constant. |
+| WP2 Cost engine C1–C6 + Monte Carlo (§4.1, §4.2, §4.5) | All components and seeded P10/P50/P90. C1 uses one worst-case detour for all traffic, not the OD-class sum (§4.2). C1 and C3 are reported separately, unlike the proposed headline; see 3.1. |
+| WP3 Service tiers (§4.3) | 397 tiered OSM services, thresholds and weights in one registry, labelled non-empirical. |
+| WP4 Demand layer (§4.4) | Seasonal slider and road-class fallback done. NSI 2021 coverage is partial; README still says the Burgas census cross-check is pending. GHSL/WorldPop was an unverified upgrade candidate, not a core baseline requirement. |
+| WP5 AI analyst (§6) | Tool contract and validator go beyond §6.4 (word-numbers, dates, places, injection). Deterministic by default. Optional LLM is Gemini (non-EU processor, key in URL query). |
+| WP6 Backtest and validation (§9) | Three-bound S1, sourced 48 h / 528 h durations, EMSR738 reconciliation: strong. Missing: closed-edge precision/recall (Appendix A task 6), independent `networkx` recomputation (acceptance test 1), multi-assumption tornado (only traffic is varied). |
+| WP7 Galileo (§7) | Mock CAP 1.2, `status=Test`, OSNMA marked unverified. The new `/v1/eu/space-resilience` text leans toward the claims §7 warns against. |
+| Cross-cutting principles (§6.1, Appendix A rules 1–7) | Labels, assumption registry and attribution provide useful transparency. Hard-coded economics and unconditional recommendations weaken it; unserved trips are not fully represented (3.1–3.3). |
+
+Acceptance tests (§9.3): 1 is partial (no independent `networkx` check); existing tests exercise 2–5. This is not a full independent validation of all their possible inputs.
+
+---
+
+## 2. Change log against the baseline
+
+This is a feature-level snapshot at the assessed commit, not an exhaustive history of every commit. Subsequent changes need their own baseline reference, rationale and evidence.
+
+Legend: ✅ delivered as proposed · ➕ beyond proposal · ⚠️ deviation · ❌ not delivered
+
+| # | Proposal item | Status | What changed | Evidence |
+|---|---|---|---|---|
+| 1 | Stdlib Python server (§6.5, App. A) | ⚠️ | Replaced by FastAPI + SQLAlchemy + Postgres. Reasonable; makes the "minimal dependencies" rule moot. | `requirements.txt`, `docs/architecture.md` |
+| 2 | `HazardFootprint` interface (§5.1) | ✅ | Identical fields, plus `data_gaps`, `displaced_places`. | `app/hazard_adapters/base.py:42` |
+| 3 | Flood adapter refactor (§5.3) | ✅ | Closures + GeoJSON polygons, 300 m buffer (M3). | `app/hazard_adapters/flood.py` |
+| 4 | Fire adapter, EMSR738/740 choice (§5.4, D4) | ✅ | EMSR738 chosen; duration derived from CEMS acquisitions (24/72/192 h), not a placeholder. Network extended (`emsr738_yambol_burgas.json`). | `docs/backtest.md` §3 |
+| 5 | Earthquake adapter (§5.5, stretch) | ❌ | Only `HazardKind` literal and `EARTHQUAKE_BUFFER_M`. Acceptable as stretch. | `app/assumptions.py:54` |
+| 6 | C1–C6 + MC (§4) | ✅ / ⚠️ | Delivered; C1 aggregation is simplified, and C1 and C3 are reported separately rather than added as the baseline headline proposed (3.1). | `app/costs.py:342` |
+| 7 | Service tiers (§4.3) | ✅ | | `app/assumptions.py:11` |
+| 8 | Gridded population GHSL/WorldPop (§4.4, BG draft) | ❌ | Upgrade candidate not started; partial NSI 2021 fill. The 14 Nov baseline describes gridded population as optional and unverified. | `README.md` honesty rules |
+| 9 | Traffic counts (§4.4) | ⚠️ | Still user-entered / road-class default, as the proposal allowed. | `app/assumptions.py:80` |
+| 10 | Agent tools + validator (§6) | ✅ ➕ | Validator stronger than specified. | `app/agent/validator.py` |
+| 11 | LLM server-side, off by default (§6.5) | ✅ / ⚠️ | Provider is Gemini (US); API key sent as URL query parameter. | `app/agent/analyst.py:184` |
+| 12 | Backtest S1 + precision/recall + tornado (§9, App. A task 6) | ⚠️ | Three-bound S1 ➕; precision/recall and full tornado missing. | `scripts/backtest.py` |
+| 13 | Acceptance test 1 with `networkx` (§9.3) | ❌ | No independent graph library check. | `tests/` |
+| 14 | Galileo mock CAP (§7) | ✅ | | `app/galileo.py:44` |
+| 15 | "Do not say the app uses Galileo" (§7) | ⚠️ | `/v1/eu/space-resilience` lists "Galileo High Accuracy / OSNMA" and "A* economics aligned with CER Directive 2022/2557" as layers. Labelled design target, but reads as a capability. | `app/galileo.py:97` |
+| 16 | GFM as primary flood detector (BG draft §3–4) | ⚠️ | Dropped to an optional `FLOOD_EXTENT_URL`. Consistent with the EMSR693 lesson in baseline §2. | `app/sources/flood_extent.py:50` |
+| 17 | EU hosting, Frankfurt (BG draft §5) | ✅ / ⚠️ | Render Frankfurt. Render is a US-owned provider; free Postgres expires after 30 days. | `render.yaml:5` |
+| 18 | Gabrovo NACH / hybrid F repair order | ➕ | Not in proposal. Offline precomputed, cleanly isolated. Adds a second region and a second ranking method. | `docs/gabrovo-nach-repair.md` |
+| 19 | Road A vs B opportunity-cost ledger (VOC, CO₂, logistics) | ➕ ⚠️ | Not in proposal (§4.1 limits money to C6 = time × VOT). Hard-coded to one Tsarevo case. | `app/costs.py:524` |
+| 20 | A* routing | ➕ ⚠️ | Not in proposal. One measured detour matched Dijkstra and was slower; broader comparisons remain to be done (3.4). | `app/network.py:96` |
+| 21 | BG/EN UI, Operator Mode, security headers, rate limits | ➕ | Good engineering hygiene beyond scope. | `app/main.py:77` |
+
+---
+
+## 3. Findings: algorithms and economics
+
+### 3.1 C1 is a worst-detour proxy, not the §4.2 formula
+
+The proposal defines `C1 = Σ_k trips_k × occupancy × days × ΔT_k`. The code uses one value: the **worst** detour across closed edges, applied to **all** daily traffic (`app/costs.py:342`). In S1 that is 2,500 veh/day × 113.6 min (106 km) for every vehicle. Two problems:
+
+- The aggregate cannot distinguish unaffected local trips from trips that use a closed crossing.
+- Long detours can suppress trips, but the model has no observed demand response. The assumption that every vehicle takes the detour may overstate travel-time losses.
+
+**Refinement:** compute ΔT for defensible origin–destination classes and explicitly model or flag unserved demand. A maximum detour applied to all traffic is not a proven upper bound across multiple closures, truncated searches, and severed routes. Do not apply a "rule of a half" without a justified demand-response model and valuation.
+
+The original §4.1 proposed a headline adding C1 and C3 person-hours. The current implementation deliberately reports active travel time and wall-clock isolation separately; this is a material deviation and avoids presenting the two different exposures as one undifferentiated loss.
+
+**Counterexample to treating the proposed sequencing objective as total cost:** on `burgas_south`, 24 hours, 2,500 journeys/day, occupancy 1.5 and no Monte Carlo, X024 alone gives C1 = 1,894 person-hours and C3 = 0 people. Closing X024 and X055 together gives C1 = 0, `severed_no_detour`, and C3 = 0. C1 is zero because no alternate route is available, not because the blocked trips have no loss; C3 only measures isolation from the life-critical tier. The reported sequencing prototype assigns the combined state zero cost and therefore cannot be treated as a complete welfare-loss model.
+
+### 3.2 The Road A/B ledger is frozen, not modelled
+
+`compare_repair_options` uses literals: `_ROAD_A_DETOUR_MIN = 113.6`, `_ROAD_A_DETOUR_KM = 106.3`, `_BASE_ISOLATED_POP_B = 2485`, five settlement travel times (`app/costs.py:524-537`). The 113.6 min matches a graph run for `X027`, but these snapshots do not update when the network or closure set changes; the endpoint exposes a Tsarevo-specific comparison rather than a general regional model. This breaks baseline §6.1 ("all numbers from deterministic tools") in spirit.
+
+### 3.3 The headline verdict depends on one unverified number
+
+Probe of `compare_repair_options` with all other defaults fixed:
+
+| Assumption | Switching value | Below | Above |
+|---|---|---|---|
+| Isolation cost (€/person/day, team assumption, default 30) | **€8.6** | "Repair A first" wins | "Bypass B, then A" wins |
+| Daily traffic on Road A (default 2,500) | **5,800 veh/day** | "Bypass B, then A" wins | "Repair A first" wins |
+
+The thresholds are approximate scan results with all other defaults fixed, not universal break-even values.
+
+The API and UI also hard-code the bypass as "Recommended" (`app/costs.py:791`, `app/static/app.js:172-175`). With isolation valued at €0/person/day and the other defaults unchanged, the comprehensive ledger gives `first_a` €681,953 and `bypass_b_then_a` €852,142, yet the bypass remains labelled recommended. **Refinement:** use one explicitly identified objective to derive any conditional recommendation in both API and UI; handle ties and unknown inputs without inventing a winner, and show the assumptions and relevant switching values.
+
+### 3.4 A* is slower here, not faster
+
+In one `burgas_south` measurement for the `X027` detour, A* took 4.2 ms and explored 2,160 nodes (two directions, 1,854-node graph), vs 1.1 ms for single-source Dijkstra. Both produced the same result for this case; the timing does not establish a general performance or correctness guarantee. **Refinement:** benchmark alternatives on representative graphs and do not present "A*" as an economic feature.
+
+### 3.5 Other economics points
+
+- `isolation_gdp_eur` (`app/costs.py:565`) is a flat €/person/day assumption, not GDP. Rename, or derive from NSI regional GDP per capita with source.
+- Isolation € and emergency logistics € may double count if the isolation rate already includes relief costs. State the boundary.
+- Source parameters by country and appraisal purpose; verify the applicability of transport, carbon and value-of-time guidance before adopting a figure. Today these are generic constants.
+- Examine the joint seasonal assumptions for traffic and population and their effect on sensitivity results; independence alone does not establish the size or direction of the error.
+- Detour search silently stops after 40 edge pairs (`app/network.py:198`). Add a `data_gaps` entry when this happens.
+
+---
+
+## 4. Findings: secure, fast, EU-based data handling
+
+| # | Finding | Risk | Recommendation |
+|---|---|---|---|
+| S1 | Global auth-failure lockout (`_AUTH_GLOBAL_MAX_FAILS = 25`, `app/main.py:74`) | Sufficient failures across sources can lock **all** operators out for 60 s, including unaffected operators | Replace the global lockout with carefully scoped abuse controls; test valid access after unrelated failures and trust forwarded client addresses only from configured proxies |
+| S2 | One shared `OPERATOR_KEY` | No individual accountability for "confirmed closure" decisions | Per-operator identities (self-hosted Keycloak in the EU; EUDI Wallet later) |
+| S3 | No tamper evidence on the event log | An authority cannot independently verify after the fact who confirmed what, and when | Design an attributable audit trail with independently protected or anchored tamper evidence; a hash chain alone can be rewritten and does not establish identity or compliance |
+| S4 | `CostScenario.crossings` has no length limit (`app/main.py:309`); compute endpoints are unauthenticated and unrated | CPU exhaustion on a free instance | `max_length=20` as in `Scenario`; a simple per-IP token bucket on `/v1/costs/*` and `/v1/analyst/*` |
+| S5 | Gemini key in URL; optional non-EU provider (`app/agent/analyst.py:184`) | URLs may expose keys in logs; provider processing location and transfers require verification when enabled | Header-based auth; document provider, processing and transfer terms. Keep the LLM off by default |
+| S6 | Render Frankfurt + free Postgres that expires after 30 days | Residency, provider jurisdiction and data durability are distinct concerns; in-memory fallback is not durable | Verify the actual host, subprocessors, backups, processing locations and contractual terms before making sovereignty claims |
+| S7 | Operator reports and raw payloads may contain personal data | Privacy obligations depend on the data and deployment | Apply data minimisation and document retention, processors and assessment needs; `RAW_RETENTION_DAYS` covers raw payloads, not necessarily every record |
+
+The sequencing benchmarks below used Monte Carlo off on one development machine. They do not establish production latency, throughput, or capacity under concurrent requests.
+
+---
+
+## 5. Candidate: restoration sequencing
+
+### 5.1 What it is
+
+The proposal asks *"which crossing matters most to restore first"* (baseline §1, §6.2 `rank_crossings`, `compare`). Today the code has an impact ranking (`network.bridges`) and a hand-built two-road ledger; neither guarantees an optimal order for an arbitrary set of closures.
+
+The idea is to treat restoration as a scheduling problem and use dynamic programming over subsets of closed crossings. This is exact only for the specified model: one crew, fixed repair durations, one completed repair at a time, and a known, time-independent cost for each remaining closure set. It does not establish that the model captures all real-world costs.
+
+```
+Let S  = set of crossings still closed
+    c(S) = explicitly defined model cost per day while S is closed
+    p_j  = repair days for crossing j                (operator input or assumption)
+
+V(∅) = 0
+V(S) = min over j in S of [ c(S) · p_j + V(S \ {j}) ]
+```
+
+`V(S)` is the minimum modelled cost until every crossing is reopened under those assumptions. The arg-min chain is optimal for that objective only. Any non-repairable background closures must remain present, and missing costs must not be substituted with zero.
+
+### 5.2 Potential value and prerequisites
+
+1. **It can certify a small, well-defined model.** It needs 2ⁿ − 1 graph evaluations rather than examining all n! orderings, but remains exponential.
+2. **It can capture network interaction.** When two crossings on the same corridor are closed, repairing one may not restore access until the other is also repaired. A myopic marginal-benefit-per-day heuristic did poorly on some tested inputs.
+3. **Its objective is not yet a complete economic model.** The prototype combined C1 with an assumed €30 per isolated person per day and treated absent values as zero. In particular, it omits the loss of unserved trips in the X024/X055 example in 3.1. It must not be presented as a validated total loss or a real-world optimal recommendation.
+4. **It does not replace the Road A/B ledger as written.** The recurrence models completed repairs, not a temporary bypass, and omits the ledger's other cost categories. Those actions and valuations would need an explicitly specified model.
+
+### 5.3 Evidence from the prototype (bundled `burgas_south` graph)
+
+Setup: the top-n crossings from `network.bridges`, single-threaded, Monte Carlo off, 50 random repair-duration sets (1–30 days) per n. These are four nested crossing sets in one region, not 200 independently sampled hazard scenarios. The temporary prototype scripts were not committed; Appendix B records their inputs and method.
+
+**Exact DP scaling (measured):**
+
+| n closed crossings | Graph evaluations | Wall time | ms / evaluation |
+|---|---|---|---|
+| 6 | 63 | 0.8 s | 12.6 |
+| 8 | 255 | 3.6 s | 13.9 |
+| 10 | 1,023 | 17.7 s | 17.3 |
+| 12 | 4,095 | 75.8 s | 18.5 |
+| 14 | 16,383 | 301.6 s | 18.4 |
+
+Each extra crossing roughly doubles the cost, plus slightly slower evaluations as more edges close. Extrapolated: n = 16 ≈ 20 min, n = 20 ≈ 5 h. The DP matched brute force at n = 6.
+
+**Quality against the exact optimum (gap = extra cost-of-delay area; 50 duration sets per n):**
+
+| Method | n = 8 | n = 10 | n = 12 | n = 14 |
+|---|---|---|---|---|
+| Current impact ranking | worse in 18/50, max 9.5 % | 20/50, max 10.1 % | 16/50, max 10.4 % | 19/50, max 10.1 % |
+| Myopic marginal-benefit-per-day greedy | 49/50, max 42.9 % | 50/50, max 92.4 % | 50/50, max 94.8 % | 50/50, max 122 % |
+| Beam search (width 8) + swaps | 40/50, max 17.6 % | 50/50, max 34.1 % | 50/50, max 63.5 % | 50/50, max 85.2 % |
+| Rollout on impact ranking | 1/50, max 1.6 % | 1/50, max 1.3 % | 0/50 | 0/50 |
+| **Impact ranking + insertion local search** | **0/50** | **0/50** | **0/50** | **0/50** |
+
+**Observed heuristic cost (fresh cache, one duration set; no time budget):**
+
+| n | Impact + local search | Evaluations |
+|---|---|---|
+| 10 | 4.0 s | 91 |
+| 14 | 8.3 s | 183 |
+| 20 | 13.3 s | 397 |
+| 30 | 105.6 s | 4,997 |
+
+Interpretation:
+- These gaps are relative to the prototype's incomplete cost objective, not to measured real-world costs.
+- Insertion search matched the model optimum for these 200 duration sets, but this does not establish its accuracy for other closures, regions, or objectives.
+- Each heuristic timing is one run with a fresh cache, not a latency bound. The n = 30 run illustrates that local search itself can become expensive.
+
+### 5.4 Scope and performance constraints
+
+- Correct the objective and account for unserved or unknown demand before using the prototype to recommend an order. Its current output is research evidence only.
+- Reject unsupported multi-crew requests; the recurrence and the tested local search both assume one sequential crew.
+- Set explicit input, evaluation, time and concurrency budgets based on benchmarks on the intended host. The timings above do not prove a particular n will meet a response-time target.
+- A bounded cache must include the graph and data version, background closures, and all cost assumptions. Changing durations can reuse state costs only while those costs remain time-independent.
+- Do not prune supposedly independent crossing groups without proving cost separability and correct scheduling across groups.
+- Evaluating a fixed order under different inputs does not show whether the preferred order changes. To assess that, compare or re-optimise alternatives under each coherent assumption scenario.
+- Repeat experiments on different closure sets and at least one other region; retain reproducible scripts and report gaps against the exact model where feasible.
+
+### 5.5 Proposed addition to the technical proposal
+
+> **Potential future addition:** compare single-crew repair orders under an explicit, complete objective and stated assumptions. Label a fully enumerated answer "optimal for this model", and all bounded alternatives "heuristic"; do not claim a real-world optimum. This would be a separate feature until bypasses and the existing ledger's cost categories are explicitly supported.
+
+Before adoption, compare the DP with brute-force enumeration on small graphs; test unknown and severed routes, overlapping closures, ties, invalid durations and resource budgets; and benchmark diverse closure sets and regions against the current ranking. Verify sensitivity by comparing alternatives under changed assumptions.
+
+---
+
+## 6. Prioritised refinement plan
+
+| Priority | Item | Closes finding |
+|---|---|---|
+| 1 | Remove unconditional A/B recommendations; align API and UI with the stated objective and inputs | 3.3 |
+| 2 | Fix the global auth lockout and bound compute endpoints without removing abuse protection | S1, S4 |
+| 3 | Represent missing and unserved demand honestly; improve C1 using defensible OD data | 3.1 |
+| 4 | Backtest closed-edge precision/recall, independent routes, and multi-assumption sensitivity | WP6 gaps |
+| 5 | Document and verify hosting, subprocessors, retention and backups; move the LLM key out of the URL | S5–S7 |
+| 6 | Investigate restoration sequencing only after its objective and input coverage are sound | 3.1, §5 |
+| 7 | Design attributable, tamper-evident audit records and operator identities | S2, S3 |
+| 8 | Align space and routing claims with the proposal; improve population data coverage | Change log 15, 20; WP4 |
+
+## Appendix A. Test run
+
+`python -m pytest tests -q` → 40 passed, 8 skipped (commit `be18f81`).
+
+## Appendix B. Probes used
+
+The exploratory scripts were stored in the assessment session and are not part of this repository. The following descriptions record their inputs, not a committed reproducibility package. All probes import `app.network` and `app.costs` and use only bundled data:
+
+1. Routing: `net.detour_metrics(net.closed_edges(["X027"]))` vs `net.times([a], closed, reverse=False)` on `burgas_south`, timed with `time.perf_counter`.
+2. Switching values: scan `costs.compare_repair_options(daily_isolation_eur_per_person=x)` for x in 0–40 step 0.1, and `journeys_a` in 100–10,000 step 100; record where the lowest `comprehensive_indirect_eur` option changes.
+3. Sequencing: `c(S)` = `costs.evaluate(net, closed_edges=..., hours=24, journeys=2500, occupancy=1.5, draws=0)`, with C1 × €12.5/h + C3 people × €30/day; top crossings by `network.bridges` impact; DP as in §5.1 compared with brute-force permutations and the impact order.
+4. Scaling and heuristics: exact DP timed for n = 6, 8, 10, 12, 14 with a fresh cache. Heuristics were compared with the optimum on 50 seeded duration sets per n (`random.Random(1000 + n)`, 1–30 days): myopic greedy, beam width 8, rollout on the impact order, and the impact order with insertion first-improvement descent. Heuristic timings were taken with a fresh cache for n = 10, 14, 20, 30. The prototype used `(value or 0)` for some missing costs, which is not suitable for production decisions.
