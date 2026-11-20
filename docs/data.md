@@ -38,3 +38,9 @@
 - Copernicus EMS — © Европейски съюз;
 - JRC/EFAS European river flood hazard map RP100 — CC BY 4.0;
 - код — MIT.
+
+## Съхранение на живите записи и граници на проверка
+
+- В базата данни (`app/store.py`) `raw_payloads` съхранява сурови отговори от външни източници (`_clean_url` премахва query параметрите). Таблиците `operator_actions`, `events` и `incidents` съдържат операторски бележки (`note`), в които не бива да се въвеждат лични данни.
+- `RAW_RETENTION_DAYS` (по подразбиране `30` дни) премахва записи **само** от `raw_payloads` и **не** обхваща `operator_actions`, `events`, `incidents`, `source_state` или `kv`.
+- `render.yaml` посочва регион Франкфурт (`region: frankfurt`), но юрисдикцията на доставчика, подизпълнителите, резервните копия, трансферите и трайността на безплатния Postgres **не са проверени**; не се правят твърдения за суверенитет в ЕС или GDPR съответствие. Подробно в [operations.md](operations.md).

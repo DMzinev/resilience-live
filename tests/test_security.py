@@ -262,3 +262,25 @@ def test_t3_compute_endpoint_bounds_and_rate_limit(tmp_path, monkeypatch):
         assert client.post("/v1/costs/compare", json={}).status_code == 429
         assert client.post("/v1/costs/scenario", json={"crossings": ["X045"]}).status_code == 429
         assert client.post("/v1/analyst/explain", json={"crossings": ["X045"]}).status_code == 429
+
+
+def test_t9_hosting_and_data_handling_documentation():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    ops = (ROOT / "docs" / "operations.md").read_text(encoding="utf-8")
+    data_doc = (ROOT / "docs" / "data.md").read_text(encoding="utf-8")
+
+    for doc in (readme, ops):
+        low = doc.lower()
+        assert "frankfurt" in low
+        assert "raw_retention_days" in low
+        assert "raw_payloads" in low
+        assert "operator_actions" in low
+
+    r_low = readme.lower()
+    assert "not verified" in r_low
+    assert "does not establish eu data sovereignty" in r_low or "no gdpr compliance" in r_low
+    assert "subprocessors" in r_low
+    assert "expires 30 days" in r_low or "expires after 30 days" in r_low
+
+    assert "raw_retention_days" in data_doc.lower()
+    assert "не е проверено" in ops.lower() or "не са проверени" in ops.lower()

@@ -97,3 +97,13 @@ Without `DATABASE_URL`, the service uses SQLite (`live.db`).
 4. **Keep-alive:** The service pings `RENDER_EXTERNAL_URL/v1/health` every 10 minutes, and [.github/workflows/keepalive.yml](.github/workflows/keepalive.yml) pings `${{ vars.PUBLIC_URL }}/v1/health` every 14 minutes when repository variable `PUBLIC_URL` is set.
 
 Render's free Postgres expires 30 days after it is created. If the database is unavailable, the service keeps running in memory.
+
+## Hosting, Data Handling, Retention, and Verification Boundaries
+
+- **Verified in repository config:** `render.yaml` configures `region: frankfurt` for both the web service and the managed PostgreSQL database; the optional external Gemini explainer in `app/agent/analyst.py` is disabled by default (`ANALYST_LLM_ENABLED=0`).
+- **Not verified (do not assume sovereignty or compliance):** provider corporate jurisdiction, subprocessors, backup storage locations, cross-border transfers, and data durability are not verified in this repository. Setting `region: frankfurt` in `render.yaml` **does not establish EU data sovereignty or GDPR compliance**; free Render PostgreSQL expires 30 days after creation and the app falls back to non-durable in-memory state. No compliance or sovereignty claims are made.
+- **Records that may contain personal data:**
+  - `operator_actions`, `events`, and `incidents.evidence` store free-text operator `note` inputs and upstream feed descriptions.
+  - `raw_payloads` stores fetched upstream feed bodies (exposed via unauthenticated `GET /v1/raw`), with URL query parameters stripped by `_clean_url`.
+  - Transient in-memory rate-limit maps (`auth_failures`, `auth_lockouts`, `compute_requests`) hold client IP addresses for up to the lockout/rate-limit window.
+- **What `RAW_RETENTION_DAYS` does and does not cover:** `RAW_RETENTION_DAYS` (default `30`, enforced by `Store.prune()`) deletes aged rows **only** from `raw_payloads`. It does **not** delete or anonymise records in `operator_actions`, `events`, `incidents`, `source_state`, or `kv`.
