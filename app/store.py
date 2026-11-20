@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 from datetime import timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -77,6 +78,7 @@ class Store:
         self.engine = create_async_engine(self.url, **args)
         self.ok = False
         self.error = None
+        self._last_retry = 0.0
         self._hashes = {}
         self._kv = {}
 
@@ -91,7 +93,17 @@ class Store:
             self.ok, self.error = True, None
         except Exception as e:  # keep serving from memory
             self.ok, self.error = False, f"{type(e).__name__}: {str(e)[:160]}"
+            self._last_retry = time.monotonic()
             log.error("database unavailable: %s", self.error)
+
+    async def reconnect(self, min_interval_s: float = 0.0) -> bool:
+        if self.ok:
+            return True
+        if min_interval_s > 0 and (time.monotonic() - self._last_retry) < min_interval_s:
+            return False
+        self._last_retry = time.monotonic()
+        await self.start()
+        return self.ok
 
     async def close(self):
         await self.engine.dispose()
@@ -103,8 +115,10 @@ class Store:
             async with self.engine.begin() as conn:
                 return await fn(conn)
         except Exception as e:
+            self.ok = False
+            self._last_retry = time.monotonic()
             self.error = f"{type(e).__name__}: {str(e)[:160]}"
-            log.error("database write failed: %s", self.error)
+            log.error("database operation failed: %s", self.error)
             return None
 
     async def save_raw(self, source, url, text):
@@ -112,13 +126,15 @@ class Store:
         digest = hashlib.sha256(normalise(text).encode("utf-8")).hexdigest()
         if self._hashes.get(clean_url) == digest:
             return False
+        limit = max(1, int(getattr(config, "MAX_RAW_BODY_CHARS", 2 * 1024 * 1024)))
+        body = text if len(text) <= limit else text[:limit] + "\n...[truncated]"
 
         async def go(conn):
             last = (await conn.execute(select(raw_payloads.c.sha256).where(raw_payloads.c.url == clean_url)
                                        .order_by(raw_payloads.c.id.desc()).limit(1))).scalar()
             if last != digest:
                 await conn.execute(insert(raw_payloads).values(source=source, url=clean_url, sha256=digest,
-                                                               fetched_at=iso(now()), body=text))
+                                                               fetched_at=iso(now()), body=body))
             return last != digest
         stored = await self._run(go)
         self._hashes[clean_url] = digest
@@ -138,8 +154,16 @@ class Store:
         return await self._run(go) or []
 
     async def prune(self):
-        cutoff = iso(now() - timedelta(days=config.RAW_RETENTION_DAYS))
-        await self._run(lambda conn: conn.execute(delete(raw_payloads).where(raw_payloads.c.fetched_at < cutoff)))
+        t = now()
+        raw_cutoff = iso(t - timedelta(days=config.RAW_RETENTION_DAYS))
+        audit_cutoff = iso(t - timedelta(days=max(config.RAW_RETENTION_DAYS, 30)))
+
+        async def go(conn):
+            await conn.execute(delete(raw_payloads).where(raw_payloads.c.fetched_at < raw_cutoff))
+            await conn.execute(delete(events).where(events.c.at < audit_cutoff))
+            await conn.execute(delete(incidents).where(incidents.c.closed_at.isnot(None), incidents.c.closed_at < audit_cutoff))
+
+        await self._run(go)
 
     async def save_source(self, source, signals, health):
         values = {"signals": json.dumps(signals, ensure_ascii=False), "health": json.dumps(health), "updated_at": iso(now())}
@@ -160,10 +184,10 @@ class Store:
         row = dict(row, params=json.dumps(row.get("params") or {}), created_at=iso(now()))
         await self._run(lambda conn: conn.execute(insert(operator_actions).values(**row)))
 
-    async def load_actions(self):
+    async def load_actions(self, limit: int = 5000):
         async def go(conn):
-            rows = (await conn.execute(select(operator_actions).order_by(operator_actions.c.id))).mappings()
-            return [dict(r, params=json.loads(r["params"] or "{}")) for r in rows]
+            rows = (await conn.execute(select(operator_actions).order_by(operator_actions.c.id.desc()).limit(limit))).mappings()
+            return [dict(r, params=json.loads(r["params"] or "{}")) for r in reversed(list(rows))]
         return await self._run(go) or []
 
     async def save_incident(self, item):

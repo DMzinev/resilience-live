@@ -7,7 +7,7 @@ import logging
 import math
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -69,7 +69,7 @@ def _network_payload(net):
 app = FastAPI(title="Resilience Watch Live API", version="0.1.0", lifespan=lifespan,
               description="Real-time indirect-cost model for infrastructure failure (Burgas south pilot). "
                           "Every number is labelled Observed, Modelled or Assumed.")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"],
+app.add_middleware(CORSMiddleware, allow_origins=config.ALLOWED_ORIGINS, allow_methods=["GET", "POST"],
                    allow_headers=["Content-Type", "X-Operator-Key"])
 
 _AUTH_WINDOW_S = 60.0
@@ -297,9 +297,16 @@ async def get_raw(request: Request, payload_id: int):
     if not row:
         raise HTTPException(404, "No stored payload with this id.")
     media = "application/xml" if row["body"].lstrip().startswith("<") else "application/json"
-    return Response(row["body"], media_type=media, headers={"X-Source": row["source"].encode("ascii", "ignore").decode(),
-                                                            "X-Fetched-At": row["fetched_at"],
-                                                            "X-Url": _clean_url(row["url"])})
+    return Response(
+        row["body"],
+        media_type=media,
+        headers={
+            "Content-Security-Policy": "default-src 'none'; sandbox; frame-ancestors 'none'",
+            "X-Source": row["source"].encode("ascii", "ignore").decode(),
+            "X-Fetched-At": row["fetched_at"],
+            "X-Url": _clean_url(row["url"]),
+        },
+    )
 
 
 @app.get("/v1/stream")
@@ -311,13 +318,14 @@ async def stream(request: Request):
     async def gen():
         try:
             yield "retry: 5000\n\n"
-            yield f"event: situation\ndata: {json.dumps(e.snapshot, ensure_ascii=False, default=str)}\n\n"
+            initial = e.snapshot_json or json.dumps(e.snapshot, ensure_ascii=False, default=str)
+            yield f"event: situation\ndata: {initial}\n\n"
             while True:
                 if await request.is_disconnected():
                     break
                 try:
-                    event, data = await asyncio.wait_for(queue.get(), HEARTBEAT_S)
-                    yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+                    event, data_json = await asyncio.wait_for(queue.get(), HEARTBEAT_S)
+                    yield f"event: {event}\ndata: {data_json}\n\n"
                 except asyncio.TimeoutError:
                     yield f": heartbeat {int(time.time())}\n\n"
         finally:
@@ -473,8 +481,17 @@ def _build_map_overlay(base_net: network.Network, net: network.Network, fp, res:
     }
 
 
-_COST_SCENARIO_CACHE: dict[tuple, dict] = {}
+_MAX_COST_SCENARIO_CACHE = 64
+_COST_SCENARIO_CACHE: OrderedDict[tuple, dict] = OrderedDict()
 _COST_SCENARIO_LOCK = threading.Lock()
+
+
+def _cache_scenario_result(cache_key: tuple, res: dict) -> None:
+    if cache_key in _COST_SCENARIO_CACHE:
+        _COST_SCENARIO_CACHE.move_to_end(cache_key)
+    _COST_SCENARIO_CACHE[cache_key] = res
+    while len(_COST_SCENARIO_CACHE) > _MAX_COST_SCENARIO_CACHE:
+        _COST_SCENARIO_CACHE.popitem(last=False)
 
 
 def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: str, crossings: list[str] | None,
@@ -516,6 +533,8 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
     )
     with _COST_SCENARIO_LOCK:
         cached = _COST_SCENARIO_CACHE.get(cache_key)
+        if cached is not None:
+            _COST_SCENARIO_CACHE.move_to_end(cache_key)
     if cached is not None:
         return dict(cached)
 
@@ -529,9 +548,7 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
     )
     res["map_overlay"] = _build_map_overlay(base_net, net, fp, res, body.crossings)
     with _COST_SCENARIO_LOCK:
-        if len(_COST_SCENARIO_CACHE) >= 32:
-            _COST_SCENARIO_CACHE.clear()
-        _COST_SCENARIO_CACHE[cache_key] = res
+        _cache_scenario_result(cache_key, res)
     return dict(res)
 
 

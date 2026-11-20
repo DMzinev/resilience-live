@@ -2,6 +2,7 @@
 
 Rivers are masked as permanent water, so a crossing matches when flooding is within 300 m (M3) -> inundation.
 """
+import asyncio
 import hashlib
 import json
 
@@ -20,16 +21,28 @@ class NotConfigured(Exception):
 
 
 def signals_from(geojson, net, source, ref, now):
+    features = geojson.get("features") if isinstance(geojson, dict) and "features" in geojson else [geojson]
+    features = features or []
+    max_features = max(1, int(getattr(config, "MAX_GEOJSON_FEATURES", 5000)))
+    max_vertices = max(3, int(getattr(config, "MAX_GEOJSON_VERTICES", 200000)))
+    if len(features) > max_features:
+        raise feeds.FeedError(f"GeoJSON exceeds max {max_features} features ({len(features)} received)")
     rings = []
-    for f in geojson.get("features") or [geojson]:
-        g = f.get("geometry") or f
+    vertex_count = 0
+    for f in features:
+        g = (f or {}).get("geometry") or f or {}
         if g.get("type") == "Polygon":
             polys = [g["coordinates"]]
         elif g.get("type") == "MultiPolygon":
             polys = g.get("coordinates") or []
         else:
             polys = []
-        rings += [[(y, x) for x, y, *_ in poly[0]] for poly in polys if poly and len(poly[0]) >= 3]
+        for poly in polys:
+            if poly and len(poly[0]) >= 3:
+                vertex_count += len(poly[0])
+                if vertex_count > max_vertices:
+                    raise feeds.FeedError(f"GeoJSON exceeds max {max_vertices} vertices")
+                rings.append([(y, x) for x, y, *_ in poly[0]])
     hit = []
     for cid, c in net.crossings.items():
         near = [r for r in rings if inside(c["lat"], c["lon"], r)
@@ -49,5 +62,7 @@ async def poll(http, net, now, ctx):
     if not config.FLOOD_EXTENT_URL:
         raise NotConfigured("Set FLOOD_EXTENT_URL to a GFM or CEMS flood-extent GeoJSON (GFM needs a free account).")
     text = await feeds.get(http, config.FLOOD_EXTENT_URL)
-    return signals_from(json.loads(text), net, config.FLOOD_EXTENT_SOURCE, config.FLOOD_EXTENT_URL, now), \
-        [(config.FLOOD_EXTENT_URL, text)], []
+    signals = await asyncio.to_thread(
+        lambda: signals_from(json.loads(text), net, config.FLOOD_EXTENT_SOURCE, config.FLOOD_EXTENT_URL, now)
+    )
+    return signals, [(config.FLOOD_EXTENT_URL, text)], []

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -295,6 +296,51 @@ def _polyline_near_shapes(
     return any(distance_m(plat, plon, poly_pts) <= tol for plat, plon in cand_pts)
 
 
+_CELL_DEG = 0.02
+
+
+def _grid_span(box: tuple[float, float, float, float]) -> tuple[int, int, int, int]:
+    s, w, n, e = box
+    return (
+        math.floor(s / _CELL_DEG),
+        math.floor(n / _CELL_DEG),
+        math.floor(w / _CELL_DEG),
+        math.floor(e / _CELL_DEG),
+    )
+
+
+def _index_boxes(boxes: list[tuple[tuple[float, float, float, float], Any]]) -> tuple[dict[tuple[int, int], list[int]], list[Any]]:
+    grid: dict[tuple[int, int], list[int]] = defaultdict(list)
+    large: list[Any] = []
+    for idx, item in enumerate(boxes):
+        r0, r1, c0, c1 = _grid_span(item[0])
+        if (r1 - r0 + 1) * (c1 - c0 + 1) > 100:
+            large.append(item)
+            continue
+        for r in range(r0, r1 + 1):
+            for c in range(c0, c1 + 1):
+                grid[(r, c)].append(idx)
+    return grid, large
+
+
+def _query_boxes(
+    box: tuple[float, float, float, float],
+    boxes: list[tuple[tuple[float, float, float, float], Any]],
+    grid: dict[tuple[int, int], list[int]],
+    large: list[Any],
+) -> list[Any]:
+    r0, r1, c0, c1 = _grid_span(box)
+    seen: set[int] = set()
+    out: list[Any] = list(large)
+    for r in range(r0, r1 + 1):
+        for c in range(c0, c1 + 1):
+            for idx in grid.get((r, c), ()):
+                if idx not in seen:
+                    seen.add(idx)
+                    out.append(boxes[idx])
+    return out
+
+
 def match_network_to_geometry(
     net,
     geojson: dict[str, Any] | None,
@@ -313,6 +359,19 @@ def match_network_to_geometry(
 
     ring_boxes = [(_padded_box(r), r) for r in rings]
     line_boxes = [(_padded_box(l), l) for l in lines]
+    point_boxes = [((lat - _pad_deg(buffer_m, lat)[0], lon - _pad_deg(buffer_m, lat)[1],
+                     lat + _pad_deg(buffer_m, lat)[0], lon + _pad_deg(buffer_m, lat)[1]), (lat, lon))
+                   for lat, lon in points]
+    ring_grid, ring_large = _index_boxes(ring_boxes)
+    line_grid, line_large = _index_boxes(line_boxes)
+    pt_grid, pt_large = _index_boxes(point_boxes)
+
+    def _cands_for_box(qbox: tuple[float, float, float, float]):
+        return (
+            _query_boxes(qbox, ring_boxes, ring_grid, ring_large),
+            _query_boxes(qbox, line_boxes, line_grid, line_large),
+            [p for _pb, p in _query_boxes(qbox, point_boxes, pt_grid, pt_large)],
+        )
 
     edge_to_crossing: dict[int, str] = {}
     for cid, c in net.crossings.items():
@@ -328,7 +387,9 @@ def match_network_to_geometry(
         else:
             a, b = net.nodes[edge["a"]], net.nodes[edge["b"]]
             pts = [(float(a[0]), float(a[1])), (float(b[0]), float(b[1]))]
-        if _polyline_near_shapes(pts, ring_boxes, line_boxes, points, buffer_m):
+        ebox = _ring_bbox(pts, 0.0, 0.0)
+        c_rings, c_lines, c_pts = _cands_for_box(ebox)
+        if _polyline_near_shapes(pts, c_rings, c_lines, c_pts, buffer_m):
             cid = edge_to_crossing.get(ei)
             if cid:
                 affected_crossings_set.add(cid)
@@ -343,7 +404,9 @@ def match_network_to_geometry(
     for cid, c in net.crossings.items():
         if cid in affected_crossings_set:
             continue
-        if _point_near_shapes(float(c["lat"]), float(c["lon"]), ring_boxes, line_boxes, points, buffer_m):
+        clat, clon = float(c["lat"]), float(c["lon"])
+        c_rings, c_lines, c_pts = _cands_for_box((clat, clon, clat, clon))
+        if _point_near_shapes(clat, clon, c_rings, c_lines, c_pts, buffer_m):
             affected_crossings_set.add(cid)
             existing = {ref.edge_index for ref in closed_edges}
             for ei in c.get("edges") or []:
@@ -361,13 +424,17 @@ def match_network_to_geometry(
     ]
     closed_facilities: list[dict[str, Any]] = []
     for fac in facilities:
-        if _point_near_shapes(float(fac["lat"]), float(fac["lon"]), ring_boxes, line_boxes, points, buffer_m):
+        flat, flon = float(fac["lat"]), float(fac["lon"])
+        c_rings, c_lines, c_pts = _cands_for_box((flat, flon, flat, flon))
+        if _point_near_shapes(flat, flon, c_rings, c_lines, c_pts, buffer_m):
             closed_facilities.append(dict(fac))
 
     # Displaced settlements
     displaced_places: list[dict[str, Any]] = []
     for place in net.data.get("places", []):
-        if _point_near_shapes(float(place["lat"]), float(place["lon"]), ring_boxes, line_boxes, points, buffer_m):
+        plat, plon = float(place["lat"]), float(place["lon"])
+        c_rings, c_lines, c_pts = _cands_for_box((plat, plon, plat, plon))
+        if _point_near_shapes(plat, plon, c_rings, c_lines, c_pts, buffer_m):
             displaced_places.append(dict(place))
 
     return closed_edges, sorted(affected_crossings_set), closed_facilities, displaced_places

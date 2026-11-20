@@ -5,8 +5,9 @@ Record locations are points; the hazard is only in Bulgarian free text, so a wor
 damage from planned works (assumption F6).
 """
 import re
-from datetime import timedelta, timezone
 import xml.etree.ElementTree as ET
+import xml.parsers.expat as expat
+from datetime import timedelta, timezone
 
 from .. import http as feeds
 from ..geo import distance_m, iso, parse_time
@@ -46,8 +47,24 @@ def bbox(net, pad=0.05):
     return min(lats) - pad, min(lons) - pad, max(lats) + pad, max(lons) + pad
 
 
+def _safe_xml_fromstring(data: bytes) -> ET.Element:
+    """Reject DTD and entity declarations (billion-laughs / XXE) before ElementTree parse."""
+    guard = expat.ParserCreate()
+
+    def _reject(*_args):
+        raise ET.ParseError("DTD and entity declarations are disallowed in XML feeds")
+
+    guard.StartDoctypeDeclHandler = _reject
+    guard.EntityDeclHandler = _reject
+    try:
+        guard.Parse(data, True)
+    except expat.ExpatError as exc:
+        raise ET.ParseError(str(exc)) from exc
+    return ET.fromstring(data)
+
+
 def records(text, category, net, now, ref):
-    root = ET.fromstring(re.sub(r'encoding="[^"]+"', "", text, count=1).encode("utf-8"))
+    root = _safe_xml_fromstring(re.sub(r'encoding="[^"]+"', "", text, count=1).encode("utf-8"))
     south, west, north, east = bbox(net)
     out = []
     for rec in root.iter(NS + "situationRecord"):

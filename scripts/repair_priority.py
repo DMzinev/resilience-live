@@ -37,7 +37,7 @@ import os
 import sys
 import time
 from datetime import datetime, timezone
-from multiprocessing import get_context
+from multiprocessing import get_all_start_methods, get_context
 from pathlib import Path
 from typing import Any
 
@@ -385,7 +385,7 @@ def greedy(obj: Objective, units: dict[str, dict[str, Any]], mean_cost: float, m
     eff = {k: effort(u, mean_cost, mean_time) for k, u in units.items()}
     seq: list[dict[str, Any]] = []
     workers = workers or min(os.cpu_count() or 1, 16)
-    pool = get_context("fork").Pool(workers) if workers > 1 else None      # fork: workers inherit _OBJ
+    pool = get_context("fork").Pool(workers) if (workers > 1 and "fork" in get_all_start_methods()) else None      # fork: workers inherit _OBJ
     try:
         while state:
             h_cur = obj.harm(state)

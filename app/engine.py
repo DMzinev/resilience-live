@@ -80,7 +80,7 @@ class Engine:
         self.lock = asyncio.Lock()
         self.act_lock = asyncio.Lock()
         self.poll_locks = {m.NAME: asyncio.Lock() for m in self.sources}
-        self.snapshot, self.version, self._digest = None, 0, None
+        self.snapshot, self.snapshot_json, self.version, self._digest = None, None, 0, None
         self.started_at = iso(now())
         self.tasks = []
 
@@ -139,6 +139,8 @@ class Engine:
     async def _ticker(self):
         while True:
             await asyncio.sleep(60)
+            if not self.store.ok:
+                await self.store.reconnect(min_interval_s=60.0)
             await self.recompute("tick")
 
     async def _keepalive(self, client):
@@ -291,7 +293,7 @@ class Engine:
                "to_status": new, "rule": rule, "by": by, "note": item["name"]}
         self.events.append(row)
         await self.store.add_event(row)
-        self.bus.publish("event", row)
+        self.bus.publish("event", json.dumps(row, ensure_ascii=False, default=str))
 
     # ------------------------------------------------------------ snapshot
     def _sources_view(self, t):
@@ -327,5 +329,6 @@ class Engine:
         snap["version"] = self.version
         changed = self.snapshot is None or self.snapshot["version"] != self.version
         self.snapshot = snap
+        self.snapshot_json = json.dumps(snap, ensure_ascii=False, default=str)
         if changed:
-            self.bus.publish("situation", snap)
+            self.bus.publish("situation", self.snapshot_json)
