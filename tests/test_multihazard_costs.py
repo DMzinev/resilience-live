@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from app import assumptions, costs, network
 from app.hazard_adapters import fire, flood
 from app.hazard_adapters.base import match_network_to_geometry
@@ -370,6 +372,98 @@ def test_t6_isolation_cost_renamed_and_boundary_documented():
     assert "isolation_cost_eur_assumed" in cost_doc
     assert "emergency_logistics_eur" in cost_doc
     assert "не произтича от БВП" in cost_doc or "not derived from GDP" in cost_doc
+
+
+def _nx_digraph(net, closed_edges: frozenset[int]):
+    nx = pytest.importorskip("networkx")
+    g = nx.DiGraph()
+    for i in range(len(net.nodes)):
+        g.add_node(i)
+    for ei, e in enumerate(net.edges):
+        if ei in closed_edges:
+            continue
+        w = e["min"]
+        a, b = e["a"], e["b"]
+        if not g.has_edge(a, b) or w < g[a][b]["min"]:
+            g.add_edge(a, b, min=w)
+        if not e["oneway"]:
+            if not g.has_edge(b, a) or w < g[b][a]["min"]:
+                g.add_edge(b, a, min=w)
+    return g
+
+
+def test_t8_networkx_independent_recompute_and_multi_assumption_backtest():
+    import sys
+
+    nx = pytest.importorskip("networkx")
+    net = network.load()
+    hosp_nodes = sorted({f["node"] for f in net.data["services"] if f["tier"] == "life_critical"})
+
+    # 1. Acceptance test 1: networkx independent recomputation of hospital times & detours
+    base_times = net.times(hosp_nodes, frozenset())
+    g_base = _nx_digraph(net, frozenset())
+    nx_base = nx.multi_source_dijkstra_path_length(g_base.reverse(copy=False), hosp_nodes, weight="min")
+    for p in net.data["places"]:
+        nd = p["node"]
+        if nd in base_times:
+            assert abs(nx_base[nd] - base_times[nd]) < 1e-9
+        else:
+            assert nd not in nx_base
+
+    for crossings in (["X027"], ["X045"], ["X024"], ["X045", "X027"]):
+        closed = net.closed_edges(crossings)
+        scen_times = net.times(hosp_nodes, closed)
+        g_scen = _nx_digraph(net, closed)
+        nx_scen = nx.multi_source_dijkstra_path_length(g_scen.reverse(copy=False), hosp_nodes, weight="min")
+        for p in net.data["places"]:
+            nd = p["node"]
+            if nd in scen_times:
+                assert abs(nx_scen[nd] - scen_times[nd]) < 1e-9
+            else:
+                assert nd not in nx_scen
+
+        # Compare detour calculations against networkx shortest_path_length
+        dm = net.detour_metrics(closed)
+        worst = None
+        for ei in sorted(closed):
+            e = net.edges[ei]
+            dirs = [(e["a"], e["b"])] + ([] if e["oneway"] else [(e["b"], e["a"])])
+            edge_worst = 0.0
+            for a, b in dirs:
+                try:
+                    t = nx.shortest_path_length(g_scen, a, b, weight="min")
+                    edge_worst = max(edge_worst, max(0.0, t - e["min"]))
+                except nx.NetworkXNoPath:
+                    edge_worst = None
+                    break
+            if edge_worst is not None:
+                worst = edge_worst if worst is None else max(worst, edge_worst)
+        assert dm["max_detour_min"] == (round(worst, 1) if worst is not None else None)
+        if len(crossings) == 1:
+            assert net.detour(crossings[0], closed) == dm["max_detour_min"]
+
+    # 2. Backtest validation & multi-assumption sensitivity
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import backtest as bt
+
+    val = bt.compute_backtest_validation()
+    assert val["s1_closed_edge_validation"]["precision"] == 1.0
+    assert val["s1_closed_edge_validation"]["recall"] == 0.5
+    assert "missing_datex_r01_full_closure_archive" in val["s1_closed_edge_validation"]["data_gaps"]
+    assert val["s2_emsr738_validation"]["precision"] is None
+    assert "ground_truth_closures_unavailable_for_emsr738" in val["s2_emsr738_validation"]["data_gaps"]
+
+    sens_dims = {row["parameter"] for row in val["multi_assumption_sensitivity"]["compare_one_at_a_time"]}
+    assert {"journeys_a", "occupancy", "daily_isolation_eur_per_person", "value_of_time_eur"} <= sens_dims
+    scen_dims = {row["parameter"] for row in val["multi_assumption_sensitivity"]["scenario_one_at_a_time"]}
+    assert {"journeys", "occupancy", "seasonal_multiplier"} <= scen_dims
+
+    req_dev = (ROOT / "requirements-dev.txt").read_text(encoding="utf-8")
+    req_prod = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+    assert "networkx" in req_dev.lower()
+    assert "networkx" not in req_prod.lower()
 
 
 def test_astar_matches_dijkstra_and_reports_extra_km():

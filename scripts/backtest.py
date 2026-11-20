@@ -46,6 +46,95 @@ def _trace_tier1(net: network.Network, place_name: str, closed: frozenset[int]) 
     return None, None
 
 
+def compute_backtest_validation() -> dict:
+    """Compute closed-edge precision/recall gaps and multi-assumption one-at-a-time sensitivity."""
+    net_bs = network.load()
+    net_rez = network.load_region("burgas_south_rezovo")
+    net_emsr = network.load_region("emsr738")
+
+    fixture_path = ROOT / "data" / "fixtures" / "datex_20230915_roadworks_r02.xml"
+    raw = fixture_path.read_bytes()
+    txt = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8")
+    now = datetime(2023, 9, 15, 12, tzinfo=timezone.utc)
+    sigs = datex.records(txt, "roadworks_r02", net_bs, now, "datex_20230915_roadworks_r02.xml")
+    predicted = sorted({cid for s in sigs if s["kind"] != "planned" for cid in s["crossings"]})
+    reference = ["X027", "X045"]
+    tp = sorted(set(predicted) & set(reference))
+    fp = sorted(set(predicted) - set(reference))
+    fn = sorted(set(reference) - set(predicted))
+
+    s1_val = {
+        "fixture": "data/fixtures/datex_20230915_roadworks_r02.xml",
+        "predicted_crossings": predicted,
+        "reference_crossings": reference,
+        "true_positives": tp,
+        "false_positives": fp,
+        "false_negatives": fn,
+        "precision": round(len(tp) / len(predicted), 4) if predicted else None,
+        "recall": round(len(tp) / len(reference), 4) if reference else None,
+        "data_gaps": ["missing_datex_r01_full_closure_archive", "emsr693_del_not_produced"],
+    }
+
+    emsr_payload = json.loads((ROOT / "data" / "replay" / "emsr738_fire.json").read_text(encoding="utf-8"))
+    s2_fp_emsr = fire.from_replay(net_emsr, emsr_payload)
+    s2_val = {
+        "event_id": "EMSR738",
+        "modelled_closed_edges": len(s2_fp_emsr.closed_edges),
+        "affected_crossings": list(s2_fp_emsr.affected_crossings),
+        "precision": None,
+        "recall": None,
+        "data_gaps": ["ground_truth_closures_unavailable_for_emsr738"],
+    }
+
+    compare_oat = []
+    for param, values in [
+        ("journeys_a", [1000.0, 2500.0, 5000.0, 6000.0]),
+        ("occupancy", [1.1, 1.5, 2.0]),
+        ("daily_isolation_eur_per_person", [0.0, 8.5, 15.0, 30.0, 60.0]),
+        ("value_of_time_eur", [6.0, 12.5, 25.0]),
+    ]:
+        for val in values:
+            res = costs.compare_repair_options(**{param: val})
+            by_opt = {o["option"]: o["science_indirect_breakdown"]["comprehensive_indirect_eur"] for o in res["options"]}
+            compare_oat.append({
+                "parameter": param,
+                "value": val,
+                "lower_cost_code": res["comparison"]["lower_cost_code"],
+                "opt1_eur": by_opt[1],
+                "opt2_eur": by_opt[2],
+                "opt3_eur": by_opt[3],
+            })
+
+    target_ways = {net_bs.edges[ei]["way"] for cid in ("X045", "X027") for ei in net_bs.crossings[cid]["edges"]}
+    closed_rez = frozenset(i for i, e in enumerate(net_rez.edges) if e["way"] in target_ways)
+    scenario_oat = []
+    for param, values in [
+        ("journeys", [1000.0, 2500.0, 5000.0]),
+        ("occupancy", [1.1, 1.5, 2.0]),
+        ("seasonal_multiplier", [1.0, 2.0, 3.0]),
+    ]:
+        for val in values:
+            kwargs = {"hours": 48.0, "journeys": 2500.0, "occupancy": 1.5, "seasonal_multiplier": 1.0, "draws": 0}
+            kwargs[param] = val
+            res = costs.evaluate(net_rez, closed_edges=closed_rez, **kwargs)
+            scenario_oat.append({
+                "parameter": param,
+                "value": val,
+                "c1_person_hours": res["components"]["C1_detour_delay"]["person_hours"],
+                "c3_people_isolated": res["components"]["C3_isolation"]["people_isolated"],
+                "c3_person_hours": res["components"]["C3_isolation"]["person_hours"],
+            })
+
+    return {
+        "s1_closed_edge_validation": s1_val,
+        "s2_emsr738_validation": s2_val,
+        "multi_assumption_sensitivity": {
+            "compare_one_at_a_time": compare_oat,
+            "scenario_one_at_a_time": scenario_oat,
+        },
+    }
+
+
 def run_backtest() -> str:
     net_bs = network.load()
     net_rez = network.load_region("burgas_south_rezovo")
@@ -190,6 +279,44 @@ def run_backtest() -> str:
         lines.append(
             f"| {tier['label']} | {tier['threshold_min']:g} min | {tier['facility_count']} | {tier['open_facility_count']} | "
             f"{tier['people_losing_access']:,} | {tier['people_isolated']:,} |"
+        )
+
+    val = compute_backtest_validation()
+    s1_val = val["s1_closed_edge_validation"]
+    s2_val = val["s2_emsr738_validation"]
+    sens = val["multi_assumption_sensitivity"]
+
+    lines.extend([
+        "",
+        "## 4. Closed-Edge Precision / Recall & Ground-Truth Data Gaps",
+        "",
+        f"- **S1 (`Tsarevo 2023`):** Bundled fixture `{s1_val['fixture']}` (`roadworks_r02`) matches `{s1_val['predicted_crossings']}` against primary-source reported closures `{s1_val['reference_crossings']}` → Precision = `{s1_val['precision']:.2f}`, Recall = `{s1_val['recall']:.2f}` (`FN = {s1_val['false_negatives']}`). Data gaps: `{s1_val['data_gaps']}`.",
+        f"- **S2 (`EMSR738`):** Modelled `{s2_val['modelled_closed_edges']}` closed road edges (`{s2_val['affected_crossings']}`). Closed-edge precision/recall is **Unknown** (`data_gaps = {s2_val['data_gaps']}`): no public July 2024 RIA DATEX II archive exists in the repository; no ground truth is fabricated.",
+        "",
+        "## 5. Multi-Assumption One-at-a-Time Sensitivity",
+        "",
+        "### A/B Repair Sequence Ledger (one assumption varied at a time, all others at defaults)",
+        "",
+        "| Parameter | Value | Lower-cost code | Opt 1 (EUR) | Opt 2 (EUR) | Opt 3 (EUR) |",
+        "|---|---:|---|---:|---:|---:|",
+    ])
+    for row in sens["compare_one_at_a_time"]:
+        lines.append(
+            f"| `{row['parameter']}` | {row['value']:g} | `{row['lower_cost_code']}` | "
+            f"{row['opt1_eur']:,} | {row['opt2_eur']:,} | {row['opt3_eur']:,} |"
+        )
+
+    lines.extend([
+        "",
+        "### S1 `costs.evaluate()` 48 h Standard-Vehicle Bound (one assumption varied at a time)",
+        "",
+        "| Parameter | Value | C1 (person-h) | C3 isolated (people) | C3 (people×h) |",
+        "|---|---:|---:|---:|---:|",
+    ])
+    for row in sens["scenario_one_at_a_time"]:
+        lines.append(
+            f"| `{row['parameter']}` | {row['value']:g} | {row['c1_person_hours']:,} | "
+            f"{row['c3_people_isolated']:,} | {row['c3_person_hours']:,} |"
         )
 
     lines.extend([

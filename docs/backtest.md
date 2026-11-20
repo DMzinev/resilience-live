@@ -56,6 +56,47 @@ All P10–P90 bands are **assumption-sensitivity ranges** from seeded Monte Carl
 | Essential | 45 min | 314 | 314 | 552 | 552 |
 | Community / economic | 60 min | 161 | 158 | 552 | 552 |
 
+## 4. Closed-Edge Precision / Recall & Ground-Truth Data Gaps
+
+- **S1 (`Tsarevo 2023`):** Bundled fixture `data/fixtures/datex_20230915_roadworks_r02.xml` (`roadworks_r02`) matches `['X027']` against primary-source reported closures `['X027', 'X045']` → Precision = `1.00`, Recall = `0.50` (`FN = ['X045']`). Data gaps: `['missing_datex_r01_full_closure_archive', 'emsr693_del_not_produced']`.
+- **S2 (`EMSR738`):** Modelled `18` closed road edges (`['X059', 'X060', 'X061']`). Closed-edge precision/recall is **Unknown** (`data_gaps = ['ground_truth_closures_unavailable_for_emsr738']`): no public July 2024 RIA DATEX II archive exists in the repository; no ground truth is fabricated.
+
+## 5. Multi-Assumption One-at-a-Time Sensitivity
+
+### A/B Repair Sequence Ledger (one assumption varied at a time, all others at defaults)
+
+| Parameter | Value | Lower-cost code | Opt 1 (EUR) | Opt 2 (EUR) | Opt 3 (EUR) |
+|---|---:|---|---:|---:|---:|
+| `journeys_a` | 1000 | `bypass_b_then_a` | 1,051,083 | 1,170,220 | 427,295 |
+| `journeys_a` | 2500 | `bypass_b_then_a` | 1,352,903 | 2,075,680 | 926,692 |
+| `journeys_a` | 5000 | `bypass_b_then_a` | 1,855,937 | 3,584,780 | 1,758,954 |
+| `journeys_a` | 6000 | `first_a` | 2,057,150 | 4,188,419 | 2,091,818 |
+| `occupancy` | 1.1 | `bypass_b_then_a` | 1,281,916 | 1,862,718 | 795,242 |
+| `occupancy` | 1.5 | `bypass_b_then_a` | 1,352,903 | 2,075,680 | 926,692 |
+| `occupancy` | 2 | `bypass_b_then_a` | 1,441,666 | 2,341,968 | 1,091,042 |
+| `daily_isolation_eur_per_person` | 0 | `first_a` | 681,953 | 1,628,380 | 852,142 |
+| `daily_isolation_eur_per_person` | 8.5 | `first_a` | 872,060 | 1,755,118 | 873,265 |
+| `daily_isolation_eur_per_person` | 15 | `bypass_b_then_a` | 1,017,428 | 1,852,030 | 889,417 |
+| `daily_isolation_eur_per_person` | 30 | `bypass_b_then_a` | 1,352,903 | 2,075,680 | 926,692 |
+| `daily_isolation_eur_per_person` | 60 | `bypass_b_then_a` | 2,023,853 | 2,522,980 | 1,001,242 |
+| `value_of_time_eur` | 6 | `bypass_b_then_a` | 1,214,453 | 1,660,330 | 670,280 |
+| `value_of_time_eur` | 12.5 | `bypass_b_then_a` | 1,352,903 | 2,075,680 | 926,692 |
+| `value_of_time_eur` | 25 | `bypass_b_then_a` | 1,619,153 | 2,874,430 | 1,419,792 |
+
+### S1 `costs.evaluate()` 48 h Standard-Vehicle Bound (one assumption varied at a time)
+
+| Parameter | Value | C1 (person-h) | C3 isolated (people) | C3 (people×h) |
+|---|---:|---:|---:|---:|
+| `journeys` | 1000 | 5,680 | 2,485 | 119,280 |
+| `journeys` | 2500 | 14,200 | 2,485 | 119,280 |
+| `journeys` | 5000 | 28,400 | 2,485 | 119,280 |
+| `occupancy` | 1.1 | 10,413 | 2,485 | 119,280 |
+| `occupancy` | 1.5 | 14,200 | 2,485 | 119,280 |
+| `occupancy` | 2 | 18,933 | 2,485 | 119,280 |
+| `seasonal_multiplier` | 1 | 14,200 | 2,485 | 119,280 |
+| `seasonal_multiplier` | 2 | 14,200 | 4,970 | 238,560 |
+| `seasonal_multiplier` | 3 | 14,200 | 7,455 | 357,840 |
+
 ## Attribution
 - © European Union, Copernicus Emergency Management Service
 - © OpenStreetMap contributors (ODbL)
