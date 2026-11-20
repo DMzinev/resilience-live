@@ -96,7 +96,7 @@ def test_operator_key_rate_limited_after_failures(tmp_path, monkeypatch):
             json=payload,
             headers={"X-Operator-Key": "wrong-key", "X-Forwarded-For": "203.0.113.42"},
         )
-        assert other_ip.status_code == 401
+        assert other_ip.status_code == 429
 
 
 def test_raw_url_query_tokens_stripped_on_write_and_read(tmp_path, monkeypatch):
@@ -192,7 +192,7 @@ def test_operator_key_rate_limited_under_xff_header_rotation(tmp_path, monkeypat
 
     with TestClient(main.app) as client:
         payload = {"crossing": "C1", "action": "close", "note": "test"}
-        for i in range(25):
+        for i in range(10):
             r = client.post(
                 "/v1/reports",
                 json=payload,
@@ -206,3 +206,39 @@ def test_operator_key_rate_limited_under_xff_header_rotation(tmp_path, monkeypat
             headers={"X-Operator-Key": "wrong-key", "X-Forwarded-For": "10.0.0.99"},
         )
         assert blocked.status_code == 429
+
+
+def test_t2_no_global_lockout_and_trusted_proxy_backoff(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'sec_t2.db'}")
+    monkeypatch.setattr(config, "POLLING", False)
+    monkeypatch.setattr(config, "OPERATOR_KEY", "correct-horse-key")
+    monkeypatch.setattr(config, "TRUSTED_PROXIES", frozenset({"testclient"}))
+
+    with TestClient(main.app) as client:
+        bad_payload = {"crossing": "X045", "action": "report", "note": "bad"}
+        for _ in range(10):
+            r = client.post(
+                "/v1/reports",
+                json=bad_payload,
+                headers={"X-Operator-Key": "wrong-key", "X-Forwarded-For": "198.51.100.10"},
+            )
+            assert r.status_code == 401
+
+        retry_afters = []
+        for _ in range(20):
+            blk = client.post(
+                "/v1/reports",
+                json=bad_payload,
+                headers={"X-Operator-Key": "wrong-key", "X-Forwarded-For": "198.51.100.10"},
+            )
+            assert blk.status_code == 429
+            retry_afters.append(int(blk.headers["retry-after"]))
+        assert retry_afters[-1] > retry_afters[0]
+
+        # Even after 30 total failures from source A, valid operator from source B succeeds
+        ok = client.post(
+            "/v1/reports",
+            json={"crossing": "X045", "action": "report", "note": "valid operator"},
+            headers={"X-Operator-Key": "correct-horse-key", "X-Forwarded-For": "203.0.113.42"},
+        )
+        assert ok.status_code == 200

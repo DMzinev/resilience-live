@@ -19,6 +19,7 @@ def database_url():
 
 
 OPERATOR_KEY = os.environ.get("OPERATOR_KEY", "")
+TRUSTED_PROXIES = frozenset(p.strip() for p in os.environ.get("TRUSTED_PROXIES", "").split(",") if p.strip())
 POLLING = _flag("POLLING")              # 0 in tests: no outbound calls
 PUBLIC_URL = os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("PUBLIC_URL", "")
 KEEPALIVE_MIN = float(os.environ.get("KEEPALIVE_MIN", "10"))

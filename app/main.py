@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import threading
 import time
 from collections import deque
@@ -43,7 +44,8 @@ async def lifespan(app):
     app.state.networks = {"burgas_south": app.state.network}
     app.state.network_locks = {}
     app.state.auth_failures = {}
-    app.state.global_auth_failures = deque()
+    app.state.auth_lockouts = {}
+    app.state.auth_strikes = {}
     engine.start()
     yield
     await engine.stop()
@@ -71,7 +73,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "P
 
 _AUTH_WINDOW_S = 60.0
 _AUTH_MAX_FAILS = 10
-_AUTH_GLOBAL_MAX_FAILS = 25
+_AUTH_MAX_BACKOFF_EXP = 4
 
 
 @app.middleware("http")
@@ -91,14 +93,20 @@ def _engine(request) -> Engine:
 def _client_ip(request: Optional[Request]) -> str:
     if request is None:
         return "unknown"
+    peer = request.client.host if request.client else "unknown"
     xff = request.headers.get("x-forwarded-for", "")
-    if xff:
-        return xff.split(",")[-1].strip() or "unknown"
-    return request.client.host if request.client else "unknown"
+    if xff and peer in config.TRUSTED_PROXIES:
+        hops = [h.strip() for h in xff.split(",") if h.strip()]
+        for hop in reversed(hops):
+            if hop not in config.TRUSTED_PROXIES:
+                return hop
+        if hops:
+            return hops[0]
+    return peer
 
 
-def _prune_window(q: deque, now_t: float) -> None:
-    while q and now_t - q[0] > _AUTH_WINDOW_S:
+def _prune_window(q: deque, now_t: float, window_s: float = _AUTH_WINDOW_S) -> None:
+    while q and now_t - q[0] > window_s:
         q.popleft()
 
 
@@ -106,38 +114,69 @@ def _authorise(key, request: Optional[Request] = None):
     if not config.OPERATOR_KEY:
         raise HTTPException(403, "Operator writes are disabled: set OPERATOR_KEY on the server.")
     failures = getattr(request.app.state, "auth_failures", None) if request is not None else None
-    global_failures = getattr(request.app.state, "global_auth_failures", None) if request is not None else None
+    lockouts = getattr(request.app.state, "auth_lockouts", None) if request is not None else None
+    strikes = getattr(request.app.state, "auth_strikes", None) if request is not None else None
     ip = _client_ip(request)
-    peer = request.client.host if (request is not None and request.client) else None
     now_t = time.monotonic()
+
+    if lockouts is not None:
+        until = lockouts.get(ip)
+        if until is not None:
+            if until > now_t:
+                retry_s = max(1, int(math.ceil(until - now_t)))
+                if strikes is not None:
+                    strikes[ip] = min(_AUTH_MAX_BACKOFF_EXP + 1, strikes.get(ip, 1) + 1)
+                    next_wait = _AUTH_WINDOW_S * (2 ** min(_AUTH_MAX_BACKOFF_EXP, strikes[ip] - 1))
+                    lockouts[ip] = max(until, now_t + next_wait)
+                raise HTTPException(
+                    429,
+                    f"Too many failed operator key attempts from this source; retry in {retry_s} seconds.",
+                    headers={"Retry-After": str(retry_s)},
+                )
+            lockouts.pop(ip, None)
+
     if failures is not None:
         q = failures.setdefault(ip, deque())
         _prune_window(q, now_t)
         if len(q) >= _AUTH_MAX_FAILS:
-            raise HTTPException(429, "Too many failed operator key attempts; retry in 60 seconds.")
-        if peer and peer != ip:
-            pq = failures.setdefault(f"peer:{peer}", deque())
-            _prune_window(pq, now_t)
-            if len(pq) >= _AUTH_GLOBAL_MAX_FAILS:
-                raise HTTPException(429, "Too many failed operator key attempts; retry in 60 seconds.")
-    if global_failures is not None:
-        _prune_window(global_failures, now_t)
-        if len(global_failures) >= _AUTH_GLOBAL_MAX_FAILS:
-            raise HTTPException(429, "Too many failed operator key attempts; retry in 60 seconds.")
+            strike = (strikes.get(ip, 0) + 1) if strikes is not None else 1
+            if strikes is not None:
+                strikes[ip] = strike
+            wait_s = _AUTH_WINDOW_S * (2 ** min(_AUTH_MAX_BACKOFF_EXP, strike - 1))
+            if lockouts is not None:
+                lockouts[ip] = now_t + wait_s
+            raise HTTPException(
+                429,
+                f"Too many failed operator key attempts from this source; retry in {int(wait_s)} seconds.",
+                headers={"Retry-After": str(int(wait_s))},
+            )
+
     if not hmac.compare_digest(str(key or ""), config.OPERATOR_KEY):
         if failures is not None:
-            failures.setdefault(ip, deque()).append(now_t)
-            if peer and peer != ip:
-                failures.setdefault(f"peer:{peer}", deque()).append(now_t)
+            q = failures.setdefault(ip, deque())
+            q.append(now_t)
+            if len(q) >= _AUTH_MAX_FAILS and lockouts is not None:
+                strike = (strikes.get(ip, 0) + 1) if strikes is not None else 1
+                if strikes is not None:
+                    strikes[ip] = strike
+                wait_s = _AUTH_WINDOW_S * (2 ** min(_AUTH_MAX_BACKOFF_EXP, strike - 1))
+                lockouts[ip] = now_t + wait_s
             if len(failures) > 4096:
                 cutoff = now_t - _AUTH_WINDOW_S
                 for k in [k for k, dq in failures.items() if not dq or dq[-1] < cutoff]:
                     failures.pop(k, None)
-        if global_failures is not None:
-            global_failures.append(now_t)
+                    if lockouts is not None and (lockouts.get(k, 0.0) <= now_t):
+                        lockouts.pop(k, None)
+                        if strikes is not None:
+                            strikes.pop(k, None)
         raise HTTPException(401, "Wrong or missing operator key (header X-Operator-Key).")
+
     if failures is not None:
         failures.pop(ip, None)
+    if lockouts is not None:
+        lockouts.pop(ip, None)
+    if strikes is not None:
+        strikes.pop(ip, None)
 
 
 @app.get("/", include_in_schema=False)
