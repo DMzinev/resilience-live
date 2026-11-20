@@ -243,9 +243,10 @@ impactBanner.hidden = true;
 document.getElementById("map").appendChild(impactBanner);
 
 function updateMapBanner() {
-  const showS1 = ACTIVE_MODE === "s1" || (ACTIVE_MODE === "live" && !SNAP?.counts?.confirmed);
+  const showS1 = ACTIVE_MODE === "s1";
   if (ACTIVE_MODE === "repair" || ACTIVE_MODE === "s2" || !showS1) {
     impactBanner.hidden = true;
+    impactBanner.textContent = "";
     return;
   }
   const econ = computeS1Economics();
@@ -283,6 +284,16 @@ function updateMapBanner() {
 function updateLegend() {
   const d = $("#mapLegendBox");
   if (!d) return;
+  if (ACTIVE_MODE === "repair") {
+    d.innerHTML =
+      `<b>${tr("Габрово · Приоритет (NACH)", "Gabrovo · Repair Priority")}</b><br>` +
+      `<span class="dot" style="background:#d43333"></span>${tr("#1–10 Критичен приоритет", "#1–10 Top priority")}<br>` +
+      `<span class="dot" style="background:#e5711c"></span>${tr("#11–30 Висок приоритет", "#11–30 High priority")}<br>` +
+      `<span class="dot" style="background:#d4a116"></span>${tr("#31+ Стандартен приоритет", "#31+ Standard priority")}<br>` +
+      `<span class="dot" style="background:#7c3aed"></span>${tr("Топ NACH артерии", "Top NACH arteries")}<br>` +
+      `<span class="dot" style="background:#3872c8"></span>${tr("Моделирана наводнена зона", "Modelled flood zone")}`;
+    return;
+  }
   const stLabels = {
     normal: tr("Нормално (normal)", "Normal"),
     suspected: tr("Предполагаемо (suspected)", "Suspected"),
@@ -291,7 +302,7 @@ function updateLegend() {
   };
   d.innerHTML = Object.entries(COLORS).map(([k, c]) => `<span class="dot" style="background:${c}"></span>${stLabels[k]}`).join("<br>") +
     `<br><span class="dot" style="background:#3872c8"></span>${tr("Болница / Ниво 1 (OSM)", "Hospital / Tier 1 (OSM)")}` +
-    `<br><span class="dot" style="background:#27b660"></span>${tr("Временен обход за Б (S1)", "Interim bypass route (S1)")}` +
+    (ACTIVE_MODE === "s1" ? `<br><span class="dot" style="background:#27b660"></span>${tr("Временен обход за Б (S1)", "Interim bypass route (S1)")}` : "") +
     `<br><span class="dot" style="background:#38bdf8;border:1px dashed #eef3f8"></span>${tr("Galileo GNSS екип (симулиран)", "Galileo GNSS crew (simulated)")}`;
 }
 updateLegend();
@@ -302,6 +313,9 @@ function activateTab(tabName) {
   const pane = document.getElementById(tabName);
   if (btn) btn.classList.add("on");
   if (pane) pane.classList.add("on");
+  if (tabName === "repair" && !REPAIR && !repairLoading) {
+    loadRepair(false);
+  }
 }
 
 document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
@@ -527,7 +541,7 @@ map.on("zoomend", syncMapZoomClutter);
 // ---------------------------------------------------------------- S1 Visual Map Demonstration per Option (1, 2, 3)
 function paintS1VisualImpact() {
   if (s1VisualLayer) { s1VisualLayer.remove(); s1VisualLayer = null; }
-  const show = ACTIVE_MODE === "s1" || ACTIVE_MODE === "live";
+  const show = ACTIVE_MODE === "s1";
   updateMapBanner();
   if (!show || ACTIVE_REGION === "gabrovo" || ACTIVE_REGION === "emsr738") {
     syncMapZoomClutter();
@@ -567,7 +581,7 @@ function paintS1VisualImpact() {
     L.circleMarker([item.b.lat, item.b.lon], {
       radius: 10, color: "#0e151e", fillColor: item.color, fillOpacity: 0.95, weight: 2,
     }).bindTooltip(esc(item.label), {
-      permanent: true, direction: item.dir, offset: [8, 0],
+      permanent: false, sticky: false, direction: item.dir, offset: [8, 0],
       className: `village-tip ${item.color === "#d43333" ? "is-bad" : item.color === "#e5711c" ? "is-warn" : "is-good"}`,
     }).bindPopup(`<b>${esc(tr(item.b.bg, item.b.en))}</b><br>${esc(item.label)}`).addTo(s1VisualLayer);
   });
@@ -579,7 +593,7 @@ function paintS1VisualImpact() {
     L.circleMarker([p.lat, p.lon], {
       radius: 8, color: cfg.vColor, fillColor: cfg.vColor, fillOpacity: 0.35, weight: 2,
     }).bindTooltip(esc(label), {
-      permanent: true, direction: p.dir, offset: p.dir === "left" ? [-8, 0] : [8, 0],
+      permanent: false, sticky: false, direction: p.dir, offset: p.dir === "left" ? [-8, 0] : [8, 0],
       className: `village-tip is-settlement ${cfg.tipCls}`,
     }).bindPopup(popupHtml).addTo(s1VisualLayer);
   });
@@ -626,10 +640,14 @@ function paintMarkers() {
   if (!NET) return;
   const st = (ACTIVE_REGION.startsWith("burgas_south") && SNAP && SNAP.crossings) || {};
   NET.crossings.forEach((c) => {
+    const m = markers[c.id];
+    if (!m) return;
     const s = (st[c.id] || {}).status || "normal";
-    markers[c.id].setStyle({ fillColor: COLORS[s], radius: s === "normal" ? 5 : s === "confirmed" ? 10 : 7 });
-    markers[c.id].bindTooltip(`${esc(c.name)} (${s})`);
-    if (s !== "normal") markers[c.id].bringToFront();
+    m.setStyle({ fillColor: COLORS[s], radius: s === "normal" ? 5 : s === "confirmed" ? 10 : 7 });
+    const tip = `${esc(c.name)} (${s})`;
+    if (m.getTooltip()) m.setTooltipContent(tip);
+    else m.bindTooltip(tip);
+    if (s !== "normal") m.bringToFront();
   });
   if (settlementLayer) settlementLayer.remove();
   settlementLayer = L.layerGroup().addTo(map);
@@ -652,8 +670,9 @@ function paintScenarioOverlay() {
 
   if (ov.burnt_geojson) {
     const geo = L.geoJSON(ov.burnt_geojson, {
+      interactive: false,
       style: { color: "#e5711c", weight: 2, fillColor: "#e5711c", fillOpacity: 0.35 },
-    }).bindTooltip("EMSR738 burnt area (CEMS GRA)").addTo(scenarioLayer);
+    }).addTo(scenarioLayer);
     const b = geo.getBounds();
     if (b.isValid()) bounds.push(b);
   }
@@ -708,11 +727,67 @@ async function openCrossing(id) {
 }
 window.whatIf = async (id) => {
   const box = document.getElementById("wi-" + id);
-  box.textContent = tr("Изчисляване…", "Modelling…");
-  const r = await (await fetch("/v1/scenario", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ crossings: [id] }) })).json();
-  const m = r.modelled, d = r.closed[0].detour_min;
-  box.innerHTML = `<div class="ev">${tr("Обход", "Detour")} ${d == null ? tr("няма алтернативен път", "none: no alternative road") : d + " min"}, ${m.settlements_affected} ${tr("населени места", "settlements")},
-    ${fmt(m.population_disconnected)} ${tr("изолирани", "cut off")} <span class="label">Modelled</span></div>`;
+  if (!box) return;
+  box.textContent = tr("Изчисляване на 24 ч ефект…", "Computing 24 h impact…");
+  try {
+    const [scenRes, costRes] = await Promise.all([
+      fetch("/v1/scenario", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ crossings: [id] }) }),
+      fetch("/v1/costs/scenario", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          region: ACTIVE_REGION.startsWith("burgas_south") ? ACTIVE_REGION : "burgas_south",
+          crossings: [id],
+          hours: 24,
+          traffic_mode: "road_class_default",
+          seasonal_multiplier: Number(SCEN_STATE.s1Season) || 1.0,
+        }),
+      }),
+    ]);
+    if (!scenRes.ok || !costRes.ok) throw new Error(`HTTP ${scenRes.status}/${costRes.status}`);
+    const [r, cost] = await Promise.all([scenRes.json(), costRes.json()]);
+    const c1 = cost.components?.C1_detour_delay || {};
+    const c2 = cost.components?.C2_access_loss || {};
+    const c3 = cost.components?.C3_isolation || {};
+    const dMin = r.closed?.[0]?.detour_min;
+    const dKm = c1.detour_km ?? c1.max_detour_km;
+    const severed = dMin == null || c1.status === "severed_no_detour" || c1.unserved_demand === "total";
+    const detourStr = severed
+      ? tr("— (прекъснат, няма алтернативен път)", "— (severed, no alternative road)")
+      : `+${dMin} ${tr("мин", "min")}${dKm != null ? ` (+${dKm} km)` : ""}`;
+    const c1Val = severed
+      ? tr("— (прекъснат)", "— (severed)")
+      : (c1.person_hours > 0
+          ? `${fmt(c1.person_hours)} ${tr("ч.ч. (OD)", "p-h (OD)")}`
+          : (c1.proxy_person_hours > 0
+              ? `${fmt(c1.proxy_person_hours)} ${tr("ч.ч. (локален обход)", "p-h (local proxy)")}`
+              : tr("0 ч.ч. (кратък/резервен участък)", "0 p-h (redundant local link)")));
+    const unservedLine = c1.blocked_journeys_per_day > 0
+      ? `<br><span style="color:#f4b774">${tr("Прекъснати пътувания:", "Unserved trips:")} ${fmt(c1.blocked_journeys_per_day)}/${tr("ден", "day")}</span>`
+      : "";
+    const isoPlaces = (c3.disconnected_settlements || []).length
+      ? ` (${esc(c3.disconnected_settlements.join(", "))})`
+      : "";
+    box.innerHTML = `<div class="ev">
+      <b>${tr("24 ч оценка", "24 h impact")}</b> <span class="label">Modelled</span><br>
+      ${tr("Обход:", "Detour:")} <b>${esc(detourStr)}</b><br>
+      C1 (${tr("закъснение", "delay")}): <b>${esc(c1Val)}</b>${unservedLine}<br>
+      C2 (${tr("болница >30 мин", "hospital >30 min")}): <b>${fmt(c2.life_critical_people || 0)}</b> ·
+      C3 (${tr("изолирани", "isolated")}): <b>${fmt(c3.people_isolated || 0)}</b>${isoPlaces}
+    </div>`;
+    if (cost.map_overlay && Array.isArray(cost.map_overlay.closed_edges) && cost.map_overlay.closed_edges.length) {
+      if (scenarioLayer) { scenarioLayer.remove(); scenarioLayer = null; }
+      scenarioLayer = L.layerGroup().addTo(map);
+      cost.map_overlay.closed_edges.forEach((ce) => {
+        if (ce.shape && ce.shape.length >= 2) {
+          L.polyline(ce.shape, { color: "#d43333", weight: 6, opacity: 0.95 })
+            .bindTooltip(`${tr("Прекъснат участък", "Closed edge")} (${esc(ce.road || id)})`).addTo(scenarioLayer);
+        }
+      });
+    }
+  } catch (err) {
+    box.innerHTML = `<div class="ev muted">Error: ${esc(String(err))}</div>`;
+  }
 };
 window.showCap = async (id) => {
   const box = document.getElementById("wi-" + id);
@@ -974,9 +1049,10 @@ window.focusSlide4Option = (optNum) => {
 // ---------------------------------------------------------------- scenario runner
 async function selectMode(mode) {
   const mySeq = ++scenReqSeq;
+  map.closePopup();
   if (mode === "repair_jump") {
     activateTab("repair");
-    await loadRepair(false);
+    if (!REPAIR && !repairLoading) await loadRepair(false);
     return;
   }
   clearRepair();
@@ -986,14 +1062,16 @@ async function selectMode(mode) {
     SCEN_STATE.loading = false;
     SCEN_STATE.cost = null;
     SCEN_STATE.brief = null;
-    if (ACTIVE_REGION !== "burgas_south") await loadNetwork("burgas_south", true);
+    if (ACTIVE_REGION !== "burgas_south" || !networkLayer) await loadNetwork("burgas_south", true);
     else { paintMarkers(); paintS1VisualImpact(); paintGalileoLayer(); }
     if (mySeq !== scenReqSeq) return;
     paintScenarioOverlay();
+    updateLegend();
     renderSituation();
     renderAnalystTab();
     return;
   }
+  updateLegend();
   await runSelectedScenario(mySeq);
 }
 
@@ -1082,13 +1160,24 @@ async function runSelectedScenario(seqOverride) {
 }
 
 function scenarioBarHtml() {
-  const showEconInputs = ACTIVE_MODE === "live" || ACTIVE_MODE === "s1";
+  const showEconInputs = ACTIVE_MODE === "s1";
   const econ = computeS1Economics();
+  const leadText = ACTIVE_MODE === "live"
+    ? tr(
+        "Поток на живо за Южно Бургаско (АПИ, Copernicus, GloFAS, Meteoalarm). Кликнете върху мост на картата за 24 ч оценка.",
+        "Live monitoring for Burgas South (Road Agency, Copernicus, GloFAS, Meteoalarm). Click any crossing on the map for a 24 h impact estimate."
+      )
+    : ACTIVE_MODE === "s2"
+      ? tr(
+          "Сценарий S2 (Roadmap): горски пожар EMSR738 (Copernicus GRA).",
+          "Scenario S2 (Roadmap): EMSR738 wildfire footprint (Copernicus GRA)."
+        )
+      : tr(
+          `Изберете Вариант 1, 2 или 3 в таблицата, за да видите ефекта върху ${fmt(econ.params.scaledPopB)} жители и цената на закъснението.`,
+          `Select Option 1, 2 or 3 below to inspect how each action affects ${fmt(econ.params.scaledPopB)} residents and delay cost.`
+        );
   return `
-    <p class="lead-line">${tr(
-      `Изберете Вариант 1, 2 или 3 в таблицата, за да видите ефекта върху ${fmt(econ.params.scaledPopB)} жители и цената на закъснението.`,
-      `Select Option 1, 2 or 3 below to inspect how each action affects ${fmt(econ.params.scaledPopB)} residents and delay cost.`
-    )}</p>
+    <p class="lead-line">${leadText}</p>
     <div class="card">
       <div class="seg">
         <button id="modeLive" class="${ACTIVE_MODE === "live" ? "active" : ""}">${tr("На живо (АПИ)", "Live feeds")}</button>
@@ -1283,24 +1372,48 @@ function renderSituation() {
     return;
   }
   const s = SNAP, x = s.situation, c = s.counts, m = x.impact ? x.impact.modelled : null;
+  const totalSources = (s.sources || []).length;
+  const okSources = (s.sources || []).filter((src) => src.status === "ok").length;
+  const anyActive = (c.confirmed || 0) + (c.reported || 0) + (c.suspected || 0) > 0;
   $("#situation").innerHTML = scenarioBarHtml() + `
+    <div class="card">
+      <div class="top">
+        <b>${tr("Статус на емисиите на живо (Южно Бургаско)", "Live Feed Status (Burgas South)")}</b>
+        <span class="pill ${okSources > 0 ? "on" : "off"}">${okSources}/${totalSources} ${tr("активни", "ok")}</span>
+      </div>
+      <div class="muted" style="margin-top:4px;font-size:12px">
+        ${tr("Последно обновяване:", "Last updated:")} ${ago(s.generated_at)} ·
+        <a href="#" id="liveToSources">${tr("Виж източниците", "Inspect feeds")}</a>
+      </div>
+    </div>
     <div class="kpis">
       <div class="kpi"><b style="color:${COLORS.confirmed}">${c.confirmed}</b><small>${tr("потвърдени", "confirmed")}</small></div>
       <div class="kpi"><b style="color:${COLORS.reported}">${c.reported}</b><small>${tr("вероятни", "reported")}</small></div>
       <div class="kpi"><b style="color:${COLORS.suspected}">${c.suspected}</b><small>${tr("предполагаеми", "suspected")}</small></div>
     </div>
-    ${slide4SpreadsheetHtml()}
+    <div class="kpis">
+      <div class="kpi"><b>${m ? fmt(m.population_disconnected) : 0}</b><small>${tr("изолирани (на живо)", "cut off (live)")}</small></div>
+      <div class="kpi"><b id="isoClock">${x.isolation ? fmt(x.isolation.person_hours) : 0}</b><small>${tr("ч.ч. изолация", "isolation p-h")}</small></div>
+      <div class="kpi"><b id="detourClock">–</b><small>${tr("ч.ч. обходи", "detour p-h")}</small></div>
+    </div>
     ${x.inspection_voi && x.inspection_voi.top_to_inspect ? `<div class="card"><b>${tr("Провери първо (VOI)", "Inspect first (VOI)")}:</b> ${esc(x.inspection_voi.candidates[0].name)} <span class="label">${tr("очакван ефект", "expected impact")} ${fmtEur(x.inspection_voi.candidates[0].evpi_eur || x.inspection_voi.candidates[0].expected_daily_consequence_eur)}</span></div>` : ""}
-    <details class="drawer">
-      <summary>${tr("Текущи живи часовници и списък с действия", "Live clocks & action checklist")} <span>▾</span></summary>
-      <div class="kpis" style="margin-top:6px">
-        <div class="kpi wide"><b>${m ? fmt(m.population_disconnected) : 0}</b><small>${tr("жители без болница в момента (на живо)", "cut off in live feeds now")}</small></div>
-        <div class="kpi wide"><b id="isoClock">${x.isolation ? fmt(x.isolation.person_hours) : 0}</b><small>${tr("човекочаса изолация на живо", "live isolation person-hours")}</small></div>
-        <div class="kpi wide"><b id="detourClock">–</b><small>${tr("човекочаса обходи на живо", "live detour person-hours")}</small></div>
-      </div>
-      ${x.actions.length ? x.actions.map((a) => `<div class="act ${esc(a.priority)}"><b>${esc(a.priority)}</b>: ${esc(a.text)}</div>`).join("") : `<p class="muted">${tr("Няма активни потвърдени прекъсвания в емисиите на живо.", "No active confirmed closures in live feeds.")}</p>`}
-    </details>`;
+    ${x.actions.length
+      ? `<div class="card"><b>${tr("Активни действия на живо", "Active live actions")}</b><div style="margin-top:6px">${x.actions.map((a) => `<div class="act ${esc(a.priority)}"><b>${esc(a.priority)}</b>: ${esc(a.text)}</div>`).join("")}</div></div>`
+      : `<div class="card">
+          <b>${anyActive ? tr("Няма препоръчани спешни действия", "No immediate actions triggered") : tr("Няма активни пътни прекъсвания на живо", "No active road closures in live feeds")}</b>
+          <p class="muted" style="margin:6px 0">${tr(
+            "Емисиите на живо (АПИ, Copernicus, GloFAS, Meteoalarm) в момента не отчитат потвърдени затворени мостове в Южно Бургаско. Можете да кликнете на всеки мост на картата за 24 ч симулация или да отворите историческия казус S1: Царево (2023).",
+            "Live feeds (Road Agency, Copernicus, GloFAS, Meteoalarm) currently report no confirmed closed bridges in Burgas South. Click any crossing on the map for a 24 h simulation, or open the historical S1: Tsarevo (2023) case study."
+          )}</p>
+          <div class="ops">
+            <button type="button" id="openS1FromLive" class="primary-btn">${tr("Отвори казус S1: Царево (А и Б)", "Open S1: Tsarevo case study")}</button>
+            <button type="button" id="openGabrovoFromLive" class="ghost">${tr("Отвори Габрово: NACH", "Open Gabrovo: NACH")}</button>
+          </div>
+        </div>`}`;
   bindScenarioControls();
+  $("#liveToSources")?.addEventListener("click", (e) => { e.preventDefault(); activateTab("sources"); });
+  $("#openS1FromLive")?.addEventListener("click", () => selectMode("s1"));
+  $("#openGabrovoFromLive")?.addEventListener("click", () => selectMode("repair_jump"));
   tick();
 }
 
@@ -1361,7 +1474,7 @@ function renderAnalystTab() {
         <button id="anTabS2">${tr("S2: Пожар EMSR738 (Roadmap)", "S2: Wildfire (Roadmap)")}</button>
         <button id="anTabLive">${tr("На живо", "Live")}</button>
       </div>
-      <div class="form-row op-only" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line)">
+      <div class="form-row" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line)">
         <label>${tr("Тест на единичен мост:", "Single crossing test:")} <select id="anCustomCross">${opts}</select></label>
         <button class="ghost" id="anCustomRun">${tr("24 ч тест", "Simulate 24 h")}</button>
       </div>
@@ -1418,12 +1531,14 @@ setInterval(async () => {
 }, 30000);
 
 // ---------------------------------------------------------------- repair order (Gabrovo + live weight sliders w1, w2, w3)
-let REPAIR = null, REPAIR_CACHE = null, repairLayer = null, nachLayer = null, repairAll = false, repairError = null, repairLoading = false;
+let REPAIR = null, REPAIR_CACHE = null, repairLayer = null, nachLayer = null, repairAll = false, repairError = null, repairLoading = false, repairReqSeq = 0;
 const REPAIR_REGION = "gabrovo";
 const DEPTH_COLORS = { shallow: "#9cc3fa", moderate: "#3872c8", deep: "#1c3658", unknown: "#68a2f8" };
 const stepColor = (n) => (n <= 10 ? "#d43333" : n <= 30 ? "#e5711c" : "#d4a116");
 
 function clearRepair() {
+  repairReqSeq++;
+  repairLoading = false;
   [repairLayer, nachLayer].forEach((l) => l && l.remove());
   repairLayer = nachLayer = null;
   if (REPAIR) { REPAIR = null; renderRepairTab(); }
@@ -1459,37 +1574,45 @@ function computeWeightedSequence() {
 }
 
 async function loadRepair(force = false) {
-  const mySeq = ++scenReqSeq;
+  const mySeq = ++repairReqSeq;
+  scenReqSeq++;
   repairLoading = true; repairError = null; renderRepairTab();
   try {
     if (!force && REPAIR_CACHE) {
       REPAIR = REPAIR_CACHE;
     } else {
       const r = await fetch(`/v1/priority?region=${REPAIR_REGION}`);
-      if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+      if (!r.ok) {
+        let msg = r.statusText;
+        try { msg = (await r.json()).detail || msg; } catch (_) { /* non-json */ }
+        throw new Error(msg);
+      }
       REPAIR_CACHE = await r.json();
       REPAIR = REPAIR_CACHE;
     }
-    if (mySeq !== scenReqSeq) return;
+    if (mySeq !== repairReqSeq) return;
     ACTIVE_MODE = "repair";
+    ACTIVE_REGION = REPAIR_REGION;
     SCEN_STATE.cost = null; SCEN_STATE.brief = null;
+    map.closePopup();
+    if (networkLayer) { networkLayer.remove(); networkLayer = null; }
+    if (settlementLayer) { settlementLayer.remove(); settlementLayer = null; }
     if (scenarioLayer) { scenarioLayer.remove(); scenarioLayer = null; }
     if (s1VisualLayer) { s1VisualLayer.remove(); s1VisualLayer = null; }
-    await loadNetwork(REPAIR_REGION, true);
-    if (mySeq !== scenReqSeq) return;
-    paintRepair();
+    paintRepair(true);
     paintGalileoLayer();
     updateMapBanner();
+    updateLegend();
     renderSituation();
     renderAnalystTab();
   } catch (err) {
-    if (mySeq === scenReqSeq) repairError = String(err);
+    if (mySeq === repairReqSeq) repairError = String(err);
   } finally {
-    if (mySeq === scenReqSeq) { repairLoading = false; renderRepairTab(); }
+    if (mySeq === repairReqSeq) { repairLoading = false; renderRepairTab(); }
   }
 }
 
-function paintRepair() {
+function paintRepair(fit = false) {
   if (!REPAIR) return;
   [repairLayer, nachLayer].forEach((l) => l && l.remove());
   repairLayer = L.layerGroup().addTo(map);
@@ -1499,17 +1622,36 @@ function paintRepair() {
   const stepByUnit = {};
   rows.forEach((r) => { stepByUnit[r.unit] = r.step; });
 
-  L.geoJSON(hz.geometry, {
-    style: (f) => ({ color: DEPTH_COLORS[f.properties.depth_class] || "#68a2f8", weight: 0, fillColor: DEPTH_COLORS[f.properties.depth_class] || "#68a2f8", fillOpacity: 0.35 }),
-  }).bindTooltip(esc(hz.label || "Modelled flood scenario")).addTo(repairLayer);
+  const floodGeo = L.geoJSON(hz.geometry, {
+    interactive: false,
+    style: (f) => ({ color: DEPTH_COLORS[f.properties.depth_class] || "#68a2f8", weight: 0, fillColor: DEPTH_COLORS[f.properties.depth_class] || "#68a2f8", fillOpacity: 0.32 }),
+  }).addTo(repairLayer);
+
+  const unitBounds = [];
   REPAIR.units.forEach((u) => {
     const st = stepByUnit[u.id] || u.greedy_step;
-    L.polyline(u.shape, { color: stepColor(st), weight: 6, opacity: 0.9 })
-      .bindTooltip(`#${st} ${esc(u.name)} (${fmt(u.cost_eur)} EUR, ${u.time_days} d)`)
-      .on("click", () => openRepairUnit(u.id)).addTo(repairLayer);
+    const col = stepColor(st);
+    L.polyline(u.shape, { interactive: false, color: "#0e151e", weight: 8, opacity: 0.65 }).addTo(repairLayer);
+    const seg = L.polyline(u.shape, { color: col, weight: 5, opacity: 0.95 })
+      .bindTooltip(
+        `<b>#${st} ${esc(u.name)}</b><br>${fmt(u.cost_eur)} € · ${u.time_days} ${tr("д", "d")} · B ${(u.share_b * 100).toFixed(0)}% / C ${(u.share_c * 100).toFixed(0)}% / A ${(u.share_a * 100).toFixed(0)}%`,
+        { sticky: false }
+      )
+      .on("mouseover", function () { this.setStyle({ weight: 8, opacity: 1 }); this.bringToFront(); })
+      .on("mouseout", function () { this.setStyle({ weight: 5, opacity: 0.95 }); })
+      .on("click", () => openRepairUnit(u.id))
+      .addTo(repairLayer);
+    unitBounds.push(seg.getBounds());
   });
-  REPAIR.nach_top_segments.forEach((s) => L.polyline(s.shape, { color: "#7c3aed", weight: 3, dashArray: "2 5" })
-    .bindTooltip(`NACH ${s.nach}, ${esc(s.road)}`).addTo(nachLayer));
+  REPAIR.nach_top_segments.forEach((s) => L.polyline(s.shape, { color: "#7c3aed", weight: 3.5, dashArray: "4 5" })
+    .bindTooltip(`NACH ${s.nach} · ${esc(s.road)}`, { sticky: false }).addTo(nachLayer));
+
+  if (fit) {
+    const fg = unitBounds.length ? L.latLngBounds(unitBounds[0]) : null;
+    unitBounds.forEach((b) => fg && fg.extend(b));
+    if (fg && fg.isValid()) map.fitBounds(fg.pad(0.15));
+    else if (floodGeo.getBounds().isValid()) map.fitBounds(floodGeo.getBounds().pad(0.15));
+  }
 }
 
 function openRepairUnit(id) {
@@ -1572,12 +1714,18 @@ function renderRepairTab() {
       <div class="kpi"><b>${fmt(t.people_without_life_critical_access_at_start)}</b><small>${tr("без болница", "cut off")}</small></div>
     </div>
     <div class="card">${repairCurveSvg(REPAIR.curve)}</div>
+    <div class="provenance-row" style="margin:6px 0 8px">
+      <span><span class="dot" style="background:#d43333"></span>${tr("#1–10 критични", "#1–10 top")}</span>
+      <span><span class="dot" style="background:#e5711c"></span>${tr("#11–30 високи", "#11–30 high")}</span>
+      <span><span class="dot" style="background:#d4a116"></span>${tr("#31+ стандартни", "#31+ standard")}</span>
+      <span class="muted">${tr("Кликнете ред за фокус на картата", "Click a row to zoom on map")}</span>
+    </div>
     <div class="table-wrap">
       <table class="sheet-table"><tr><th>#</th><th>${tr("Участък", "Section")}</th><th class="num">F</th><th class="num">${tr("Ремонт EUR", "Cost EUR")}</th><th class="num">${tr("Дни", "Days")}</th></tr>
         ${rows.map((r) => {
           const deltaStr = r.rank_delta > 0 ? ` <span style="color:#27b660">+${r.rank_delta}</span>` : r.rank_delta < 0 ? ` <span style="color:#e5711c">${r.rank_delta}</span>` : "";
           const hospBadge = r.hosp_cut ? ` <span class="badge-hosp">${tr("Болница", "Hospital")}</span>` : "";
-          return `<tr class="opt-row" onclick="repairFocus('${esc(r.unit)}')"><td><b>${r.step}</b>${deltaStr}</td><td>${esc(r.name)}${hospBadge}</td><td class="num">${r.F.toFixed(3)}</td>
+          return `<tr class="opt-row" onclick="repairFocus('${esc(r.unit)}')"><td><span class="dot" style="background:${stepColor(r.step)}"></span><b>${r.step}</b>${deltaStr}</td><td>${esc(r.name)}${hospBadge}</td><td class="num">${r.F.toFixed(3)}</td>
           <td class="num">${fmt(r.cost_eur)}</td><td class="num">${r.start_day}–${r.end_day}</td></tr>`;
         }).join("")}</table>
     </div>

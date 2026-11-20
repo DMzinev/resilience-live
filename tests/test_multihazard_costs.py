@@ -396,7 +396,27 @@ def test_b3_ui_shows_severed_c1_unserved_od_and_data_gaps():
     assert "— (severed)" in app_js and "— (прекъснат)" in app_js
     assert "unserved_demand" in app_js and "blocked_journeys_per_day" in app_js
     assert "data_gaps" in app_js and "od_gravity" in app_js
-    assert "?v=11" in index_html
+    assert "?v=12" in index_html
+
+
+def test_ui_live_separation_gabrovo_tooltips_and_whatif():
+    app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    # 1. Live mode must not paint static Tsarevo overlays or banner
+    assert 'const showS1 = ACTIVE_MODE === "s1";' in app_js
+    assert 'const show = ACTIVE_MODE === "s1";' in app_js
+    assert "openS1FromLive" in app_js
+    # 2. Hover tooltips must not be permanent and background polygons must be non-interactive
+    assert "permanent: true" not in app_js
+    assert "interactive: false" in app_js
+    assert "setTooltipContent" in app_js
+    # 3. Gabrovo repair load must not block on slow /v1/network?region=gabrovo
+    assert "repairReqSeq" in app_js
+    assert "await loadNetwork(REPAIR_REGION" not in app_js
+    # 4. Crossing what-if uses /v1/costs/scenario for full C1/C2/C3 indirect impact
+    whatif_idx = app_js.index("window.whatIf = async")
+    whatif_slice = app_js[whatif_idx:whatif_idx + 1400]
+    assert "/v1/costs/scenario" in whatif_slice
+    assert "C1_detour_delay" in whatif_slice
 
 
 def test_b5_plain_banners_and_switching_vs_winner():
