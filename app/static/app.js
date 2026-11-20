@@ -256,9 +256,28 @@ function updateMapBanner() {
   }
   const opt = econ.options.find((o) => o.opt === SELECTED_OPT) || econ.options[3];
   const compLabel = tr(econ.comparison?.label_bg || "", econ.comparison?.label_en || "");
-  const suffix = opt.verdict_en ? ` · <i>${esc(tr(opt.verdict_bg, opt.verdict_en))}</i>` : (compLabel ? ` · <i>${esc(compLabel)}</i>` : "");
+  const verdictTxt = opt.verdict_en ? tr(opt.verdict_bg, opt.verdict_en) : compLabel;
+  const bannerTxt = tr(opt.banner_bg, opt.banner_en);
   impactBanner.hidden = false;
-  impactBanner.innerHTML = `<div class="map-impact-inner opt-${SELECTED_OPT}">${tr(opt.banner_bg, opt.banner_en)}${suffix}</div>`;
+  impactBanner.textContent = "";
+  const inner = document.createElement("div");
+  inner.className = `map-impact-inner opt-${SELECTED_OPT}`;
+  const colonIdx = bannerTxt.indexOf(":");
+  if (colonIdx > 0) {
+    const bEl = document.createElement("b");
+    bEl.textContent = bannerTxt.slice(0, colonIdx + 1);
+    inner.appendChild(bEl);
+    inner.appendChild(document.createTextNode(bannerTxt.slice(colonIdx + 1)));
+  } else {
+    inner.appendChild(document.createTextNode(bannerTxt));
+  }
+  if (verdictTxt) {
+    inner.appendChild(document.createTextNode(" · "));
+    const em = document.createElement("i");
+    em.textContent = verdictTxt;
+    inner.appendChild(em);
+  }
+  impactBanner.appendChild(inner);
 }
 
 function updateLegend() {

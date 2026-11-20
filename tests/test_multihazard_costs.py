@@ -399,6 +399,17 @@ def test_b3_ui_shows_severed_c1_unserved_od_and_data_gaps():
     assert "?v=11" in index_html
 
 
+def test_b5_plain_banners_and_switching_vs_winner():
+    res = costs.compare_repair_options(repair_days_a=10.0, repair_days_b=2.0, bypass_days_b=2.0)
+    assert res["comparison"]["lower_cost_code"] == "first_b"
+    sw_win = res["comparison"]["switching_vs_winner"]
+    assert sw_win is not None and sw_win["winner_code"] == "first_b"
+    for opt in res["options"]:
+        opp = opt["opportunity_cost"]
+        assert "<b>" not in (opp.get("banner_en") or "")
+        assert "<b>" not in (opp.get("banner_bg") or "")
+
+
 def test_t6_isolation_cost_renamed_and_boundary_documented():
     res = costs.compare_repair_options()
     for opt in res["options"]:

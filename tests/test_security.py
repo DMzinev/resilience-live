@@ -224,16 +224,32 @@ def test_t2_no_global_lockout_and_trusted_proxy_backoff(tmp_path, monkeypatch):
             )
             assert r.status_code == 401
 
-        retry_afters = []
-        for _ in range(20):
-            blk = client.post(
+        # Attempts during an active lockout must NOT extend the lockout window (B5)
+        blk1 = client.post(
+            "/v1/reports",
+            json=bad_payload,
+            headers={"X-Operator-Key": "wrong-key", "X-Forwarded-For": "198.51.100.10"},
+        )
+        assert blk1.status_code == 429
+        first_retry = int(blk1.headers["retry-after"])
+        for _ in range(5):
+            blk_again = client.post(
                 "/v1/reports",
                 json=bad_payload,
                 headers={"X-Operator-Key": "wrong-key", "X-Forwarded-For": "198.51.100.10"},
             )
-            assert blk.status_code == 429
-            retry_afters.append(int(blk.headers["retry-after"]))
-        assert retry_afters[-1] > retry_afters[0]
+            assert blk_again.status_code == 429
+            assert int(blk_again.headers["retry-after"]) <= first_retry
+
+        # After lockout expires, a new failure wave escalates exponential backoff
+        client.app.state.auth_lockouts["198.51.100.10"] = 0.0
+        blk2 = client.post(
+            "/v1/reports",
+            json=bad_payload,
+            headers={"X-Operator-Key": "wrong-key", "X-Forwarded-For": "198.51.100.10"},
+        )
+        assert blk2.status_code == 429
+        assert int(blk2.headers["retry-after"]) > first_retry
 
         # Even after 30 total failures from source A, valid operator from source B succeeds
         ok = client.post(

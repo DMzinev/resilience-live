@@ -152,10 +152,6 @@ def _authorise(key, request: Optional[Request] = None):
         if until is not None:
             if until > now_t:
                 retry_s = max(1, int(math.ceil(until - now_t)))
-                if strikes is not None:
-                    strikes[ip] = min(_AUTH_MAX_BACKOFF_EXP + 1, strikes.get(ip, 1) + 1)
-                    next_wait = _AUTH_WINDOW_S * (2 ** min(_AUTH_MAX_BACKOFF_EXP, strikes[ip] - 1))
-                    lockouts[ip] = max(until, now_t + next_wait)
                 raise HTTPException(
                     429,
                     f"Too many failed operator key attempts from this source; retry in {retry_s} seconds.",

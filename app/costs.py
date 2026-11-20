@@ -1077,16 +1077,16 @@ def compare_repair_options(
                     if extra_iso_opt1_vs_opt2_eur is not None else "Insufficient data for Road B isolation comparison"
                 ),
                 "banner_en": (
-                    f"<b>Option 1 (First A):</b> Conditional comprehensive cost "
+                    f"Option 1 (First A): Conditional comprehensive cost "
                     f"{o1['sb']['comprehensive_indirect_eur']:,} EUR; {pop_str} residents cut off {h_str}d."
                     if o1["sb"]["comprehensive_indirect_eur"] is not None
-                    else f"<b>Option 1 (First A):</b> Insufficient data; {pop_str} residents cut off {h_str}d."
+                    else f"Option 1 (First A): Insufficient data; {pop_str} residents cut off {h_str}d."
                 ),
                 "banner_bg": (
-                    f"<b>Вариант 1 (Първо А):</b> Моделиран пълен разход "
+                    f"Вариант 1 (Първо А): Моделиран пълен разход "
                     f"{o1['sb']['comprehensive_indirect_eur']:,} €; {pop_str} жители без болница {h_str}д."
                     if o1["sb"]["comprehensive_indirect_eur"] is not None
-                    else f"<b>Вариант 1 (Първо А):</b> Недостатъчни данни; {pop_str} жители без болница {h_str}д."
+                    else f"Вариант 1 (Първо А): Недостатъчни данни; {pop_str} жители без болница {h_str}д."
                 ),
             },
         },
@@ -1145,16 +1145,16 @@ def compare_repair_options(
                     if extra_detour_opt2_vs_opt1_eur is not None else "Insufficient data for Road A detour comparison"
                 ),
                 "banner_en": (
-                    f"<b>Option 2 (First B):</b> Conditional comprehensive cost "
+                    f"Option 2 (First B): Conditional comprehensive cost "
                     f"{o2['sb']['comprehensive_indirect_eur']:,} EUR; {pop_str} wait {b_str}d."
                     if o2["sb"]["comprehensive_indirect_eur"] is not None
-                    else f"<b>Option 2 (First B):</b> Insufficient data; {pop_str} wait {b_str}d."
+                    else f"Option 2 (First B): Insufficient data; {pop_str} wait {b_str}d."
                 ),
                 "banner_bg": (
-                    f"<b>Вариант 2 (Първо Б):</b> Моделиран пълен разход "
+                    f"Вариант 2 (Първо Б): Моделиран пълен разход "
                     f"{o2['sb']['comprehensive_indirect_eur']:,} €; {pop_str} души чакат {b_str}д."
                     if o2["sb"]["comprehensive_indirect_eur"] is not None
-                    else f"<b>Вариант 2 (Първо Б):</b> Недостатъчни данни; {pop_str} души чакат {b_str}д."
+                    else f"Вариант 2 (Първо Б): Недостатъчни данни; {pop_str} души чакат {b_str}д."
                 ),
             },
         },
@@ -1220,16 +1220,16 @@ def compare_repair_options(
                     if comp_saved_3_v_1 is not None else f"Insufficient data; +{byp_str}d delay on A"
                 ),
                 "banner_en": (
-                    f"<b>Option 3 (Bypass B):</b> {pop_str} residents regain hospital access on Day {byp_str}; "
+                    f"Option 3 (Bypass B): {pop_str} residents regain hospital access on Day {byp_str}; "
                     f"conditional comprehensive cost {o3['sb']['comprehensive_indirect_eur']:,} EUR."
                     if o3["sb"]["comprehensive_indirect_eur"] is not None
-                    else f"<b>Option 3 (Bypass B):</b> {pop_str} residents regain access on Day {byp_str}; insufficient data for EUR comparison."
+                    else f"Option 3 (Bypass B): {pop_str} residents regain access on Day {byp_str}; insufficient data for EUR comparison."
                 ),
                 "banner_bg": (
-                    f"<b>Вариант 3 (Обход Б):</b> {pop_str} души имат достъп до болница от Ден {byp_str}; "
+                    f"Вариант 3 (Обход Б): {pop_str} души имат достъп до болница от Ден {byp_str}; "
                     f"моделиран пълен разход {o3['sb']['comprehensive_indirect_eur']:,} €."
                     if o3["sb"]["comprehensive_indirect_eur"] is not None
-                    else f"<b>Вариант 3 (Обход Б):</b> {pop_str} души имат достъп от Ден {byp_str}; недостатъчни данни за € сравнение."
+                    else f"Вариант 3 (Обход Б): {pop_str} души имат достъп от Ден {byp_str}; недостатъчни данни за € сравнение."
                 ),
             },
         },
@@ -1328,7 +1328,7 @@ def compare_repair_options(
                     o["verdict_bg"] = f"+{d_low:,} € спрямо най-ниския ({o['hospital_cut_days']:g}д без болница)"
                 o["verdict"] = o["verdict_en"]
 
-    # Analytical break-even isolation rate between Opt 1 and Opt 3 (only if all non-isolation inputs exist)
+    # Analytical break-even isolation rate: Opt 1 vs Opt 3 (preserved) + winner vs best alternative
     switching_iso = None
     if (
         bypass_available
@@ -1344,6 +1344,28 @@ def compare_repair_options(
         sw = (non_iso_3 - non_iso_1) / ((horizon_days - bypass_days_b) * scaled_pop_b)
         if sw >= 0:
             switching_iso = round(sw, 2)
+
+    switching_vs_winner = None
+    if comp_status == "conditional_comparison" and lower_opt is not None and scaled_pop_b and scaled_pop_b > 0:
+        ranked_cands = sorted(candidates, key=lambda x: x["science_indirect_breakdown"]["comprehensive_indirect_eur"])
+        w_opt = ranked_cands[0]
+        r_opt = ranked_cands[1] if len(ranked_cands) > 1 else None
+        if r_opt is not None and w_opt["hospital_cut_days"] is not None and r_opt["hospital_cut_days"] is not None:
+            d_cut = r_opt["hospital_cut_days"] - w_opt["hospital_cut_days"]
+            sw_rate = None
+            if abs(d_cut) > 1e-9:
+                non_w = w_opt["science_indirect_breakdown"]["comprehensive_indirect_eur"] - w_opt["science_indirect_breakdown"]["isolation_cost_eur_assumed"]
+                non_r = r_opt["science_indirect_breakdown"]["comprehensive_indirect_eur"] - r_opt["science_indirect_breakdown"]["isolation_cost_eur_assumed"]
+                val = (non_w - non_r) / (d_cut * scaled_pop_b)
+                if val >= 0:
+                    sw_rate = round(val, 2)
+            switching_vs_winner = {
+                "winner_option": w_opt["option"],
+                "winner_code": w_opt["code"],
+                "runner_up_option": r_opt["option"],
+                "runner_up_code": r_opt["code"],
+                "isolation_eur_per_person_day": sw_rate,
+            }
 
     settlements = [
         {
@@ -1374,6 +1396,7 @@ def compare_repair_options(
             "label_en": label_en,
             "label_bg": label_bg,
             "switching_isolation_eur_per_person_day_opt1_vs_opt3": switching_iso,
+            "switching_vs_winner": switching_vs_winner,
         },
         "data_gaps": data_gaps,
         "parameters": {
