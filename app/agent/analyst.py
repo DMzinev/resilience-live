@@ -189,12 +189,13 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
 def _call_gemini(prompt: str, api_key: str) -> dict[str, Any]:
     """Server-side Gemini API call (enabled via ANALYST_LLM_ENABLED=1 and GEMINI_API_KEY)."""
     model = os.environ.get("ANALYST_LLM_MODEL", "gemini-2.5-flash")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
     body = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
     }
-    resp = httpx.post(url, json=body, timeout=20.0)
+    resp = httpx.post(url, json=body, headers=headers, timeout=20.0)
     resp.raise_for_status()
     data = resp.json()
     text = data["candidates"][0]["content"]["parts"][0]["text"]
@@ -318,7 +319,8 @@ def explain_scenario(
             return dict(parsed)
         except Exception as exc:
             result = _deterministic_brief(tool_outputs)
-            result["llm_fallback_reason"] = f"{type(exc).__name__}: {str(exc)[:160]}"
+            msg = str(exc).replace(api_key, "[REDACTED]") if api_key else str(exc)
+            result["llm_fallback_reason"] = f"{type(exc).__name__}: {msg[:160]}"
             return result
 
     result = _deterministic_brief(tool_outputs)

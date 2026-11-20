@@ -174,8 +174,10 @@ def test_real_llm_http_pipeline_via_mock_transport(monkeypatch):
     }
 
     captured_prompts = []
+    captured_requests = []
 
-    def fake_post(url, json=None, timeout=20.0):
+    def fake_post(url, json=None, headers=None, timeout=20.0):
+        captured_requests.append({"url": url, "headers": headers or {}})
         captured_prompts.append(json["contents"][0]["parts"][0]["text"])
         body = {"candidates": [{"content": {"parts": [{"text": __import__("json").dumps(gemini_json)}]}}]}
         return httpx.Response(200, json=body, request=httpx.Request("POST", url))
@@ -187,11 +189,24 @@ def test_real_llm_http_pipeline_via_mock_transport(monkeypatch):
     res = analyst.explain_scenario(net=net, crossings=["X027"], hours=24.0, journeys=1500, occupancy=1.5, use_cache=False)
     assert res["mode"] == "gemini_validated"
     assert captured_prompts and "<UNTRUSTED_FEED_AND_TOOL_DATA>" in captured_prompts[0]
+    assert captured_requests
+    assert "key=" not in captured_requests[0]["url"]
+    assert "fake-test-key" not in captured_requests[0]["url"]
+    assert captured_requests[0]["headers"].get("x-goog-api-key") == "fake-test-key"
 
     gemini_json["narrative"] = "All roads are safe and 999999 residents helped."
     fallback = analyst.explain_scenario(net=net, crossings=["X027"], hours=24.0, journeys=1500, occupancy=1.5, use_cache=False)
     assert fallback["mode"] == "deterministic_explainer"
     assert "ValidationError" in fallback["llm_fallback_reason"]
+
+    def failing_post(url, json=None, headers=None, timeout=20.0):
+        raise RuntimeError("connection error carrying fake-test-key leaked in exception")
+
+    monkeypatch.setattr(analyst.httpx, "post", failing_post)
+    secret_fallback = analyst.explain_scenario(net=net, crossings=["X027"], hours=24.0, journeys=1500, occupancy=1.5, use_cache=False)
+    assert secret_fallback["mode"] == "deterministic_explainer"
+    assert "fake-test-key" not in secret_fallback["llm_fallback_reason"]
+    assert "[REDACTED]" in secret_fallback["llm_fallback_reason"]
 
 
 def test_v1_endpoints_and_timing(client):
