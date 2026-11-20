@@ -242,3 +242,23 @@ def test_t2_no_global_lockout_and_trusted_proxy_backoff(tmp_path, monkeypatch):
             headers={"X-Operator-Key": "correct-horse-key", "X-Forwarded-For": "203.0.113.42"},
         )
         assert ok.status_code == 200
+
+
+def test_t3_compute_endpoint_bounds_and_rate_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'sec_t3.db'}")
+    monkeypatch.setattr(config, "POLLING", False)
+
+    with TestClient(main.app) as client:
+        too_many = ["X045"] * 21
+        r_scen = client.post("/v1/costs/scenario", json={"crossings": too_many})
+        assert r_scen.status_code == 422
+        r_exp = client.post("/v1/analyst/explain", json={"crossings": too_many})
+        assert r_exp.status_code == 422
+
+        for _ in range(30):
+            r = client.post("/v1/costs/compare", json={})
+            assert r.status_code == 200
+
+        assert client.post("/v1/costs/compare", json={}).status_code == 429
+        assert client.post("/v1/costs/scenario", json={"crossings": ["X045"]}).status_code == 429
+        assert client.post("/v1/analyst/explain", json={"crossings": ["X045"]}).status_code == 429

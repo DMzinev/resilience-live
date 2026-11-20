@@ -46,6 +46,7 @@ async def lifespan(app):
     app.state.auth_failures = {}
     app.state.auth_lockouts = {}
     app.state.auth_strikes = {}
+    app.state.compute_requests = {}
     engine.start()
     yield
     await engine.stop()
@@ -74,6 +75,8 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "P
 _AUTH_WINDOW_S = 60.0
 _AUTH_MAX_FAILS = 10
 _AUTH_MAX_BACKOFF_EXP = 4
+_COMPUTE_WINDOW_S = 60.0
+_COMPUTE_MAX_REQUESTS = 30
 
 
 @app.middleware("http")
@@ -108,6 +111,30 @@ def _client_ip(request: Optional[Request]) -> str:
 def _prune_window(q: deque, now_t: float, window_s: float = _AUTH_WINDOW_S) -> None:
     while q and now_t - q[0] > window_s:
         q.popleft()
+
+
+def _check_compute_rate_limit(request: Optional[Request]) -> None:
+    if request is None:
+        return
+    reqs = getattr(request.app.state, "compute_requests", None)
+    if reqs is None:
+        return
+    ip = _client_ip(request)
+    now_t = time.monotonic()
+    q = reqs.setdefault(ip, deque())
+    _prune_window(q, now_t, _COMPUTE_WINDOW_S)
+    if len(q) >= _COMPUTE_MAX_REQUESTS:
+        retry_s = max(1, int(math.ceil(_COMPUTE_WINDOW_S - (now_t - q[0]))))
+        raise HTTPException(
+            429,
+            f"Compute rate limit exceeded ({_COMPUTE_MAX_REQUESTS} requests per {int(_COMPUTE_WINDOW_S)}s).",
+            headers={"Retry-After": str(retry_s)},
+        )
+    q.append(now_t)
+    if len(reqs) > 4096:
+        cutoff = now_t - _COMPUTE_WINDOW_S
+        for k in [k for k, dq in reqs.items() if not dq or dq[-1] < cutoff]:
+            reqs.pop(k, None)
 
 
 def _authorise(key, request: Optional[Request] = None):
@@ -345,7 +372,7 @@ async def post_scenario(request: Request, body: Scenario):
 
 class CostScenario(BaseModel):
     region: str = "burgas_south"
-    crossings: Optional[list[str]] = None
+    crossings: Optional[list[str]] = Field(default=None, max_length=20)
     event_id: Optional[str] = None
     hours: Optional[float] = None
     journeys: Optional[float] = None
@@ -538,6 +565,7 @@ async def get_hazard_footprint(request: Request, event_id: str, region: str = "b
 @app.post("/v1/costs/scenario")
 async def post_cost_scenario(request: Request, body: CostScenario):
     """Multi-hazard indirect-cost model (C1-C6, service tiers, seasonal demand, Monte Carlo P10-P90)."""
+    _check_compute_rate_limit(request)
     try:
         return await asyncio.to_thread(_compute_cost_scenario, request.app.state.net, _engine(request), body)
     except ValueError as err:
@@ -545,8 +573,9 @@ async def post_cost_scenario(request: Request, body: CostScenario):
 
 
 @app.post("/v1/costs/compare")
-async def post_cost_compare(body: RepairComparisonRequest):
+async def post_cost_compare(request: Request, body: RepairComparisonRequest):
     """Compare Road A vs Road B repair sequences with A* VOC/CO2/logistics indirect costs."""
+    _check_compute_rate_limit(request)
     try:
         return await asyncio.to_thread(
             costs.compare_repair_options,
@@ -576,6 +605,7 @@ async def get_eu_space_resilience(request: Request):
 @app.post("/v1/analyst/explain")
 async def post_analyst_explain(request: Request, body: CostScenario):
     """Rule-based analyst briefing grounded strictly in deterministic tool outputs."""
+    _check_compute_rate_limit(request)
     try:
         base_net = request.app.state.net
         net = base_net if body.region == "burgas_south" else network.load_region(body.region)
