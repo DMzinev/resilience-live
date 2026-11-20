@@ -12,7 +12,7 @@ import random
 from datetime import datetime, timezone
 from typing import Any
 
-from . import assumptions, network
+from . import assumptions, network, od_demand
 from .geo import percentile
 from .hazard_adapters.base import DurationEstimate, EdgeRef, HazardFootprint
 
@@ -351,16 +351,39 @@ def evaluate(
     }
 
     max_detour = detour_info["max_detour_min"]
-    c1_ph: float | None = None
+    proxy_ph: float | None = None
     c1_status = "unknown"
     if not edge_set:
-        c1_ph, c1_status = 0.0, "modelled"
+        proxy_ph, c1_status = 0.0, "modelled"
     elif eff_journeys is not None and eff_occupancy is not None and dur_hours is not None:
         if max_detour is not None:
-            c1_ph = round(eff_journeys * (dur_hours / 24.0) * eff_occupancy * max_detour / 60.0)
+            proxy_ph = round(eff_journeys * (dur_hours / 24.0) * eff_occupancy * max_detour / 60.0)
             c1_status = "assumed_fallback" if traffic_source == "road_class_default" else "modelled"
         else:
-            c1_ph, c1_status = 0.0, "severed_no_detour"
+            proxy_ph, c1_status = 0.0, "severed_no_detour"
+
+    pop_places = [p for p in (getattr(net, "data", {}).get("places") or []) if (p.get("population") or 0) > 0]
+    od_res: dict[str, Any] | None = None
+    c1_method = "worst_detour_proxy"
+    if len(pop_places) >= 2 and hasattr(net, "times"):
+        od_model = od_demand.build_od(net)
+        od_res = od_demand.evaluate_od(
+            od_model,
+            net,
+            edge_set,
+            journeys=eff_journeys,
+            occupancy=eff_occupancy if eff_occupancy is not None else assumptions.DEFAULT_OCCUPANCY,
+            hours=dur_hours if dur_hours is not None else 24.0,
+        )
+        c1_method = "od_gravity"
+        data_gaps.append("through-traffic not modelled")
+
+    c1_ph: float | None = proxy_ph
+    if c1_method == "od_gravity" and od_res is not None:
+        if dur_hours is None or eff_journeys is None:
+            c1_ph = None
+        else:
+            c1_ph = float(od_res["c1_person_hours"]) if od_res["c1_person_hours"] is not None else None
 
     blocked_journeys_per_day: float | None = None
     blocked_journeys_basis: str | None = None
@@ -384,20 +407,31 @@ def evaluate(
             blocked_journeys_basis = "all supplied journeys (proxy)"
     else:
         unserved_demand = "partial"
-        blocked_journeys_per_day = None
-        blocked_journeys_basis = "share of journeys crossing the severed link not modelled"
-        data_gaps.append("Mixed severed and reroutable closures: share of journeys crossing the severed link not modelled.")
+        if (
+            c1_method == "od_gravity"
+            and od_res is not None
+            and eff_journeys is not None
+            and (od_res["unserved_trips_per_day"] or 0.0) > 0.0
+        ):
+            blocked_journeys_per_day = od_res["unserved_trips_per_day"]
+            blocked_journeys_basis = f"OD gravity model (beta={od_res['beta']} assumed)"
+        else:
+            blocked_journeys_per_day = None
+            blocked_journeys_basis = "share of journeys crossing the severed link not modelled"
+            data_gaps.append("Mixed severed and reroutable closures: share of journeys crossing the severed link not modelled.")
 
     c1_proxy_note = (
-        "Worst-detour proxy: applies the maximum detour across evaluated closed edges to all supplied traffic, "
-        "not the baseline Section 4.2 origin-destination sum."
+        "Origin-destination (OD) gravity model (beta assumed, place-to-place trips only; through-traffic not modelled)."
+        if c1_method == "od_gravity"
+        else "Worst-detour proxy: applies the maximum detour across evaluated closed edges to all supplied traffic, "
+             "not the baseline Section 4.2 origin-destination sum."
     )
     if c1_status == "severed_no_detour":
         c1_note = (
             "C1 = 0 under a severed route means no detours were taken because all routes are blocked "
             "(trips are unserved, not free of loss). " + c1_proxy_note
         )
-    elif unserved_demand == "partial":
+    elif unserved_demand == "partial" and blocked_journeys_per_day is None:
         c1_note = (
             "Mixed closure: share of journeys crossing the severed link not modelled "
             "(blocked journeys are unknown, not 0). " + c1_proxy_note
@@ -421,9 +455,19 @@ def evaluate(
         )
     c5_person_days = round(displaced_pop * dur_hours / 24.0, 1) if dur_hours is not None else None
 
+    mc_journeys = (
+        od_res["rerouted_trips_per_day"]
+        if (c1_method == "od_gravity" and od_res is not None and eff_journeys is not None)
+        else eff_journeys
+    )
+    mc_detour = (
+        od_res["mean_detour_min"]
+        if (c1_method == "od_gravity" and od_res is not None)
+        else max_detour
+    )
     c1_samples, c2_samples, c3_pop_samples, c3_ph_samples, c4_samples, c5_samples = _run_monte_carlo_draws(
         random.Random(seed), draws, dur_hours, p10_h, p90_h, c3_people, t1_place_times,
-        t1_thresh, c4_count, displaced_pop, edge_set, eff_journeys, eff_occupancy, max_detour,
+        t1_thresh, c4_count, displaced_pop, edge_set, mc_journeys, eff_occupancy, mc_detour,
     )
 
     def _range(samples: list[float], ndigits: int = 0) -> dict[str, int | float | None]:
@@ -475,6 +519,7 @@ def evaluate(
                 "p90": c1_range["p90"],
                 "unit": "person-hours (active detour travel time)",
                 "status": c1_status,
+                "c1_method": c1_method,
                 "blocked_journeys_per_day": blocked_journeys_per_day,
                 "blocked_journeys_basis": blocked_journeys_basis,
                 "unserved_demand": unserved_demand,
@@ -501,6 +546,9 @@ def evaluate(
         "components": {
             "C1_detour_delay": {
                 "person_hours": round(c1_ph) if c1_ph is not None else None,
+                "proxy_person_hours": round(proxy_ph) if proxy_ph is not None else None,
+                "c1_method": c1_method,
+                "od": od_res,
                 "p10": c1_range["p10"],
                 "p50": c1_range["p50"],
                 "p90": c1_range["p90"],

@@ -67,6 +67,9 @@ SEASONAL_MULTIPLIER_RANGE = (1.0, 5.0)
 
 DEFAULT_OCCUPANCY = 1.5
 OCCUPANCY_BOUNDS = (1.0, 5.0)
+OD_GRAVITY_BETA = 0.05
+OD_GRAVITY_BETA_BAND = (0.02, 0.10)
+OD_UNSERVED_PENALTY_MIN = 480.0
 DEFAULT_VALUE_OF_TIME_EUR = 12.5
 DEFAULT_DAILY_ISOLATION_COST_EUR = 30.0
 DEFAULT_VEHICLE_OPERATING_COST_EUR_KM = 0.28
@@ -192,6 +195,15 @@ def assumptions_report(overrides: dict[str, Any] | None = None) -> list[dict[str
             "provenance_status": "team_assumption_unverified",
             "source": "Technical Proposal Section 4.4 (unverified engineering fallback; no RIA traffic counts yet)",
             "note": "Never applied silently; only used when traffic_mode='road_class_default'.",
+        },
+        {
+            "name": "demand.od_gravity_beta",
+            "value": ov.get("od_beta", OD_GRAVITY_BETA),
+            "unit": "1/min",
+            "owner": "team",
+            "provenance_status": "team_assumption_unverified",
+            "source": "Technical Proposal Section 4.2 (gravity decay parameter; sensitivity band [0.02, 0.10])",
+            "note": "Exponential distance-decay exponent in w_ij = pop_i * pop_j * exp(-beta * t0_ij). Through-traffic is not modelled.",
         },
         {
             "name": "uncertainty.monte_carlo_draws",

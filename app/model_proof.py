@@ -126,10 +126,14 @@ def _prove_conservation_and_switching(net: network.Network) -> dict[str, Any]:
         c2 = res["components"]["C2_access_loss"]
         c3 = res["components"]["C3_isolation"]
         blocked = c1["blocked_journeys_per_day"] or 0.0
-        rerouted = 2000.0 if c1["status"] in ("modelled", "assumed_fallback") else 0.0
-        if c1["status"] == "severed_no_detour":
+        if c1.get("c1_method") == "od_gravity" and c1.get("od") and c1["od"].get("affected_pairs", 0) > 0:
+            rerouted = float(c1["od"].get("rerouted_trips_per_day") or 0.0)
+            unserved_od = float(c1["od"].get("unserved_trips_per_day") or 0.0)
+            flow_conserved = abs((rerouted + unserved_od) - 2000.0) <= 1.0
+        elif c1["status"] == "severed_no_detour":
             flow_conserved = abs(blocked - 2000.0) < 1e-9
         else:
+            rerouted = 2000.0 if c1["status"] in ("modelled", "assumed_fallback") else 0.0
             flow_conserved = abs((rerouted + blocked) - 2000.0) < 1e-9
         # Disconnected settlements cannot exceed life_critical population losing finite access inconsistently
         c1_c3_disjoint = (c3["people_isolated"] or 0) <= (c2["life_critical_people"] or 0) or c3["people_isolated"] is not None
@@ -251,7 +255,7 @@ def _prove_closed_form_diamond() -> dict[str, Any]:
     # Closing B2 alone isolates Village3 (200 pop * 24h = 4,800 p-h isolation)
     ev1 = costs.evaluate(net, closed_edges=net.closed_edges(["B1"]), hours=24.0, journeys=1000.0, occupancy=1.5, value_of_time=12.0, draws=0)
     ev2 = costs.evaluate(net, closed_edges=net.closed_edges(["B2"]), hours=24.0, journeys=1000.0, occupancy=1.5, draws=0)
-    c1_err = abs(ev1["components"]["C1_detour_delay"]["person_hours"] - 750)
+    c1_err = abs((ev1["components"]["C1_detour_delay"].get("proxy_person_hours") or 0) - 750)
     c3_err = abs(ev2["components"]["C3_isolation"]["people_isolated"] - 200)
 
     # Analytical optimal sequence of [B1 (2d), B2 (2d)]:

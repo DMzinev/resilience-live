@@ -210,21 +210,33 @@ def run_backtest() -> str:
         "",
         "### Three-Bound S1 Headline (`X045` + `X027` closed, bbox extended to `41.97–42.52 N, 27.35–28.05 E` incl. Rezovo)",
         "",
-        "| Network bound | Ahtopol → Tier 1 (before → after) | Rezovo → Tier 1 (after) | Isolated settlements (standard vehicles vs bound) | C1 detour (Base / P50, P10–P90) | C3 isolation 48 h scenario (Base / P50, P10–P90) |",
-        "|---|---|---|---|---|---|",
+        "| Network bound | Ahtopol → Tier 1 (before → after) | Rezovo → Tier 1 (after) | Isolated settlements (standard vehicles vs bound) | C1 OD (β=0.05; band 0.02–0.10) | C1 proxy (Base) | C3 isolation 48 h scenario (Base / P50, P10–P90) |",
+        "|---|---|---|---|---|---|---|",
     ]
     for label, res, ab, tb, aa, ta, ra in bounds:
         c1 = res["components"]["C1_detour_delay"]
         c2 = res["components"]["C2_access_loss"]
         c3 = res["components"]["C3_isolation"]
+        od = c1.get("od") or {}
+        band = od.get("beta_band") or {}
+        b_lo = band.get(0.02)
+        b_hi = band.get(0.10)
+        od_str = f"{c1['person_hours']:,} ({b_lo:,}–{b_hi:,})" if (b_lo is not None and b_hi is not None) else f"{c1['person_hours']:,}"
+        proxy_str = f"{c1.get('proxy_person_hours', c1['person_hours']):,}"
         after_str = f"{aa} min ({ta})" if aa is not None else "Cut off (no path)"
         rez_str = f"{ra} min" if ra is not None else "Cut off (no path)"
         iso_str = f"{c3['people_isolated']:,}: {', '.join(c3['disconnected_settlements'])}" if c3["people_isolated"] else f"0 in bound (C2 T1 lost={c2['life_critical_people']:,}; 2,485 remain isolated for standard buses/sedans)"
         lines.append(
             f"| {label} | {ab} min ({tb}) → {after_str} | {rez_str} | {iso_str} | "
-            f"{c1['person_hours']:,} / {c1['p50']:,} ({c1['p10']:,}–{c1['p90']:,}) | "
+            f"{od_str} | {proxy_str} | "
             f"{c3['person_hours']:,} / {c3['p50']:,} ({c3['p10']:,}–{c3['p90']:,}) |"
         )
+    lines.append("")
+    lines.append(
+        "> **C1 OD validation boundary:** Modelled; validated for internal consistency only; external validation requires "
+        "AADT counts or mobile/ANPR OD from API Bulgaria / municipal sources (data gap). "
+        "Gravity decay `β = 0.05 /min` (band `0.02–0.10`) is **Assumed**; through-traffic is not modelled (data gap)."
+    )
 
     lines.extend([
         "",

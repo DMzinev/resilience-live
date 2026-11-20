@@ -157,7 +157,7 @@ def test_acceptance_5_s2_emsr738_end_to_end_with_nsi_2021_and_cems_duration():
     assert res["components"]["C3_isolation"]["unknown_population_settlements"] == []
     assert res["components"]["C4_service_outage"]["facilities_closed"] == 3
     assert res["components"]["C5_displacement"]["population_displaced"] == 344
-    assert res["data_gaps"] == []
+    assert res["data_gaps"] == ["through-traffic not modelled"]
 
 
 def test_s1_three_road_bounds_including_rezovo():
@@ -330,11 +330,12 @@ def test_t4_blocked_trips_and_detour_truncation():
     assert "severed" in brief_sev["narrative"].lower()
     assert "no detours were taken" in brief_sev["narrative"].lower()
 
-    # 2. Reroutable single crossing: X024 alone -> 1,894 p-h unchanged
+    # 2. Reroutable single crossing: X024 alone -> proxy 1,894 p-h preserved; OD is 0 (no place-to-place path)
     fp_ok = flood.from_closures(net, ["X024"], event_id="S1-X024", duration_hours=24.0)
     res_ok = costs.evaluate(net, fp_ok, hours=24.0, journeys=2500, occupancy=1.5, draws=0)
     c1_ok = res_ok["components"]["C1_detour_delay"]
-    assert c1_ok["person_hours"] == 1894
+    assert c1_ok["proxy_person_hours"] == 1894
+    assert c1_ok["person_hours"] == 0
     assert c1_ok["blocked_journeys_per_day"] == 0.0
     assert c1_ok["unserved_demand"] == "none"
 
@@ -366,6 +367,10 @@ def test_b1_mixed_severed_and_reroutable_closures():
         assert c1["unserved_demand"] == "partial"
         assert c1["blocked_journeys_per_day"] != 0
         assert res["headline"]["detour_delay"]["unserved_demand"] == "partial"
+
+    fp_s1 = flood.from_closures(net, ["X027", "X045"], event_id="S1-mix", duration_hours=24.0)
+    res_s1 = costs.evaluate(net, fp_s1, hours=24.0, journeys=2500, occupancy=1.5, draws=0)
+    assert res_s1["components"]["C1_detour_delay"]["blocked_journeys_per_day"] > 0
 
     fp_x045 = flood.from_closures(net, ["X045"], event_id="X045", duration_hours=24.0)
     res_x045 = costs.evaluate(net, fp_x045, hours=24.0, journeys=2500, occupancy=1.5, draws=0)
