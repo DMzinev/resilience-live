@@ -167,9 +167,17 @@ def test_analyst_cache_is_bounded_and_static_assets_hardened():
     assert len(analyst._CACHE) == analyst._MAX_CACHE_ENTRIES
     assert "k0" not in analyst._CACHE
 
+    import base64
+    import hashlib
+
     index_html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-    assert 'integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="' in index_html
-    assert 'integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="' in index_html
+    css_bytes = (ROOT / "app" / "static" / "vendor" / "leaflet" / "leaflet.css").read_bytes()
+    js_bytes = (ROOT / "app" / "static" / "vendor" / "leaflet" / "leaflet.js").read_bytes()
+    assert b"\r\n" not in css_bytes, "vendored leaflet.css must stay LF so SRI matches on Linux"
+    css_sri = "sha256-" + base64.b64encode(hashlib.sha256(css_bytes).digest()).decode("ascii")
+    js_sri = "sha256-" + base64.b64encode(hashlib.sha256(js_bytes).digest()).decode("ascii")
+    assert f'integrity="{css_sri}"' in index_html
+    assert f'integrity="{js_sri}"' in index_html
 
     app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert "const safeUrl" in app_js

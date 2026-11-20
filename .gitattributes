@@ -1,0 +1,2 @@
+# Keep vendored assets byte-identical across Windows and Linux so SRI hashes match
+app/static/vendor/** -text
