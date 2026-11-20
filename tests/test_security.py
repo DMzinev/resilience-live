@@ -183,3 +183,26 @@ def test_analyst_cache_is_bounded_and_static_assets_hardened():
     head_sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
                               cwd=ROOT, text=True, capture_output=True, check=True).stdout.strip()
     assert head_sha in res.stdout
+
+
+def test_operator_key_rate_limited_under_xff_header_rotation(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'sec_auth_xff.db'}")
+    monkeypatch.setattr(config, "POLLING", False)
+    monkeypatch.setattr(config, "OPERATOR_KEY", "correct-horse-key")
+
+    with TestClient(main.app) as client:
+        payload = {"crossing": "C1", "action": "close", "note": "test"}
+        for i in range(25):
+            r = client.post(
+                "/v1/reports",
+                json=payload,
+                headers={"X-Operator-Key": "wrong-key", "X-Forwarded-For": f"10.0.0.{i + 1}"},
+            )
+            assert r.status_code == 401
+
+        blocked = client.post(
+            "/v1/reports",
+            json=payload,
+            headers={"X-Operator-Key": "wrong-key", "X-Forwarded-For": "10.0.0.99"},
+        )
+        assert blocked.status_code == 429

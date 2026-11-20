@@ -43,6 +43,7 @@ async def lifespan(app):
     app.state.networks = {"burgas_south": app.state.network}
     app.state.network_locks = {}
     app.state.auth_failures = {}
+    app.state.global_auth_failures = deque()
     engine.start()
     yield
     await engine.stop()
@@ -70,6 +71,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "P
 
 _AUTH_WINDOW_S = 60.0
 _AUTH_MAX_FAILS = 10
+_AUTH_GLOBAL_MAX_FAILS = 25
 
 
 @app.middleware("http")
@@ -95,25 +97,44 @@ def _client_ip(request: Optional[Request]) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _prune_window(q: deque, now_t: float) -> None:
+    while q and now_t - q[0] > _AUTH_WINDOW_S:
+        q.popleft()
+
+
 def _authorise(key, request: Optional[Request] = None):
     if not config.OPERATOR_KEY:
         raise HTTPException(403, "Operator writes are disabled: set OPERATOR_KEY on the server.")
     failures = getattr(request.app.state, "auth_failures", None) if request is not None else None
+    global_failures = getattr(request.app.state, "global_auth_failures", None) if request is not None else None
     ip = _client_ip(request)
+    peer = request.client.host if (request is not None and request.client) else None
     now_t = time.monotonic()
     if failures is not None:
         q = failures.setdefault(ip, deque())
-        while q and now_t - q[0] > _AUTH_WINDOW_S:
-            q.popleft()
+        _prune_window(q, now_t)
         if len(q) >= _AUTH_MAX_FAILS:
+            raise HTTPException(429, "Too many failed operator key attempts; retry in 60 seconds.")
+        if peer and peer != ip:
+            pq = failures.setdefault(f"peer:{peer}", deque())
+            _prune_window(pq, now_t)
+            if len(pq) >= _AUTH_GLOBAL_MAX_FAILS:
+                raise HTTPException(429, "Too many failed operator key attempts; retry in 60 seconds.")
+    if global_failures is not None:
+        _prune_window(global_failures, now_t)
+        if len(global_failures) >= _AUTH_GLOBAL_MAX_FAILS:
             raise HTTPException(429, "Too many failed operator key attempts; retry in 60 seconds.")
     if not hmac.compare_digest(str(key or ""), config.OPERATOR_KEY):
         if failures is not None:
             failures.setdefault(ip, deque()).append(now_t)
+            if peer and peer != ip:
+                failures.setdefault(f"peer:{peer}", deque()).append(now_t)
             if len(failures) > 4096:
                 cutoff = now_t - _AUTH_WINDOW_S
                 for k in [k for k, dq in failures.items() if not dq or dq[-1] < cutoff]:
                     failures.pop(k, None)
+        if global_failures is not None:
+            global_failures.append(now_t)
         raise HTTPException(401, "Wrong or missing operator key (header X-Operator-Key).")
     if failures is not None:
         failures.pop(ip, None)
@@ -486,7 +507,7 @@ async def post_cost_scenario(request: Request, body: CostScenario):
 
 @app.post("/v1/costs/compare")
 async def post_cost_compare(body: RepairComparisonRequest):
-    """Compare Road A vs Road B repair sequences with A* VOC/CO2/logistics indirect costs and !! ratings."""
+    """Compare Road A vs Road B repair sequences with A* VOC/CO2/logistics indirect costs."""
     try:
         return await asyncio.to_thread(
             costs.compare_repair_options,

@@ -534,12 +534,6 @@ _COMPARE_SETTLEMENTS = (
     {"id": "brodilovo", "name": "Brodilovo", "pop": 284, "base_min": 19.9, "bypass_min": 30.2},
     {"id": "rezovo", "name": "Rezovo", "pop": 70, "base_min": 37.2, "bypass_min": 55.5},
 )
-_MOVE_CLASSIFICATION = {
-    0: ("??", "Blunder", "Zero action maximizes both highway detours and hospital cut-off duration."),
-    1: ("?!", "Inaccuracy", "Greedy traffic-first choice; saves Road A detours but leaves 2,485+ residents isolated for the full horizon."),
-    2: ("?", "Mistake", "Rebuilds Road B before giving it a fast bypass; sacrifices 6 extra days of heavy Road A detours and excess CO2."),
-    3: ("!!", "Brilliant", "Tactical 1-day bypass sacrifice unlocks Road A repair while slashing isolation by 89% and total indirect cost in half."),
-}
 
 
 def _round_half_up(value: float) -> int:
@@ -615,7 +609,7 @@ def compare_repair_options(
     carbon_eur_per_tonne: float = assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE,
     emergency_logistics_eur_per_person_day: float = assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY,
 ) -> dict[str, Any]:
-    """Compare Road A vs Road B repair sequences with A* shortest-detour VOC/CO2 and Chess.com brilliance ratings.
+    """Compare Road A vs Road B repair sequences with A* shortest-detour VOC/CO2 and relief logistics.
 
     Keeps active detour person-hours (C1) strictly separate from wall-clock isolation person-hours
     (C3). Combines A* vehicle operating cost, CO2 shadow cost, travel time, local isolation disruption,
@@ -691,9 +685,6 @@ def compare_repair_options(
             "option": 0,
             "code": "no_action",
             "name": f"0. No action ({horizon_days:g} d)",
-            "move_symbol": _MOVE_CLASSIFICATION[0][0],
-            "move_label": _MOVE_CLASSIFICATION[0][1],
-            "brilliance_analysis": _MOVE_CLASSIFICATION[0][2],
             "hospital_cut_days": horizon_days,
             "road_a_closed_days": horizon_days,
             "bypass_b_active_days": 0.0,
@@ -717,9 +708,6 @@ def compare_repair_options(
             "option": 1,
             "code": "first_a",
             "name": f"1. First A ({repair_days_a:g}d), then B ({repair_days_b:g}d)",
-            "move_symbol": _MOVE_CLASSIFICATION[1][0],
-            "move_label": _MOVE_CLASSIFICATION[1][1],
-            "brilliance_analysis": _MOVE_CLASSIFICATION[1][2],
             "hospital_cut_days": horizon_days,
             "road_a_closed_days": repair_days_a,
             "bypass_b_active_days": 0.0,
@@ -747,9 +735,6 @@ def compare_repair_options(
             "option": 2,
             "code": "first_b",
             "name": f"2. First B ({repair_days_b:g}d), then A ({repair_days_a:g}d)",
-            "move_symbol": _MOVE_CLASSIFICATION[2][0],
-            "move_label": _MOVE_CLASSIFICATION[2][1],
-            "brilliance_analysis": _MOVE_CLASSIFICATION[2][2],
             "hospital_cut_days": repair_days_b,
             "road_a_closed_days": horizon_days,
             "bypass_b_active_days": 0.0,
@@ -777,9 +762,6 @@ def compare_repair_options(
             "option": 3,
             "code": "bypass_b_then_a",
             "name": f"3. Bypass B ({bypass_days_b:g}d), then A ({repair_days_a:g}d)",
-            "move_symbol": _MOVE_CLASSIFICATION[3][0],
-            "move_label": _MOVE_CLASSIFICATION[3][1],
-            "brilliance_analysis": _MOVE_CLASSIFICATION[3][2],
             "hospital_cut_days": bypass_days_b,
             "road_a_closed_days": opt3_a_days,
             "bypass_b_active_days": opt3_bypass_days,
@@ -843,14 +825,6 @@ def compare_repair_options(
             "road_a_extra_km": _ROAD_A_DETOUR_KM,
             "road_b_bypass_detour_min": 21.1,
             "road_b_bypass_extra_km": _BYPASS_B_DETOUR_KM,
-        },
-        "brilliance_summary": {
-            "recommended_option": 3,
-            "recommended_move_symbol": "!!",
-            "recommended_move_label": "Brilliant Move",
-            "comprehensive_savings_vs_opt1_eur": sb1["comprehensive_indirect_eur"] - sb3["comprehensive_indirect_eur"],
-            "comprehensive_savings_vs_opt2_eur": sb2["comprehensive_indirect_eur"] - sb3["comprehensive_indirect_eur"],
-            "co2_avoided_vs_opt2_tonnes": round(sb2["astar_co2_tonnes"] - sb3["astar_co2_tonnes"], 2),
         },
         "cost_of_delay": {
             "road_a_24h": {

@@ -251,10 +251,8 @@ def test_opportunity_cost_and_delay_comparison():
     assert any(a["name"] == "economic.default_value_of_time_eur" for a in peak["assumptions"])
     assert any(a["name"] == "economic.default_daily_isolation_cost_eur" for a in peak["assumptions"])
 
-    assert opts[0]["move_symbol"] == "??"
-    assert opts[1]["move_symbol"] == "?!"
-    assert opts[2]["move_symbol"] == "?"
-    assert opts[3]["move_symbol"] == "!!"
+    assert "move_symbol" not in opts[3]
+    assert "brilliance_summary" not in base
     assert opts[1]["science_indirect_breakdown"]["astar_extra_vehicle_km"] == 797250
     assert opts[2]["science_indirect_breakdown"]["astar_extra_vehicle_km"] == 2391750
     assert opts[3]["science_indirect_breakdown"]["astar_extra_vehicle_km"] == 1141959

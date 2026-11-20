@@ -127,13 +127,16 @@ def eu_space_resilience_frontier(net=None) -> dict[str, Any]:
                 "honesty_boundary": "EWSS & browser-side OSNMA verification remain design prototypes (/v1/galileo/cap/{crossing}).",
             },
             {
-                "layer": "3. A* Shortest-Route & !! Brilliance Economic Engine",
+                "layer": "3. A* Shortest-Route & Indirect Opportunity-Cost Engine",
                 "systems": ["Admissible A* Haversine Router", "C1-C5 + VOC/CO2/Logistics Indirect Economics"],
                 "active_pilot": {
                     "region": "burgas_south / gabrovo / emsr738",
                     "crossings_monitored": region_crossings,
                     "settlements_monitored": region_places,
-                    "brilliant_move_rule": "!! Option 3 (1d bypass B then Road A) minimizes total EU economic + human loss.",
+                    "optimal_sequence_rule": (
+                        "Option 3 (1-day temporary bypass on Road B followed by Road A repair) "
+                        "minimizes hospital isolation and total indirect economic loss."
+                    ),
                 },
             },
         ],
@@ -150,7 +153,7 @@ def eu_space_resilience_frontier(net=None) -> dict[str, Any]:
                 "name": "South Black Sea Flash-Flood Corridor (Tsarevo: II-99 vs III-9901)",
                 "space_feed": "Copernicus Sentinel-1 + Meteoalarm + Galileo crew prototype",
                 "status": "active_pilot_calibrated",
-                "economic_focus": "A* detour (+106.3 km vs +7.54 km bypass) + !! sequencing",
+                "economic_focus": "A* detour (+106.3 km vs +7.54 km bypass) & repair-sequence optimization",
             },
             {
                 "id": "EU-BG-YANTRA-NACH",

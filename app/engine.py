@@ -171,8 +171,12 @@ class Engine:
             await self.client.aclose()
 
     async def poll_now(self, module):
-        client = getattr(self, "client", None) or http.client()
-        await self.poll(module, client)
+        client = getattr(self, "client", None)
+        if client is not None:
+            await self.poll(module, client)
+            return
+        async with http.client() as temp_client:
+            await self.poll(module, temp_client)
 
     # ------------------------------------------------------------ operator
     async def act(self, crossing, action, at=None, note="", params=None):
