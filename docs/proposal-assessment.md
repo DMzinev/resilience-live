@@ -122,13 +122,13 @@ Speed is not a problem: a full C1–C6 evaluation with Monte Carlo takes ~17–1
 
 ---
 
-## 5. The "!!" move: exact optimal restoration sequencing
+## 5. The "!!" move: optimal restoration sequencing (exact where affordable, bounded beyond)
 
 ### 5.1 What it is
 
 The single most important question in the proposal is *"which crossing matters most to restore first"* (baseline §1, §6.2 `rank_crossings`, `compare`). Today the code answers it two ways: an impact ranking (`network.bridges`) and a hand-built two-road ledger. Neither is optimal once **several** crossings are closed and crews are limited.
 
-The move: treat restoration as a scheduling problem and solve it **exactly** with dynamic programming over subsets of closed crossings.
+The move: treat restoration as a scheduling problem. Solve it **exactly** with dynamic programming over subsets of closed crossings while the set is small. Above that, use a measured, labelled heuristic (§5.4).
 
 ```
 Let S  = set of crossings still closed
@@ -143,33 +143,83 @@ V(S) = min over j in S of [ c(S) · p_j + V(S \ {j}) ]
 
 ### 5.2 Why this is brilliant and not just "more code"
 
-1. **It is exact.** It needs one graph evaluation per subset (2ⁿ), not one per ordering (n!). For 10 closed crossings: 1,023 evaluations vs 3,628,800 orderings.
-2. **It captures network interaction**, which is exactly where the simple rules fail. Two bridges on the same corridor give little benefit alone and a lot together. The textbook shortcut (Smith's rule: highest benefit per repair-day first) assumes benefits add up, and on our graph it produced a plan **7.9 % more expensive** than the optimum.
+1. **It is exact for small n and bounded beyond.** It needs one graph evaluation per subset (2ⁿ − 1), not one per ordering (n!). For 10 closed crossings that is 1,023 evaluations instead of 3,628,800 orderings. It is still exponential, so §5.4 sets a hard size limit and a measured fallback for larger sets.
+2. **It captures network interaction**, which is exactly where the simple rules fail. Two bridges on the same corridor (for example X045 and X059 on road 9901) give no benefit alone and a lot together. Myopic rules such as Smith's rule (highest marginal benefit per repair-day first) assume benefits add up. On our graph they produced plans up to **12.6 %** (n = 6) and up to **122 %** (n = 14) more expensive than the optimum.
 3. **It reuses everything already built.** `c(S)` is `costs.evaluate` with Monte Carlo off. No new data, no new dependencies, every number still comes from the deterministic graph.
 4. **It turns the frozen A/B ledger into a general tool** for any region, hazard and number of closures, which fixes findings 3.2 and 3.3 at the same time.
 5. **It gives authorities an auditable answer**: "this order minimises cost-of-delay; here is the area under the curve for every alternative; the answer changes only if isolation is valued below €X".
 
 ### 5.3 Evidence from the prototype (bundled `burgas_south` graph)
 
-| Test | Result |
-|---|---|
-| DP vs brute force, 6 crossings | Identical optimum (DP 63 graph evaluations, 0.8 s) |
-| DP, 10 crossings | 1,023 evaluations, 14.9 s single-threaded, Monte Carlo off |
-| Impact ranking vs DP optimum, 8 crossings, 20 random repair-duration sets | Ranking was suboptimal in **8 / 20** cases; excess cost up to **8.6 %**, median 0 % |
-| Greedy Smith's rule vs optimum, 6 crossings | Greedy **7.9 %** worse (€1.43 M vs €1.33 M area) |
+Setup: the top-n crossings from `network.bridges`, single-threaded, Monte Carlo off, 50 random repair-duration sets (1–30 days) per n. Scripts are listed in Appendix B, probes 3–4.
 
-Interpretation: when repair durations are similar, the existing impact ranking is often already right, and the DP *proves* it. When durations differ, the ranking can waste up to roughly a tenth of the indirect cost, and the DP finds the better order.
+**Exact DP scaling (measured):**
 
-### 5.4 Scope and limits
+| n closed crossings | Graph evaluations | Wall time | ms / evaluation |
+|---|---|---|---|
+| 6 | 63 | 0.8 s | 12.6 |
+| 8 | 255 | 3.6 s | 13.9 |
+| 10 | 1,023 | 17.7 s | 17.3 |
+| 12 | 4,095 | 75.8 s | 18.5 |
+| 14 | 16,383 | 301.6 s | 18.4 |
 
-- Exact up to ~12–14 simultaneous closures (2¹⁴ ≈ 16k evaluations; seconds with cached base trees). Above that, use beam search over the same recursion and label the result "heuristic".
-- One crew is assumed. Multiple crews extend the state to (S, crew finish times); start with the one-crew case.
-- `c(S)` inherits every assumption of `costs.evaluate`; run the DP at P10 and P90 inputs and report whether the order changes.
+Each extra crossing roughly doubles the cost, plus slightly slower evaluations as more edges close. Extrapolated: n = 16 ≈ 20 min, n = 20 ≈ 5 h. The DP matched brute force at n = 6.
+
+**Quality against the exact optimum (gap = extra cost-of-delay area; 50 duration sets per n):**
+
+| Method | n = 8 | n = 10 | n = 12 | n = 14 |
+|---|---|---|---|---|
+| Current impact ranking | worse in 18/50, max 9.5 % | 20/50, max 10.1 % | 16/50, max 10.4 % | 19/50, max 10.1 % |
+| Myopic greedy (dynamic Smith's rule) | 49/50, max 42.9 % | 50/50, max 92.4 % | 50/50, max 94.8 % | 50/50, max 122 % |
+| Beam search (width 8) + swaps | 40/50, max 17.6 % | 50/50, max 34.1 % | 50/50, max 63.5 % | 50/50, max 85.2 % |
+| Rollout on impact ranking | 1/50, max 1.6 % | 1/50, max 1.3 % | 0/50 | 0/50 |
+| **Impact ranking + swap/insertion local search** | **0/50** | **0/50** | **0/50** | **0/50** |
+
+**Bounded heuristic cost (fresh cache, one duration set):**
+
+| n | Impact + local search | Evaluations |
+|---|---|---|
+| 10 | 4.0 s | 91 |
+| 14 | 8.3 s | 183 |
+| 20 | 13.3 s | 397 |
+| 30 | 105.6 s | 4,997 |
+
+Interpretation:
+- The existing impact ranking is a good seed. It is optimal in about 60 % of cases and never more than about 10 % worse.
+- The value of the move is in closing that 10 %, and in *proving* optimality where it can.
+- Generic shortcuts are the wrong fallback on this graph. Greedy and beam search are myopic about paired crossings and do much worse than the current ranking.
+- The right fallback is the impact ranking improved by local search, which matched the optimum in all 200 trials. That is evidence, not a guarantee, so its output must be labelled "heuristic" unless the DP certified it.
+
+### 5.4 Scope, size limits and fast-path design
+
+The move must not break the fast-data-handling goal, so the tool uses tiers with hard limits. Times below are measured on the development machine used for this assessment; a free-tier host will be slower.
+
+| Closed crossings n | Mode | Latency | Label |
+|---|---|---|---|
+| n ≤ 8 | Exact DP, synchronous | ≤ 4 s | "optimal" |
+| 9 ≤ n ≤ 12 | Return impact ranking + local search at once (≤ 6 s); run the exact DP as a background job (≤ ~80 s), then certify or replace the answer | fast answer, then certified | "heuristic", then "optimal" |
+| 13 ≤ n ≤ 20 | Impact ranking + local search only | ≤ ~15 s | "heuristic, not certified" |
+| n > 20 | Rejected (HTTP 422), consistent with S4 `max_length=20` | — | — |
+
+Speed and pruning measures, all compatible with the deterministic-tools rule:
+- **Cache `c(S)` per (region, closure set, input assumptions).** `c(S)` does not depend on repair durations, so changing repair-day estimates, or re-ranking as crews report progress, costs no new graph evaluations. In the benchmark, 50 duration sets on n = 14 reused one set of 16,383 evaluations.
+- **Prune by interaction groups.** Crossings whose closures never share an affected settlement or route can be handled as separate groups. Only interacting crossings (such as the paired bridges on road 9901) need joint enumeration. This step is proposed, not yet measured.
+- **Lean evaluator.** The DP only needs C1 person-hours and C3 people. A `c(S)` path that skips C2/C4/C5 tiers, together with the cached base shortest-path trees from §4, should cut the 12–18 ms per evaluation substantially. This is unmeasured and is an implementation task.
+- **Parallelism.** Subsets of equal size are independent, so the DP layers can be split across workers if the host allows.
+- **Uncertainty.** Run the chosen order at P10 and P90 inputs (2 × n extra evaluations for a fixed order) and report whether the order would change.
+
+Other limits:
+- One crew is assumed. Multiple crews extend the state to (S, crew finish times), which raises the cost further; for crews > 1 use the local-search tier only.
+- `c(S)` inherits every assumption of `costs.evaluate`, including the C1 upper-bound issue in 3.1.
 - Output must carry the switching values from 3.3.
+- Evidence covers one region (`burgas_south`) and random 1–30-day durations; repeat the benchmark for `gabrovo` before relying on the tier limits there.
 
 ### 5.5 Proposed addition to the technical proposal
 
-> **§6.2a `optimise_restoration(closed_crossings, repair_days, crews=1)`** — returns the exact cost-minimising repair order using subset dynamic programming over `costs.evaluate`, the cost-of-delay area for the optimum and for the impact-ranking order, and the switching values of the dominant assumptions. Replaces the hard-coded Road A/B ledger. Acceptance test: equals brute force for n ≤ 7.
+> **§6.2a `optimise_restoration(closed_crossings, repair_days, crews=1)`** returns the cost-minimising repair order. It runs subset dynamic programming over `costs.evaluate` for n ≤ 8 (synchronous) and 9–12 (background certification), and impact ranking plus swap/insertion local search for 13–20, labelled "heuristic". Requests with n > 20 are rejected. The output includes the cost-of-delay area for the chosen order and for the plain impact ranking, the optimality label, and the switching values of the dominant assumptions. It replaces the hard-coded Road A/B ledger. Acceptance tests:
+> - DP equals brute force for n ≤ 7.
+> - Local search equals the DP on a fixed seed set at n = 10.
+> - n = 20 completes in ≤ 20 s on the reference host.
 
 ---
 
@@ -179,7 +229,7 @@ Interpretation: when repair durations are similar, the existing impact ranking i
 |---|---|---|---|
 | 1 | Fix global auth lockout; limit `crossings` length; rate-limit compute endpoints | 1–2 h | S1, S4 |
 | 2 | Publish switching values in the A/B comparison | 2 h | 3.3 |
-| 3 | `optimise_restoration` (subset DP) replacing hard-coded ledger | 6–8 h | 3.2, §5 |
+| 3 | `optimise_restoration` (tiered: exact DP ≤ 12, local search ≤ 20, `c(S)` cache) replacing hard-coded ledger | 8–10 h | 3.2, §5 |
 | 4 | C1 per-OD with trip-value cap; label current value "upper bound" until then | 4–6 h | 3.1 |
 | 5 | Backtest: closed-edge precision/recall, `networkx` check, multi-assumption tornado | 4 h | WP6 gaps |
 | 6 | Hash-chained event log; per-operator keys | 4 h | S2, S3 |
@@ -198,3 +248,4 @@ All probes import `app.network` and `app.costs` and use only bundled data:
 1. Routing: `net.detour_metrics(net.closed_edges(["X027"]))` vs `net.times([a], closed, reverse=False)` on `burgas_south`, timed with `time.perf_counter`.
 2. Switching values: scan `costs.compare_repair_options(daily_isolation_eur_per_person=x)` for x in 0–40 step 0.1, and `journeys_a` in 100–10,000 step 100; record where the lowest `comprehensive_indirect_eur` option changes.
 3. Sequencing: `c(S)` = `costs.evaluate(net, closed_edges=..., hours=24, journeys=2500, occupancy=1.5, draws=0)`, with C1 × €12.5/h + C3 people × €30/day; top crossings by `network.bridges` impact; DP as in §5.1 compared with brute-force permutations and the impact order.
+4. Scaling and heuristics: exact DP timed for n = 6, 8, 10, 12, 14 with a fresh cache. Heuristics were compared with the optimum on 50 seeded duration sets per n (`random.Random(1000 + n)`, 1–30 days): myopic greedy, beam width 8, rollout on the impact order, and the impact order with swap/insertion first-improvement descent. Heuristic timings were taken with a fresh cache for n = 10, 14, 20, 30.
