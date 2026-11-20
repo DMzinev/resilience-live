@@ -353,6 +353,25 @@ def test_t4_blocked_trips_and_detour_truncation():
     assert "detour_search_truncated_at_40_pairs" in res_trunc["data_gaps"]
 
 
+def test_t6_isolation_cost_renamed_and_boundary_documented():
+    res = costs.compare_repair_options()
+    for opt in res["options"]:
+        sb = opt["science_indirect_breakdown"]
+        assert sb["isolation_cost_eur_assumed"] == opt["isolation_economic_eur"]
+        assert sb["isolation_gdp_eur"] == opt["isolation_economic_eur"]
+        assert "isolation_gdp_eur" in sb["deprecated_keys"]
+        assert "not derived from GDP" in sb["deprecated_keys"]["isolation_gdp_eur"]
+
+    app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "isolation_cost_eur_assumed" in app_js
+    assert "isolation_gdp_eur" not in app_js
+
+    cost_doc = (ROOT / "docs" / "cost-model.md").read_text(encoding="utf-8")
+    assert "isolation_cost_eur_assumed" in cost_doc
+    assert "emergency_logistics_eur" in cost_doc
+    assert "не произтича от БВП" in cost_doc or "not derived from GDP" in cost_doc
+
+
 def test_astar_matches_dijkstra_and_reports_extra_km():
     n_rez = network.load_region("burgas_south_rezovo")
     n_4x4 = network.load_region("burgas_south_4x4_tracks")

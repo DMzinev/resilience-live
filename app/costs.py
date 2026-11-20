@@ -604,7 +604,14 @@ def _science_breakdown(
         "astar_fuel_voc_eur": fuel_voc_eur,
         "astar_co2_tonnes": co2_tonnes,
         "astar_co2_eur": co2_eur,
+        "isolation_cost_eur_assumed": iso_eur,
         "isolation_gdp_eur": iso_eur,
+        "deprecated_keys": {
+            "isolation_gdp_eur": (
+                "Deprecated: use isolation_cost_eur_assumed. This is a flat EUR/person/day "
+                "team assumption, not derived from GDP."
+            )
+        },
         "emergency_logistics_eur": logistics_eur,
         "comprehensive_indirect_eur": comp_eur,
     }
@@ -1114,8 +1121,8 @@ def compare_repair_options(
         and bypass_days_b is not None
         and (horizon_days - bypass_days_b) > 0
     ):
-        non_iso_1 = o1["sb"]["comprehensive_indirect_eur"] - o1["sb"]["isolation_gdp_eur"]
-        non_iso_3 = o3["sb"]["comprehensive_indirect_eur"] - o3["sb"]["isolation_gdp_eur"]
+        non_iso_1 = o1["sb"]["comprehensive_indirect_eur"] - o1["sb"]["isolation_cost_eur_assumed"]
+        non_iso_3 = o3["sb"]["comprehensive_indirect_eur"] - o3["sb"]["isolation_cost_eur_assumed"]
         sw = (non_iso_3 - non_iso_1) / ((horizon_days - bypass_days_b) * scaled_pop_b)
         if sw >= 0:
             switching_iso = round(sw, 2)
