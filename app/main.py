@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response, Streami
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import assumptions, config, costs, galileo, network, sequencing
+from . import assumptions, config, costs, galileo, network
 from .agent import analyst, tools as agent_tools
 from .engine import Engine
 from .hazard_adapters import flood as flood_adapter
@@ -419,26 +419,6 @@ class RepairComparisonRequest(BaseModel):
     stock_depletion_multiplier: float = 1.0
 
 
-class SequenceRequest(BaseModel):
-    region: str = "burgas_south"
-    confirmed_crossings: list[str] = Field(default_factory=list, max_length=25)
-    unverified_crossings: dict[str, float | str] = Field(default_factory=dict)
-    repair_days: Optional[dict[str, float]] = None
-    journeys_per_crossing: Optional[dict[str, float]] = None
-    occupancy: float = Field(assumptions.DEFAULT_OCCUPANCY, ge=1.0, le=5.0)
-    seasonal_multiplier: float = Field(assumptions.SEASONAL_MULTIPLIER_DEFAULT, ge=1.0, le=5.0)
-    value_of_time_eur: float = Field(assumptions.DEFAULT_VALUE_OF_TIME_EUR, ge=0.0, le=200.0)
-    daily_isolation_eur_per_person: float = Field(assumptions.DEFAULT_DAILY_ISOLATION_COST_EUR, ge=0.0, le=500.0)
-    voc_eur_per_km: float = Field(assumptions.DEFAULT_VEHICLE_OPERATING_COST_EUR_KM, ge=0.0, le=5.0)
-    co2_g_per_km: float = Field(assumptions.DEFAULT_CO2_G_PER_VEH_KM, ge=0.0, le=2000.0)
-    carbon_eur_per_tonne: float = Field(assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE, ge=0.0, le=1000.0)
-    emergency_logistics_eur_per_person_day: float = Field(assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY, ge=0.0, le=200.0)
-    unserved_trip_eur: Optional[float] = Field(None, ge=0.0, le=500.0)
-    max_hospital_min_cap: Optional[float] = Field(None, ge=5.0, le=240.0)
-    stock_depletion_threshold_days: Optional[float] = Field(None, gt=0.0, le=90.0)
-    stock_depletion_multiplier: float = Field(1.0, ge=1.0, le=5.0)
-
-
 def _map_crossings_by_way(base_net: network.Network, target_net: network.Network, crossing_ids: list[str]) -> list[str]:
     """Map burgas_south crossing IDs onto any extended/track network via shared OSM way IDs."""
     return base_net.map_crossings_by_way(target_net, crossing_ids)
@@ -647,41 +627,6 @@ async def post_cost_compare(request: Request, body: RepairComparisonRequest):
             stock_depletion_threshold_days=body.stock_depletion_threshold_days,
             stock_depletion_multiplier=body.stock_depletion_multiplier,
         )
-    except ValueError as err:
-        raise HTTPException(422, str(err))
-
-
-def _compute_sequence_and_voi(base_net: network.Network, body: SequenceRequest) -> dict:
-    net = base_net if body.region == "burgas_south" else network.load_region(body.region)
-    if not body.confirmed_crossings and not body.unverified_crossings:
-        raise ValueError("Provide confirmed_crossings or unverified_crossings.")
-    common = dict(
-        repair_days=body.repair_days,
-        journeys_per_crossing=body.journeys_per_crossing,
-        occupancy=body.occupancy,
-        seasonal_multiplier=body.seasonal_multiplier,
-        value_of_time_eur=body.value_of_time_eur,
-        daily_isolation_eur_per_person=body.daily_isolation_eur_per_person,
-        voc_eur_per_km=body.voc_eur_per_km,
-        co2_g_per_km=body.co2_g_per_km,
-        carbon_eur_per_tonne=body.carbon_eur_per_tonne,
-        emergency_logistics_eur_per_person_day=body.emergency_logistics_eur_per_person_day,
-        unserved_trip_eur=body.unserved_trip_eur,
-        max_hospital_min_cap=body.max_hospital_min_cap,
-        stock_depletion_threshold_days=body.stock_depletion_threshold_days,
-        stock_depletion_multiplier=body.stock_depletion_multiplier,
-    )
-    seq = sequencing.sequence_repairs(net, body.confirmed_crossings, **common) if body.confirmed_crossings else None
-    voi = sequencing.rank_inspection_voi(net, body.confirmed_crossings, body.unverified_crossings, **common) if body.unverified_crossings else None
-    return {"region": body.region, "sequence": seq, "voi": voi}
-
-
-@app.post("/v1/costs/sequence")
-async def post_cost_sequence(request: Request, body: SequenceRequest):
-    """Generalized repair sequencing (DP/local search) and Value-of-Information scout ranking."""
-    _check_compute_rate_limit(request)
-    try:
-        return await asyncio.to_thread(_compute_sequence_and_voi, request.app.state.net, body)
     except ValueError as err:
         raise HTTPException(422, str(err))
 

@@ -1396,7 +1396,6 @@ function renderSituation() {
       <div class="kpi"><b id="isoClock">${x.isolation ? fmt(x.isolation.person_hours) : 0}</b><small>${tr("ч.ч. изолация", "isolation p-h")}</small></div>
       <div class="kpi"><b id="detourClock">–</b><small>${tr("ч.ч. обходи", "detour p-h")}</small></div>
     </div>
-    ${x.inspection_voi && x.inspection_voi.top_to_inspect ? `<div class="card"><b>${tr("Провери първо (VOI)", "Inspect first (VOI)")}:</b> ${esc(x.inspection_voi.candidates[0].name)} <span class="label">${tr("очакван ефект", "expected impact")} ${fmtEur(x.inspection_voi.candidates[0].evpi_eur || x.inspection_voi.candidates[0].expected_daily_consequence_eur)}</span></div>` : ""}
     ${x.actions.length
       ? `<div class="card"><b>${tr("Активни действия на живо", "Active live actions")}</b><div style="margin-top:6px">${x.actions.map((a) => `<div class="act ${esc(a.priority)}"><b>${esc(a.priority)}</b>: ${esc(a.text)}</div>`).join("")}</div></div>`
       : `<div class="card">
