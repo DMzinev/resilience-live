@@ -39,41 +39,16 @@ class Network:
                 self.backward[e["a"]].append((e["b"], i))
         regional_name = data.get("regional_hospital", REGIONAL_HOSPITAL)
         self.regional = [h for h in data["hospitals"] if h["name"] == regional_name]
-        # Precompute exact (edge_min, edge_km, geo_km) tuples for triangle-inequality-proven A* bounds
-        self._edge_spans = []
-        max_spd = 100.0
-        for e in self.edges:
-            em = float(e.get("min") or 0.0)
-            ek = float(e.get("km") or 0.0)
-            gk = geo.km(self.nodes[e["a"]], self.nodes[e["b"]])
-            if gk > 1e-6:
-                self._edge_spans.append((em, ek, gk))
-            if em > 0:
-                span_km = max(ek, gk)
-                max_spd = max(max_spd, span_km / (em / 60.0))
-        self.max_speed_kmh = max_spd * 1.05
-        self._rate_cache = {}
+        # A* heuristic: fewest minutes per straight-line km over all edges keeps it admissible and consistent
+        rates = [e["min"] / gk for e in self.edges if (gk := geo.km(self.nodes[e["a"]], self.nodes[e["b"]])) > 1e-6]
+        self._min_per_km = max(0.0, min(rates) * (1.0 - 1e-9)) if rates else 0.0
 
-    def _heuristic_rate(self, weight_min: float = 1.0, weight_km: float = 0.0) -> float:
-        """Tightest admissible & consistent cost/geo_km lower bound via triangle inequality."""
-        if weight_min < 0 or weight_km < 0 or not self._edge_spans:
-            return 0.0
-        key = (round(weight_min, 10), round(weight_km, 10))
-        if key in self._rate_cache:
-            return self._rate_cache[key]
-        rate = min((weight_min * em + weight_km * ek) / gk for em, ek, gk in self._edge_spans)
-        tight = max(0.0, rate * (1.0 - 1e-9))
-        if len(self._rate_cache) > 32:
-            self._rate_cache.clear()
-        self._rate_cache[key] = tight
-        return tight
+    def times(self, sources, closed=frozenset(), reverse=True):
+        """Minutes from every node to its nearest source."""
+        return self.tree(sources, closed, reverse)[0]
 
-    def times(self, sources, closed=frozenset(), reverse=True, *, weight_min: float = 1.0, weight_km: float = 0.0):
-        """Shortest-path cost from every node to nearest source (minutes when weight_min=1, weight_km=0)."""
-        return self.tree(sources, closed, reverse, weight_min=weight_min, weight_km=weight_km)[0]
-
-    def tree(self, sources, closed=frozenset(), reverse=True, *, weight_min: float = 1.0, weight_km: float = 0.0):
-        """Shortest-path tree: (cost, nearest source, edge towards that source) per node."""
+    def tree(self, sources, closed=frozenset(), reverse=True):
+        """Shortest-path tree: (minutes, nearest source, edge towards that source) per node."""
         adjacency = self.backward if reverse else self.forward
         best = {s: 0.0 for s in sources}
         origin = {s: s for s in sources}
@@ -87,9 +62,7 @@ class Network:
             for m, i in adjacency[n]:
                 if i in closed:
                     continue
-                e = self.edges[i]
-                w = weight_min * e["min"] + weight_km * float(e.get("km") or 0.0)
-                nt = t + w
+                nt = t + self.edges[i]["min"]
                 if nt < best.get(m, math.inf):
                     best[m] = nt
                     origin[m] = origin[n]
@@ -108,31 +81,25 @@ class Network:
         refs = [n for n in names if any(ch.isdigit() for ch in n)]
         return (refs or names)[:limit]
 
-    def _heuristic_cost(self, node_idx: int, target_coords: list[list[float]], rate: float) -> float:
-        """Admissible & consistent lower bound on weighted cost using geodesic distance * min_rate."""
-        if not target_coords or rate <= 0.0:
+    def _heuristic(self, node_idx: int, target_coords: list[list[float]]) -> float:
+        if self._min_per_km <= 0.0:
             return 0.0
         pt = self.nodes[node_idx]
-        min_km = min(geo.km(pt, t) for t in target_coords)
-        return min_km * rate
+        return min(geo.km(pt, t) for t in target_coords) * self._min_per_km
 
     def astar_route(
         self,
         start: int,
         targets: set[int] | frozenset[int],
         closed: frozenset[int] = frozenset(),
-        *,
-        weight_min: float = 1.0,
-        weight_km: float = 0.0,
     ) -> dict | None:
-        """A* shortest-path route minimizing weight_min * minutes + weight_km * km."""
+        """A* fastest route from start to the nearest of targets."""
         if not targets:
             return None
-        rate = self._heuristic_rate(weight_min, weight_km)
         target_coords = [self.nodes[t] for t in targets]
         best = {start: 0.0}
         prev: dict[int, tuple[int, int]] = {}
-        queue = [(self._heuristic_cost(start, target_coords, rate), 0.0, start)]
+        queue = [(self._heuristic(start, target_coords), 0.0, start)]
         explored = 0
         while queue:
             _, d, u = heapq.heappop(queue)
@@ -147,27 +114,21 @@ class Network:
                     seq.append((p_nd, ei))
                     cur = p_nd
                 seq.reverse()
-                total_min = sum(self.edges[ei]["min"] for _, ei in seq)
-                total_km = sum(float(self.edges[ei].get("km") or 0.0) for _, ei in seq)
                 return {
-                    "minutes": total_min,
-                    "km": total_km,
-                    "cost": d,
+                    "minutes": d,
+                    "km": sum(float(self.edges[ei].get("km") or 0.0) for _, ei in seq),
                     "target": u,
                     "path": seq,
                     "nodes_explored": explored,
-                    "heuristic_rate": rate,
                 }
             for v, ei in self.forward[u]:
                 if ei in closed:
                     continue
-                e = self.edges[ei]
-                w = weight_min * e["min"] + weight_km * float(e.get("km") or 0.0)
-                nd = d + w
+                nd = d + self.edges[ei]["min"]
                 if nd < best.get(v, math.inf):
                     best[v] = nd
                     prev[v] = (u, ei)
-                    heapq.heappush(queue, (nd + self._heuristic_cost(v, target_coords, rate), nd, v))
+                    heapq.heappush(queue, (nd + self._heuristic(v, target_coords), nd, v))
         return None
 
     def closed_edges(self, ids):
@@ -220,35 +181,32 @@ class Network:
         open_nodes: set[int],
         *,
         reverse: bool,
-        weight_min: float,
-        weight_km: float,
-    ) -> dict[int, tuple[float, float, float]]:
-        """Walk along closed edges to find reachable open-graph boundary nodes and baseline cost/min/km."""
+    ) -> dict[int, tuple[float, float]]:
+        """Walk along closed edges to the open-graph boundary nodes; (minutes, km) to each."""
         if start_node in open_nodes:
-            return {start_node: (0.0, 0.0, 0.0)}
+            return {start_node: (0.0, 0.0)}
         adj = self.backward if reverse else self.forward
-        dist: dict[int, tuple[float, float, float]] = {start_node: (0.0, 0.0, 0.0)}
-        pq = [(0.0, 0.0, 0.0, start_node)]
-        boundaries: dict[int, tuple[float, float, float]] = {}
+        dist: dict[int, tuple[float, float]] = {start_node: (0.0, 0.0)}
+        pq = [(0.0, 0.0, start_node)]
+        boundaries: dict[int, tuple[float, float]] = {}
         visited = 0
         while pq and visited < 64:
-            cost, m, km, u = heapq.heappop(pq)
-            if cost > dist[u][0]:
+            m, km, u = heapq.heappop(pq)
+            if m > dist[u][0]:
                 continue
             visited += 1
             if u in open_nodes:
-                boundaries[u] = (cost, m, km)
+                boundaries[u] = (m, km)
                 continue
             for nxt, nei in adj[u]:
                 if nei == exclude_ei or nei not in closed_indices:
                     continue
                 ne = self.edges[nei]
-                nc = cost + weight_min * ne["min"] + weight_km * float(ne.get("km") or 0.0)
                 nm = m + ne["min"]
                 nkm = km + float(ne.get("km") or 0.0)
-                if nxt not in dist or nc < dist[nxt][0]:
-                    dist[nxt] = (nc, nm, nkm)
-                    heapq.heappush(pq, (nc, nm, nkm, nxt))
+                if nxt not in dist or nm < dist[nxt][0]:
+                    dist[nxt] = (nm, nkm)
+                    heapq.heappush(pq, (nm, nkm, nxt))
         return boundaries
 
     def _edge_or_corridor_detour(
@@ -258,48 +216,33 @@ class Network:
         b: int,
         closed_indices: frozenset[int],
         open_nodes: set[int],
-        *,
-        weight_min: float,
-        weight_km: float,
-    ) -> tuple[float, float, float, int, bool] | None:
+    ) -> tuple[float, float, int, bool] | None:
         e = self.edges[ei]
         ekm = float(e.get("km") or 0.0)
-        ecost = weight_min * e["min"] + weight_km * ekm
         if a in open_nodes and b in open_nodes:
-            res = self.astar_route(a, {b}, closed_indices, weight_min=weight_min, weight_km=weight_km)
+            res = self.astar_route(a, {b}, closed_indices)
             if res is None:
                 return None
-            return (
-                max(0.0, res["minutes"] - e["min"]),
-                max(0.0, res["km"] - ekm),
-                max(0.0, res["cost"] - ecost),
-                res["nodes_explored"],
-                False,
-            )
-        u_bounds = self._closed_boundary_walk(
-            a, ei, closed_indices, open_nodes, reverse=True, weight_min=weight_min, weight_km=weight_km
-        )
-        v_bounds = self._closed_boundary_walk(
-            b, ei, closed_indices, open_nodes, reverse=False, weight_min=weight_min, weight_km=weight_km
-        )
+            return max(0.0, res["minutes"] - e["min"]), max(0.0, res["km"] - ekm), res["nodes_explored"], False
+        u_bounds = self._closed_boundary_walk(a, ei, closed_indices, open_nodes, reverse=True)
+        v_bounds = self._closed_boundary_walk(b, ei, closed_indices, open_nodes, reverse=False)
         if not u_bounds or not v_bounds:
             return None
         v_targets = set(v_bounds.keys())
         best_choice = None
         explored = 0
-        for u_nd, (uc, um, ukm) in sorted(u_bounds.items(), key=lambda kv: kv[1][0])[:3]:
+        for u_nd, (um, ukm) in sorted(u_bounds.items(), key=lambda kv: kv[1][0])[:3]:
             other_targets = v_targets - {u_nd}
             if not other_targets:
                 continue
-            res = self.astar_route(u_nd, other_targets, closed_indices, weight_min=weight_min, weight_km=weight_km)
+            res = self.astar_route(u_nd, other_targets, closed_indices)
             explored += res["nodes_explored"] if res else 0
             if res is None:
                 continue
-            vc, vm, vkm = v_bounds[res["target"]]
-            d_cost = max(0.0, res["cost"] - (uc + ecost + vc))
+            vm, vkm = v_bounds[res["target"]]
             d_min = max(0.0, res["minutes"] - (um + e["min"] + vm))
             d_km = max(0.0, res["km"] - (ukm + ekm + vkm))
-            cand = (d_min, d_km, d_cost, explored, True)
+            cand = (d_min, d_km, explored, True)
             if best_choice is None or cand[0] < best_choice[0]:
                 best_choice = cand
         return best_choice
@@ -308,9 +251,6 @@ class Network:
         self,
         closed_indices: frozenset[int],
         max_pairs: int | None = 40,
-        *,
-        weight_min: float = 1.0,
-        weight_km: float = 0.0,
     ) -> dict:
         """Compute A* shortest-alternative detour minutes, extra km, corridor bypasses, and nodes explored."""
         if not closed_indices:
@@ -352,13 +292,11 @@ class Network:
             edge_km = 0.0
             edge_bypass = False
             for a, b in self._edge_directions(ei):
-                step = self._edge_or_corridor_detour(
-                    ei, a, b, closed_indices, open_nodes, weight_min=weight_min, weight_km=weight_km
-                )
+                step = self._edge_or_corridor_detour(ei, a, b, closed_indices, open_nodes)
                 if step is None:
                     edge_min = None
                     break
-                d_min, d_km, _, nodes_n, used_byp = step
+                d_min, d_km, nodes_n, used_byp = step
                 explored += nodes_n
                 edge_min = max(edge_min, d_min)
                 edge_km = max(edge_km, d_km)
@@ -382,73 +320,6 @@ class Network:
             "road_classes": road_classes,
             "astar_nodes_explored": explored,
             "algorithm": "A*",
-        }
-
-    def od_detour_summary(
-        self,
-        closed_indices: frozenset[int],
-        *,
-        vot_eur_per_h: float = 12.5,
-        voc_eur_per_km: float = 0.28,
-    ) -> dict:
-        """Population-weighted O-D Generalized Cost (GC) impact from settlements to regional hubs."""
-        t1_nodes = [f["node"] for f in (self.data.get("services") or []) if f.get("tier") == "life_critical"]
-        hosp_nodes = [h["node"] for h in (self.data.get("hospitals") or [])]
-        hubs = list(dict.fromkeys(t1_nodes + hosp_nodes))
-        if not hubs and self.data.get("places"):
-            top_place = max(self.data["places"], key=lambda p: float(p.get("population") or 0.0))
-            hubs = [top_place["node"]]
-        if not hubs:
-            return {
-                "reroutable_pop": 0, "severed_pop": 0, "unaffected_pop": 0,
-                "weighted_detour_min": 0.0, "weighted_extra_km": 0.0,
-                "weighted_gc_delta_eur": 0.0, "settlements_evaluated": 0,
-            }
-        w_min = float(vot_eur_per_h) / 60.0
-        w_km = float(voc_eur_per_km)
-        base_gc, _, via_base = self.tree(hubs, frozenset(), reverse=True, weight_min=w_min, weight_km=w_km)
-        scen_gc, _, via_scen = self.tree(hubs, closed_indices, reverse=True, weight_min=w_min, weight_km=w_km)
-
-        def _path_totals(node: int, via_map: dict) -> tuple[float, float]:
-            tot_m = tot_k = 0.0
-            seen = set()
-            while node in via_map and node not in seen:
-                seen.add(node)
-                ei, node = via_map[node]
-                e = self.edges[ei]
-                tot_m += e["min"]
-                tot_k += float(e.get("km") or 0.0)
-            return tot_m, tot_k
-
-        reroutable_pop = severed_pop = unaffected_pop = 0
-        sum_dm = sum_dk = sum_dgc = 0.0
-        for p in self.data.get("places", []):
-            pop = int(p.get("population") or 0)
-            nd = p["node"]
-            if nd not in base_gc or pop <= 0:
-                continue
-            if nd not in scen_gc:
-                severed_pop += pop
-                continue
-            dgc = max(0.0, scen_gc[nd] - base_gc[nd])
-            if dgc <= 1e-6:
-                unaffected_pop += pop
-                continue
-            m0, k0 = _path_totals(nd, via_base)
-            m1, k1 = _path_totals(nd, via_scen)
-            reroutable_pop += pop
-            sum_dm += pop * max(0.0, m1 - m0)
-            sum_dk += pop * max(0.0, k1 - k0)
-            sum_dgc += pop * dgc
-
-        return {
-            "reroutable_pop": reroutable_pop,
-            "severed_pop": severed_pop,
-            "unaffected_pop": unaffected_pop,
-            "weighted_detour_min": round(sum_dm / reroutable_pop, 2) if reroutable_pop else 0.0,
-            "weighted_extra_km": round(sum_dk / reroutable_pop, 2) if reroutable_pop else 0.0,
-            "weighted_gc_delta_eur": round(sum_dgc / reroutable_pop, 2) if reroutable_pop else 0.0,
-            "settlements_evaluated": len(self.data.get("places", [])),
         }
 
     def map_crossings_by_way(self, target_net: "Network", crossing_ids: list[str]) -> list[str]:

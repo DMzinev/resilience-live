@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app import costs, network
-from app.hazard_adapters import fire, flood
+from app.hazard_adapters import fire
 from app.sources import datex
 
 BNT_20230907_URL = "https://bnt.bg/news/bulgaria-39s-southern-black-sea-coast-is-recovering-from-the-flooding-320880news.html"
@@ -138,8 +138,6 @@ def compute_backtest_validation() -> dict:
 def run_backtest() -> str:
     net_bs = network.load()
     net_rez = network.load_region("burgas_south_rezovo")
-    net_4x4 = network.load_region("burgas_south_4x4_tracks")
-    net_all = network.load_region("burgas_south_all_roads")
     net_emsr = network.load_region("emsr738")
 
     # 1. DATEX II fixture matching
@@ -262,7 +260,7 @@ def run_backtest() -> str:
     for vpd, b48, l48, h48, b528, l528, h528 in tornado_rows:
         lines.append(f"| {vpd:,} | {b48:,} ({l48:,}–{h48:,}) | {b528:,} ({l528:,}–{h528:,}) |")
 
-    s2_hl = s2_res["headline"]
+    s2_c1 = s2_res["components"]["C1_detour_delay"]
     s2_c3 = s2_res["components"]["C3_isolation"]
     s2_c4 = s2_res["components"]["C4_service_outage"]
     s2_c5 = s2_res["components"]["C5_displacement"]
@@ -276,9 +274,9 @@ def run_backtest() -> str:
         "- **Burnt-area reconciliation:** `7,709.57 ha` (`GRA_PRODUCT` polygon `area` sum) vs `7,703.4 ha` (CEMS `GRA 0` & `DEL 2` stats) vs `7,793 ha` (EFFIS `#234291`).",
         f"- **Missing OSM village populations filled from official NSI 2021 Census PDF (`{BOLYAROVO_NSI_URL}`, matched by EKATTE + settlement name inside Bolyarovo municipality):** Voden (`11658`: `273`), Sharkovo (`83051`: `77`), Gorska Polyana (`17097`: `50`), Kraynovo (`39356`: `21`), Strandzha (`69674`: `17`), Iglika (`32264`: `10`), plus OSM `Golyam Dervent` (`104`).",
         f"- **Against `data/burgas_south.json` (`27.35–28.00 E`):** `has_overlap = {s2_fp_bs.to_dict()['has_overlap']}` (`no_overlap`).",
-        f"- **End-to-end on `data/emsr738_yambol_burgas.json`:**",
+        "- **End-to-end on `data/emsr738_yambol_burgas.json`:**",
         f"  - **Closed road edges:** {len(s2_fp_emsr.closed_edges)} edges (`affected_crossings`: `{s2_fp_emsr.affected_crossings}`)",
-        f"  - **C1 Detour delay:** `0` person-h (`severed_no_detour`)",
+        f"  - **C1 Detour delay:** `{s2_c1['person_hours']}` person-h (`{s2_c1['status']}`)",
         f"  - **C3 Isolation (`72 h` base, `24–192 h` CEMS sensitivity):** {s2_c3['people_isolated']} people ({', '.join(s2_c3['disconnected_settlements'])}); Base `{s2_c3['person_hours']:,}` people×h, Median `P50 = {s2_c3['p50']:,}`, P10–P90 `{s2_c3['p10']:,}–{s2_c3['p90']:,}` (P50 > Base reflects the right-skewed `24 / 72 / 192 h` CEMS window).",
         f"  - **C4 Service outage:** {s2_c4['facilities_closed']} facilities (Base `{s2_c4['service_hours']}` service-h, `P50 = {s2_c4['p50']}`, P10–P90 `{s2_c4['p10']}–{s2_c4['p90']}`)",
         f"  - **C5 Displacement (inside footprint + 500 m buffer):** {s2_c5['places_affected']} settlements ({', '.join(s2_c5['places'])}) = **{s2_c5['population_displaced']} residents**, Base `{s2_c5['person_days']}` person-days (`P50 = {s2_c5['p50']}`, P10–P90 `{s2_c5['p10']}–{s2_c5['p90']}`).",

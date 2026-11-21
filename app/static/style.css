@@ -182,8 +182,6 @@ details.drawer[open] summary { margin-bottom:8px; padding-bottom:8px; border-bot
 .econ-item.warn { border-left-color:var(--reported); }
 .econ-delay-row { display:flex; flex-direction:column; gap:4px; margin-top:4px; font-variant-numeric:tabular-nums; }
 .econ-note { margin-top:8px; font-size:11.5px; color:var(--muted); line-height:1.4; }
-.eu-frontier-list { display:flex; flex-direction:column; gap:8px; font-size:12px; line-height:1.4; }
-.eu-frontier-item { border-left:2px solid var(--accent-bright); padding-left:8px; }
 .provenance-row { display:flex; flex-wrap:wrap; gap:4px; margin-top:8px; font-size:11.5px; color:var(--muted); }
 
 .opt-pills { display:flex; gap:4px; margin:8px 0; flex-wrap:wrap; }

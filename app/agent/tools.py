@@ -7,13 +7,11 @@ from __future__ import annotations
 import json
 import re
 import threading
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 from .. import assumptions, config, costs, network
 from ..hazard_adapters import fire, flood
-from ..hazard_adapters.base import DurationEstimate, EdgeRef, HazardFootprint
+from ..hazard_adapters.base import HazardFootprint
 
 REPLAY_DIR = config.ROOT / "data" / "replay"
 _SAFE_EVENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -40,10 +38,6 @@ def load_replay_fire(net, event_id: str, buffer_m: float | None = None) -> Hazar
         fp = fire.from_replay(net, payload, buffer_m=eff_buf)
         _REPLAY_FIRE_CACHE[key] = fp
         return fp
-
-
-def _load_replay_fire(net, event_id: str) -> HazardFootprint | None:
-    return load_replay_fire(net, event_id)
 
 
 def list_hazards(
@@ -126,7 +120,7 @@ def get_footprint(
                     [inc["crossing"]],
                     event_id=inc["id"],
                     duration_hours=hours if hours is not None else (inc.get("params") or {}).get("expected_hours") or 24.0,
-                    confidence="reported" if inc["status"] != "confirmed" else "reported",
+                    confidence="reported",
                     notes=[f"Live incident status={inc['status']} ({inc.get('rule')})"],
                 )
                 return fp.to_dict()
@@ -226,47 +220,3 @@ def rank_crossings(hazard: str = "flood", top_n: int = 5, *, net=None) -> dict[s
         "crossings": ranked,
         "attribution": [assumptions.OSM_ATTRIBUTION],
     }
-
-
-def compare(
-    scenario_a: dict[str, Any],
-    scenario_b: dict[str, Any],
-    *,
-    net=None,
-) -> dict[str, Any]:
-    """Compare two scenarios (e.g., restoring bridge X first vs bridge Y first)."""
-    net = net or network.load()
-    res_a = run_scenario(net=net, **scenario_a)
-    res_b = run_scenario(net=net, **scenario_b)
-
-    def _diff(va: float | None, vb: float | None) -> float | None:
-        if va is None or vb is None:
-            return None
-        return round(va - vb, 1)
-
-    p50_a = res_a["headline"]["person_hours_p50"]
-    p50_b = res_b["headline"]["person_hours_p50"]
-    iso_a = res_a["components"]["C3_isolation"]["people_isolated"]
-    iso_b = res_b["components"]["C3_isolation"]["people_isolated"]
-    acc_a = res_a["components"]["C2_access_loss"]["life_critical_people"]
-    acc_b = res_b["components"]["C2_access_loss"]["life_critical_people"]
-
-    return {
-        "scenario_a": res_a["headline"] | {"people_isolated": iso_a, "people_losing_access": acc_a},
-        "scenario_b": res_b["headline"] | {"people_isolated": iso_b, "people_losing_access": acc_b},
-        "delta_a_minus_b": {
-            "person_hours_p50": _diff(p50_a, p50_b),
-            "people_isolated": _diff(iso_a, iso_b),
-            "people_losing_access": _diff(acc_a, acc_b),
-        },
-        "lower_consequence": (
-            "scenario_a" if (p50_a is not None and p50_b is not None and p50_a < p50_b)
-            else "scenario_b" if (p50_a is not None and p50_b is not None and p50_b < p50_a)
-            else "equal_or_unknown"
-        ),
-    }
-
-
-def assumptions_report(overrides: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Return every assumed constant with owner and provenance."""
-    return assumptions.assumptions_report(overrides)

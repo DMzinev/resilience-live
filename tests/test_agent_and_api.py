@@ -291,11 +291,7 @@ def test_opportunity_cost_and_delay_comparison(client):
     r_bad = client.post("/v1/costs/compare", json={"seasonal_multiplier": 10.0})
     assert r_bad.status_code == 422
 
-    r_eu = client.get("/v1/eu/space-resilience")
-    assert r_eu.status_code == 200
-    eu = r_eu.json()
-    assert any("Danube" in c["name"] for c in eu["corridors"])
-    assert any("Galileo" in str(layer["systems"]) for layer in eu["architecture_layers"])
+    assert client.get("/v1/eu/space-resilience").status_code == 404
 
 
 def test_t1_compare_endpoint_conditional_verdict_and_missing_input(client):
@@ -320,31 +316,9 @@ def test_t1_compare_endpoint_conditional_verdict_and_missing_input(client):
     assert dm["data_gaps"]
 
 
-def test_t7_galileo_and_routing_claims_aligned_with_baseline(client):
-    from pathlib import Path
-
-    r_eu = client.get("/v1/eu/space-resilience")
-    assert r_eu.status_code == 200
-    eu = r_eu.json()
-    payload_text = str(eu).lower()
-    assert "a* economics" not in payload_text
-    assert "a* economic" not in payload_text
-    assert "osnma" not in str(eu["architecture_layers"]).lower()
-    assert "high accuracy" not in str(eu["architecture_layers"]).lower()
-    assert "2022/2557" not in str(eu["architecture_layers"])
-
-    targets = eu.get("future_design_targets") or []
-    assert any("OSNMA" in str(t) and t.get("status") == "future_design_target" for t in targets)
-    assert any("2022/2557" in str(t) and t.get("status") == "future_design_target" for t in targets)
-
+def test_galileo_cap_is_a_test_message(client):
     r_cap = client.get("/v1/galileo/cap/X045")
     assert r_cap.status_code == 200
     cap = r_cap.json()
     assert cap["cap_status"] == "Test"
     assert cap["prototype_only"] is True
-
-    root = Path(__file__).resolve().parent.parent
-    for rel in ("app/galileo.py", "app/main.py", "app/static/app.js", "README.md", "docs/analyst-and-galileo.md"):
-        txt = (root / rel).read_text(encoding="utf-8").lower()
-        assert "a* economics" not in txt, rel
-        assert "a* economic" not in txt, rel

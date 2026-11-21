@@ -419,11 +419,6 @@ class RepairComparisonRequest(BaseModel):
     stock_depletion_multiplier: float = 1.0
 
 
-def _map_crossings_by_way(base_net: network.Network, target_net: network.Network, crossing_ids: list[str]) -> list[str]:
-    """Map burgas_south crossing IDs onto any extended/track network via shared OSM way IDs."""
-    return base_net.map_crossings_by_way(target_net, crossing_ids)
-
-
 def _build_map_overlay(base_net: network.Network, net: network.Network, fp, res: dict, crossings: list[str] | None) -> dict:
     closed_edge_shapes = []
     for ref in fp.closed_edges:
@@ -470,7 +465,7 @@ def _build_map_overlay(base_net: network.Network, net: network.Network, fp, res:
             # Show the 4x4 forestry track interim route when standard roads are severed
             try:
                 net_4x4 = network.load_region("burgas_south_4x4_tracks")
-                c4 = _map_crossings_by_way(base_net, net_4x4, crossings)
+                c4 = base_net.map_crossings_by_way(net_4x4, crossings)
                 m4, t4, coords4 = net_4x4.trace_tier1_polyline("Ahtopol", net_4x4.closed_edges(c4))
                 if coords4:
                     interim_route = {
@@ -511,7 +506,7 @@ def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: s
                                event_id: str | None, hours: float | None, buffer_m: float | None):
     net = base_net if region == "burgas_south" else network.load_region(region)
     if crossings:
-        mapped = _map_crossings_by_way(base_net, net, crossings)
+        mapped = base_net.map_crossings_by_way(net, crossings)
         eff_hours = hours if hours is not None else 24.0
         fp = flood_adapter.from_closures(net, mapped, event_id=",".join(crossings), duration_hours=eff_hours)
         return net, fp, mapped
@@ -631,12 +626,6 @@ async def post_cost_compare(request: Request, body: RepairComparisonRequest):
         raise HTTPException(422, str(err))
 
 
-@app.get("/v1/eu/space-resilience")
-async def get_eu_space_resilience(request: Request):
-    """EU space prototype metadata (Copernicus feeds, mock Galileo EWSS CAP 1.2, routing, future design targets)."""
-    return galileo.eu_space_resilience_frontier(request.app.state.net)
-
-
 @app.post("/v1/analyst/explain")
 async def post_analyst_explain(request: Request, body: CostScenario):
     """Rule-based analyst briefing grounded strictly in deterministic tool outputs."""
@@ -644,7 +633,7 @@ async def post_analyst_explain(request: Request, body: CostScenario):
     try:
         base_net = request.app.state.net
         net = base_net if body.region == "burgas_south" else network.load_region(body.region)
-        mapped = _map_crossings_by_way(base_net, net, body.crossings) if body.crossings else None
+        mapped = base_net.map_crossings_by_way(net, body.crossings) if body.crossings else None
         return await asyncio.to_thread(
             analyst.explain_scenario,
             net=net,

@@ -38,67 +38,6 @@ def _facility_key(fac: dict[str, Any]) -> tuple[Any, ...]:
     return (fac.get("name"), round(float(fac["lat"]), 5), round(float(fac["lon"]), 5), fac.get("node"))
 
 
-def _detour_stats(net, closed_indices: frozenset[int]) -> dict[str, Any]:
-    """Worst detour (minutes & A* km) across closed edges that still have an alternate path."""
-    if hasattr(net, "detour_metrics"):
-        return net.detour_metrics(closed_indices)
-    if not closed_indices:
-        return {
-            "max_detour_min": 0.0,
-            "max_detour_km": 0.0,
-            "reroutable_edges": 0,
-            "severed_edges": 0,
-            "evaluated_edge_pairs": 0,
-            "truncated": False,
-            "road_classes": [],
-            "astar_nodes_explored": 0,
-            "algorithm": "A*",
-        }
-
-    worst: float | None = None
-    reroutable = 0
-    severed = 0
-    truncated = False
-    road_classes: list[str] = []
-    seen_pairs: set[tuple[int, int]] = set()
-    for ei in sorted(closed_indices):
-        e = net.edges[ei]
-        pair = (min(e["a"], e["b"]), max(e["a"], e["b"]))
-        if pair in seen_pairs:
-            continue
-        if len(seen_pairs) >= 40:
-            truncated = True
-            break
-        seen_pairs.add(pair)
-        if e.get("road"):
-            road_classes.append(str(e["road"]))
-        directions = [(e["a"], e["b"])] + ([] if e.get("oneway") else [(e["b"], e["a"])])
-        edge_worst: float | None = 0.0
-        for a, b in directions:
-            t = net.times([a], closed_indices, reverse=False).get(b)
-            if t is None:
-                edge_worst = None
-                break
-            edge_worst = max(edge_worst, max(0.0, t - e["min"]))
-        if edge_worst is None:
-            severed += 1
-        else:
-            reroutable += 1
-            worst = edge_worst if worst is None else max(worst, edge_worst)
-
-    return {
-        "max_detour_min": round(worst, 1) if worst is not None else None,
-        "max_detour_km": None,
-        "reroutable_edges": reroutable,
-        "severed_edges": severed,
-        "evaluated_edge_pairs": len(seen_pairs),
-        "truncated": truncated,
-        "road_classes": road_classes,
-        "astar_nodes_explored": 0,
-        "algorithm": "Dijkstra-fallback",
-    }
-
-
 def _default_traffic_for_edges(net, closed_indices: frozenset[int]) -> int:
     """Fallback vehicles/day from road class table (only used when explicitly requested)."""
     speeds = net.data.get("speeds_kmh") or {}
@@ -325,19 +264,9 @@ def evaluate(
     if eff_journeys is None and edge_set:
         data_gaps.append("Daily traffic volume (journeys/day) not supplied; detour delay C1 is unknown.")
 
-    detour_info = _detour_stats(net, edge_set)
+    detour_info = net.detour_metrics(edge_set)
     if detour_info.get("truncated"):
         data_gaps.append("detour_search_truncated_at_40_pairs")
-    eff_vot = value_of_time if value_of_time is not None else assumptions.DEFAULT_VALUE_OF_TIME_EUR
-    od_info = (
-        net.od_detour_summary(
-            edge_set,
-            vot_eur_per_h=eff_vot,
-            voc_eur_per_km=assumptions.DEFAULT_VEHICLE_OPERATING_COST_EUR_KM,
-        )
-        if hasattr(net, "od_detour_summary")
-        else None
-    )
     tiers_map = _facilities_by_tier(net)
     closed_fac_keys = {_facility_key(f) for f in footprint.closed_facilities}
     t1_place_times: list[tuple[float, float | None, float | None]] = []
@@ -362,10 +291,10 @@ def evaluate(
         else:
             proxy_ph, c1_status = 0.0, "severed_no_detour"
 
-    pop_places = [p for p in (getattr(net, "data", {}).get("places") or []) if (p.get("population") or 0) > 0]
+    pop_places = [p for p in (net.data.get("places") or []) if (p.get("population") or 0) > 0]
     od_res: dict[str, Any] | None = None
     c1_method = "worst_detour_proxy"
-    if len(pop_places) >= 2 and hasattr(net, "times"):
+    if len(pop_places) >= 2:
         od_model = od_demand.build_od(net)
         od_res = od_demand.evaluate_od(
             od_model,
@@ -579,7 +508,6 @@ def evaluate(
                 "corridor_bypasses": detour_info.get("corridor_bypasses", 0),
                 "evaluated_edge_pairs": detour_info.get("evaluated_edge_pairs"),
                 "truncated": bool(detour_info.get("truncated")),
-                "od_network_detour": od_info,
                 "traffic_source": traffic_source if eff_journeys is not None else "unknown",
                 "daily_journeys": eff_journeys,
                 "occupancy": eff_occupancy,
@@ -710,13 +638,6 @@ def _science_breakdown(
         "astar_co2_tonnes": co2_tonnes,
         "astar_co2_eur": co2_eur,
         "isolation_cost_eur_assumed": iso_eur,
-        "isolation_gdp_eur": iso_eur,
-        "deprecated_keys": {
-            "isolation_gdp_eur": (
-                "Deprecated: use isolation_cost_eur_assumed. This is a flat EUR/person/day "
-                "team assumption, not derived from GDP."
-            )
-        },
         "emergency_logistics_eur": logistics_eur,
         "stock_depletion_surcharge_eur": surcharge,
         "comprehensive_indirect_eur": comp_eur,

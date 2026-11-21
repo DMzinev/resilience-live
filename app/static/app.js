@@ -4,7 +4,6 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const safeUrl = (v) => (/^https?:\/\//i.test(String(v ?? "").trim()) ? String(v).trim() : "");
 const fmt = (n) => (n == null ? "–" : Math.round(n).toLocaleString("en-GB"));
 const fmtEur = (n) => (n == null ? tr("Неизвестно", "Unknown") : `${Math.round(n).toLocaleString("en-GB")} €`);
-const fmtKEur = (n) => (n == null ? "–" : `${(n / 1000).toFixed(1)}k €`);
 const COLORS = { normal: "#64758a", suspected: "#d4a116", reported: "#e5711c", confirmed: "#d43333" };
 const ago = (iso) => {
   if (!iso) return "never";
@@ -16,17 +15,15 @@ const local = (iso) => (iso ? new Date(iso).toLocaleString("en-GB", { day: "2-di
 let LANG = sessionStorage.getItem("rw_lang") || "bg"; // "bg" | "en"
 const tr = (bg, en) => (LANG === "bg" ? bg : en);
 
-let NET = null, SNAP = null, markers = {}, networkLayer = null, settlementLayer = null, scenarioLayer = null, s1VisualLayer = null, galileoLayer = null, lastMsg = 0;
+let NET = null, SNAP = null, markers = {}, networkLayer = null, settlementLayer = null, scenarioLayer = null, s1VisualLayer = null;
 const NET_CACHE = {};
 const SCEN_CACHE = {};
 const COMPARE_CACHE = {};
 let netReqSeq = 0, scenReqSeq = 0, compareReqSeq = 0;
 let ACTIVE_MODE = "live"; // "live" | "s1" | "s2" | "repair" | "custom"
 let ACTIVE_REGION = "burgas_south";
-let SHOW_GALILEO = true;
 let DRAWER_OPEN = false;
 let ADV_DRAWER_OPEN = false;
-let EU_SPACE_OPEN = false;
 let SELECTED_OPT = 3; // 1 = First Road A, 2 = First Road B, 3 = Temporary bypass B + A
 let WEIGHTS = { b: 0.4, c: 0.4, a: 0.2 };
 let SCEN_STATE = {
@@ -243,8 +240,7 @@ impactBanner.hidden = true;
 document.getElementById("map").appendChild(impactBanner);
 
 function updateMapBanner() {
-  const showS1 = ACTIVE_MODE === "s1";
-  if (ACTIVE_MODE === "repair" || ACTIVE_MODE === "s2" || !showS1) {
+  if (ACTIVE_MODE !== "s1") {
     impactBanner.hidden = true;
     impactBanner.textContent = "";
     return;
@@ -302,8 +298,7 @@ function updateLegend() {
   };
   d.innerHTML = Object.entries(COLORS).map(([k, c]) => `<span class="dot" style="background:${c}"></span>${stLabels[k]}`).join("<br>") +
     `<br><span class="dot" style="background:#3872c8"></span>${tr("Болница / Ниво 1 (OSM)", "Hospital / Tier 1 (OSM)")}` +
-    (ACTIVE_MODE === "s1" ? `<br><span class="dot" style="background:#27b660"></span>${tr("Временен обход за Б (S1)", "Interim bypass route (S1)")}` : "") +
-    `<br><span class="dot" style="background:#38bdf8;border:1px dashed #eef3f8"></span>${tr("Galileo GNSS екип (симулиран)", "Galileo GNSS crew (simulated)")}`;
+    (ACTIVE_MODE === "s1" ? `<br><span class="dot" style="background:#27b660"></span>${tr("Временен обход за Б (S1)", "Interim bypass route (S1)")}` : "");
 }
 updateLegend();
 
@@ -378,7 +373,7 @@ $("#langBtn")?.addEventListener("click", () => {
   render();
   renderRepairTab();
   paintS1VisualImpact();
-  paintGalileoLayer();
+ 
   updateMapBanner();
 });
 
@@ -467,57 +462,6 @@ const opsButtons = (id) => {
   <button type="button" onclick="act('${eid}','clear')">${tr("Изчисти", "Clear override")}</button>
   <button type="button" onclick="act('${eid}','traffic')">${tr("Трафик данни", "Traffic data")}</button></div>` : "";
 };
-
-// ---------------------------------------------------------------- simulated Galileo GNSS crew traces
-const GALILEO_TRACES = {
-  burgas: [
-    {
-      id: "GAL-CREW-1",
-      name_bg: "Ремонтен екип 1 (Временен мост Б: Царево–Ахтопол)",
-      name_en: "Repair Crew 1 (Temporary Bypass B: Tsarevo–Ahtopol)",
-      role_bg: "Навигация и теренно потвърждение на проходимост (X045)",
-      role_en: "Navigation & field passability confirmation (X045)",
-      pos: [42.1575, 27.8568],
-      track: [[42.1715, 27.8510], [42.1652, 27.8535], [42.1605, 27.8555], [42.1575, 27.8568]],
-    },
-    {
-      id: "GAL-PATROL-2",
-      name_bg: "Инженерен патрул 2 (Път А: II-99 Мост Китен)",
-      name_en: "Engineering Patrol 2 (Road A: II-99 Kiten Bridge)",
-      role_bg: "Теренна проверка на обхода и >12 т ограничение (X027)",
-      role_en: "Field check of detour & >12 t restriction (X027)",
-      pos: [42.2253, 27.7771],
-      track: [[42.2380, 27.7710], [42.2320, 27.7745], [42.2253, 27.7771]],
-    },
-  ],
-  gabrovo: [
-    {
-      id: "GAL-GB-1",
-      name_bg: "Ремонтен екип 1 (Път 403 край Кормянско, #1 по F)",
-      name_en: "Repair Crew 1 (Road 403 near Kormiansko, #1 by F)",
-      role_bg: "Възстановяване на достъпа към МБАЛ Габрово / Севлиево",
-      role_en: "Restoring hospital link toward Gabrovo / Sevlievo",
-      pos: [43.0391, 25.0652],
-      track: [[43.0250, 25.0850], [43.0320, 25.0740], [43.0391, 25.0652]],
-    },
-  ],
-};
-
-function paintGalileoLayer() {
-  if (galileoLayer) { galileoLayer.remove(); galileoLayer = null; }
-  if (!SHOW_GALILEO) return;
-  galileoLayer = L.layerGroup().addTo(map);
-  const list = ACTIVE_REGION === "gabrovo" ? GALILEO_TRACES.gabrovo : GALILEO_TRACES.burgas;
-  list.forEach((g) => {
-    const title = tr(g.name_bg, g.name_en), role = tr(g.role_bg, g.role_en);
-    const simBadge = tr("СИМУЛИРАНА GALILEO GNSS СЛЕДА", "SIMULATED GALILEO GNSS TRACE");
-    L.polyline(g.track, { color: "#38bdf8", weight: 3, dashArray: "5 6", opacity: 0.9 })
-      .bindTooltip(`GNSS: ${esc(title)}`).addTo(galileoLayer);
-    L.circleMarker(g.pos, { radius: 7, color: "#0284c7", fillColor: "#38bdf8", fillOpacity: 0.95, weight: 2 })
-      .bindPopup(`<span class="badge-galileo">${esc(simBadge)}</span><br><b>${esc(title)}</b><br><span class="muted">${esc(g.id)} (${esc(role)})</span>`)
-      .addTo(galileoLayer);
-  });
-}
 
 function syncMapZoomClutter() {
   const z = map.getZoom();
@@ -633,7 +577,7 @@ async function loadNetwork(region = "burgas_south", fit = true) {
   });
   paintMarkers();
   paintS1VisualImpact();
-  paintGalileoLayer();
+ 
 }
 
 function paintMarkers() {
@@ -1013,24 +957,7 @@ function slide4SpreadsheetHtml() {
         </div>
       </div>
     </details>
-
-    <details class="drawer" id="euSpaceDrawer" ${EU_SPACE_OPEN ? "open" : ""}>
-      <summary>${tr("Космически прототип: Copernicus + макет Galileo + A* маршрутизация", "EU Space Prototype: Copernicus + Mock Galileo + A* Routing")} <span>▾</span></summary>
-      <div class="eu-frontier-list">
-        <div class="eu-frontier-item">
-          <b>1. Copernicus &amp; GloFAS (${tr("Дунав, Черно море и Янтра / Габрово", "Danube, Black Sea & Yantra / Gabrovo")}):</b>
-          ${tr("Входящи сигнали от CEMS/GloFAS и сателитни полигони (времето за сателитна снимка се отчита отделно).", "Upstream CEMS/GloFAS signals and flood extent feeds (satellite acquisition latency tracked separately).")}
-        </div>
-        <div class="eu-frontier-item">
-          <b>2. Galileo HAS/OSNMA &amp; EWSS (${tr("само прототип / бъдеща цел", "prototype / future design target")}):</b>
-          ${tr("В момента генерира само тестов макет на CAP 1.2 (status=Test) и симулирани следи; Galileo OSNMA/EWSS и Директива (ЕС) 2022/2557 са бъдещи проектни цели.", "Currently emits only mock CAP 1.2 (status=Test) and simulated map traces; Galileo HAS/OSNMA, live EWSS, and EU CER Directive 2022/2557 alignment are future design targets.")}
-        </div>
-        <div class="eu-frontier-item">
-          <b>3. ${tr("Най-кратък път (A* / Dijkstra) и условна оценка:", "Shortest-Path Routing (A* / Dijkstra) & Conditional Ledger:")}</b>
-          ${tr("A* е алгоритъм за най-кратък маршрут (еквивалентен на Dijkstra по време); икономическото сравнение зависи изцяло от зададените допускания.", "A* is a shortest-path routing algorithm (same travel times as Dijkstra); cost comparisons depend strictly on stated assumptions.")}
-        </div>
-      </div>
-    </details>`;
+`;
 }
 
 window.focusSlide4Option = (optNum) => {
@@ -1063,7 +990,7 @@ async function selectMode(mode) {
     SCEN_STATE.cost = null;
     SCEN_STATE.brief = null;
     if (ACTIVE_REGION !== "burgas_south" || !networkLayer) await loadNetwork("burgas_south", true);
-    else { paintMarkers(); paintS1VisualImpact(); paintGalileoLayer(); }
+    else { paintMarkers(); paintS1VisualImpact(); }
     if (mySeq !== scenReqSeq) return;
     paintScenarioOverlay();
     updateLegend();
@@ -1107,18 +1034,6 @@ async function runSelectedScenario(seqOverride) {
 
   const cacheKey = JSON.stringify({ mode: ACTIVE_MODE, targetRegion, payload });
   const cached = SCEN_CACHE[cacheKey];
-  if (cached && NET_CACHE[targetRegion]) {
-    if (ACTIVE_REGION !== targetRegion) await loadNetwork(targetRegion, true);
-    if (mySeq !== scenReqSeq) return;
-    SCEN_STATE.loading = false;
-    SCEN_STATE.cost = cached.cost;
-    SCEN_STATE.brief = cached.brief;
-    paintScenarioOverlay();
-    paintGalileoLayer();
-    renderSituation();
-    renderAnalystTab();
-    return;
-  }
 
   SCEN_STATE.loading = true;
   renderSituation();
@@ -1152,7 +1067,6 @@ async function runSelectedScenario(seqOverride) {
     if (mySeq === scenReqSeq) {
       SCEN_STATE.loading = false;
       paintScenarioOverlay();
-      paintGalileoLayer();
       renderSituation();
       renderAnalystTab();
     }
@@ -1187,12 +1101,6 @@ function scenarioBarHtml() {
       </div>
       <details class="drawer" id="scenarioDrawer" ${DRAWER_OPEN ? "open" : ""}>
         <summary>${tr("Параметри на сценария и икономическа оценка", "Scenario parameters & economic valuation")} <span>▾</span></summary>
-        <div class="form-row">
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
-            <input type="checkbox" id="toggleGalileo" ${SHOW_GALILEO ? "checked" : ""}>
-            <span>${tr("Симулирани Galileo GNSS позиции на ремонтните екипи", "Simulated Galileo GNSS repair-crew traces")}</span>
-          </label>
-        </div>
         ${showEconInputs ? `
           <div class="form-row">
             <label>${tr("Трафик Път А", "Traffic Road A")}
@@ -1243,8 +1151,6 @@ function bindScenarioControls() {
   $("#modeS2")?.addEventListener("click", () => selectMode("s2"));
   $("#scenarioDrawer")?.addEventListener("toggle", (e) => { DRAWER_OPEN = e.target.open; });
   $("#advEconDrawer")?.addEventListener("toggle", (e) => { ADV_DRAWER_OPEN = e.target.open; });
-  $("#euSpaceDrawer")?.addEventListener("toggle", (e) => { EU_SPACE_OPEN = e.target.open; });
-  $("#toggleGalileo")?.addEventListener("change", (e) => { SHOW_GALILEO = e.target.checked; paintGalileoLayer(); });
   $("#s1Bound")?.addEventListener("change", (e) => { SCEN_STATE.s1Region = e.target.value; SELECTED_OPT = e.target.value === "burgas_south_4x4_tracks" ? 3 : 1; runSelectedScenario(); });
   $("#s1Dur")?.addEventListener("change", (e) => { SCEN_STATE.s1Hours = Number(e.target.value); runSelectedScenario(); });
   $("#s1Traff")?.addEventListener("change", (e) => { SCEN_STATE.s1Journeys = e.target.value; applyEconUi(); });
@@ -1520,8 +1426,7 @@ setInterval(tick, 1000);
 function connect() {
   const es = new EventSource("/v1/stream");
   es.addEventListener("open", () => { $("#live").className = "pill on"; $("#live").textContent = "live"; });
-  es.addEventListener("situation", (m) => { lastMsg = Date.now(); SNAP = JSON.parse(m.data); render(); });
-  es.addEventListener("event", () => { lastMsg = Date.now(); });
+  es.addEventListener("situation", (m) => { SNAP = JSON.parse(m.data); render(); });
   es.addEventListener("error", () => { $("#live").className = "pill off"; $("#live").textContent = "reconnecting…"; });
 }
 setInterval(async () => {
@@ -1599,7 +1504,7 @@ async function loadRepair(force = false) {
     if (scenarioLayer) { scenarioLayer.remove(); scenarioLayer = null; }
     if (s1VisualLayer) { s1VisualLayer.remove(); s1VisualLayer = null; }
     paintRepair(true);
-    paintGalileoLayer();
+   
     updateMapBanner();
     updateLegend();
     renderSituation();

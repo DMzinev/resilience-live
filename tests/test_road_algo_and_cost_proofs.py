@@ -42,12 +42,11 @@ def test_corridor_boundary_bypass_resolves_multi_edge_closure_and_od_emsr738():
     assert dm_corridor["reroutable_edges"] >= 1
     assert dm_corridor["max_detour_min"] is not None and dm_corridor["max_detour_min"] > 0
 
-    # 2) EMSR738 fire: OD network detour separates rural severed endpoints cleanly
+    # 2) EMSR738 fire: the OD gravity model reports trips cut off by the burnt area
     net_emsr = network.load_region("emsr738")
     from app.agent import tools
 
     fp = tools.load_replay_fire(net_emsr, "EMSR738")
     res = costs.evaluate(net_emsr, fp, traffic_mode="road_class_default", draws=0)
-    od = res["components"]["C1_detour_delay"]["od_network_detour"]
-    assert od["reroutable_pop"] + od["severed_pop"] + od["unaffected_pop"] > 0
-    assert od["severed_pop"] > 0
+    od = res["components"]["C1_detour_delay"]["od"]
+    assert od["unserved_trips_per_day"] > 0
