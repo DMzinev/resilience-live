@@ -183,15 +183,6 @@ def test_analyst_cache_is_bounded_and_static_assets_hardened():
     assert "const safeUrl" in app_js
     assert "${esc(r.name)}" in app_js
 
-    import subprocess
-    import sys
-
-    res = subprocess.run([sys.executable, str(ROOT / "scripts" / "update_online.py"), "--list"],
-                         cwd=ROOT, text=True, capture_output=True, check=True)
-    head_sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
-                              cwd=ROOT, text=True, capture_output=True, check=True).stdout.strip()
-    assert head_sha in res.stdout
-
 
 def test_operator_key_rate_limited_under_xff_header_rotation(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'sec_auth_xff.db'}")

@@ -1,6 +1,6 @@
 """Bridge-closure scenario: indirect (connectivity) cost of losing one crossing.
 
-Uses a bundled OpenStreetMap road extract (see build_network.py). Every number is tagged:
+Uses a bundled OpenStreetMap road extract (see scripts/build_from_pbf.py). Every number is tagged:
 observed = mapped OSM data, modelled = computed travel times, assumed = user inputs or fixed parameters.
 """
 import heapq

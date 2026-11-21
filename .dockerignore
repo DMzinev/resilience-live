@@ -2,7 +2,16 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .git/
+.github/
 .venv/
-tests/
+.env*
+.render_hook
 live.db*
 *.log
+docs/
+scripts/
+tests/
+# script and test inputs only; the app reads their outputs (gabrovo_priority.json)
+data/gabrovo_nach.json
+data/replay/gabrovo_flood_rp100.json
+data/fixtures/
