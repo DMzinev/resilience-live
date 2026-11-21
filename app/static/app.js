@@ -1,6 +1,16 @@
 "use strict";
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// fetch JSON; throws with the server's message on a non-2xx answer
+async function getJson(url, opts) {
+  const r = await fetch(url, opts);
+  let body = null;
+  try { body = await r.json(); } catch (_) { /* non-JSON error page */ }
+  if (!r.ok) throw new Error(typeof body?.detail === "string" ? body.detail : `HTTP ${r.status}`);
+  return body;
+}
+const postJson = (url, payload, headers = {}) =>
+  getJson(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(payload) });
 const safeUrl = (v) => (/^https?:\/\//i.test(String(v ?? "").trim()) ? String(v).trim() : "");
 const fmt = (n) => (n == null ? "–" : Math.round(n).toLocaleString("en-GB"));
 const fmtEur = (n) => (n == null ? tr("Неизвестно", "Unknown") : `${Math.round(n).toLocaleString("en-GB")} €`);
@@ -79,19 +89,12 @@ async function fetchS1Compare() {
   SCEN_STATE.compareLoading = true;
   SCEN_STATE.compareError = null;
   try {
-    const r = await fetch("/v1/costs/compare", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (mySeq !== compareReqSeq) return;
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const data = await r.json();
+    const data = await postJson("/v1/costs/compare", payload);
     if (mySeq !== compareReqSeq) return;
     COMPARE_CACHE[ck] = data;
     SCEN_STATE.compare = data;
   } catch (err) {
-    if (mySeq === compareReqSeq) SCEN_STATE.compareError = String(err);
+    if (mySeq === compareReqSeq) SCEN_STATE.compareError = err.message;
   } finally {
     if (mySeq === compareReqSeq) {
       SCEN_STATE.compareLoading = false;
@@ -437,6 +440,25 @@ $("#opLockBtn")?.addEventListener("click", () => {
   closeOpModal(); syncOperatorUi(); render();
 });
 
+// One delegated handler for buttons and rows rendered as HTML strings (no inline onclick: ids stay data, never code)
+const ACTIONS = {
+  act: (d) => act(d.id, d.kind),
+  whatIf: (d) => whatIf(d.id),
+  showCap: (d) => showCap(d.id),
+  csv: () => downloadComparisonCsv(),
+  option: (d) => focusSlide4Option(Number(d.opt)),
+  settlement: (d) => focusSettlement(Number(d.lat), Number(d.lon)),
+  repair: (d) => repairFocus(d.id),
+};
+const runAction = (e) => {
+  const el = e.target.closest("[data-action]");
+  if (el && ACTIONS[el.dataset.action]) ACTIONS[el.dataset.action](el.dataset);
+};
+document.addEventListener("click", runAction);
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches("tr[data-action]")) { e.preventDefault(); runAction(e); }
+});
+
 async function act(crossing, action) {
   if (!key()) { openOpModal(); return; }
   const body = { crossing, action };
@@ -449,18 +471,21 @@ async function act(crossing, action) {
     const note = prompt(tr(`Бележка за "${action}" (по избор):`, `Note for "${action}" (optional):`), ""); if (note === null) return;
     body.note = note;
   }
-  const r = await fetch("/v1/reports", { method: "POST", headers: { "Content-Type": "application/json", "X-Operator-Key": key() }, body: JSON.stringify(body) });
-  if (!r.ok) alert((await r.json()).detail || r.statusText);
+  try {
+    const res = await postJson("/v1/reports", body, { "X-Operator-Key": key() });
+    if (res.persisted === false) alert(tr("Базата данни е недостъпна: действието е само в паметта до рестарт.", "Database unavailable: this action is kept in memory only until restart."));
+  } catch (err) {
+    alert(err.message);
+  }
 }
-window.act = act;
 const opsButtons = (id) => {
   const eid = esc(id);
   return isOpUnlocked() ? `<div class="ops op-only">
-  <button type="button" onclick="act('${eid}','close')">${tr("Потвърди затваряне", "Confirm closure")}</button>
-  <button type="button" onclick="act('${eid}','report')">${tr("Сигнал от терен", "Field report")}</button>
-  <button type="button" onclick="act('${eid}','open')">${tr("Отвори отново", "Reopen")}</button>
-  <button type="button" onclick="act('${eid}','clear')">${tr("Изчисти", "Clear override")}</button>
-  <button type="button" onclick="act('${eid}','traffic')">${tr("Трафик данни", "Traffic data")}</button></div>` : "";
+  <button type="button" data-action="act" data-id="${eid}" data-kind="close">${tr("Потвърди затваряне", "Confirm closure")}</button>
+  <button type="button" data-action="act" data-id="${eid}" data-kind="report">${tr("Сигнал от терен", "Field report")}</button>
+  <button type="button" data-action="act" data-id="${eid}" data-kind="open">${tr("Отвори отново", "Reopen")}</button>
+  <button type="button" data-action="act" data-id="${eid}" data-kind="clear">${tr("Изчисти", "Clear override")}</button>
+  <button type="button" data-action="act" data-id="${eid}" data-kind="traffic">${tr("Трафик данни", "Traffic data")}</button></div>` : "";
 };
 
 function syncMapZoomClutter() {
@@ -549,14 +574,14 @@ async function loadNetwork(region = "burgas_south", fit = true) {
   const mySeq = ++netReqSeq;
   let data = NET_CACHE[region];
   if (!data) {
-    data = await (await fetch(`/v1/network?region=${encodeURIComponent(region)}`)).json();
+    data = await getJson(`/v1/network?region=${encodeURIComponent(region)}`);
     NET_CACHE[region] = data;
   }
   if (mySeq !== netReqSeq) return;
   ACTIVE_REGION = region;
   NET = data;
   if (!baseTileLayer) {
-    const tUrl = data.tile_url && /^(https?:\/\/|\/)/i.test(data.tile_url)
+    const tUrl = data.tile_url && /^(https?:\/\/|\/(?!\/))/i.test(data.tile_url)  // not protocol-relative //host
       ? data.tile_url : "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
     const tAttr = data.tile_attribution || "© OpenStreetMap contributors";
     baseTileLayer = L.tileLayer(tUrl, { maxZoom: 18, attribution: tAttr }).addTo(map);
@@ -577,7 +602,6 @@ async function loadNetwork(region = "burgas_south", fit = true) {
   });
   paintMarkers();
   paintS1VisualImpact();
- 
 }
 
 function paintMarkers() {
@@ -663,38 +687,31 @@ async function openCrossing(id) {
     ${tr("При самостоятелно затваряне", "If closed alone")} <span class="label">Modelled</span>: ${fmt(c.population_disconnected)} ${tr("души изолирани", "people cut off")}, ${fmt(c.population_losing_access)} ${tr("губят 30-мин достъп", "lose 30-min access")}.
     ${inc ? `<div style="margin-top:6px"><b>${esc(inc.rule)}</b>${inc.evidence.map(evHtml).join("")}</div>` : ""}
     <div class="ops">
-      <button type="button" onclick="whatIf('${cid}')">${tr("Симулация: 24 ч", "What-if: 24 h")}</button>
-      ${ACTIVE_REGION.startsWith("burgas_south") ? `<button type="button" onclick="showCap('${cid}')">Galileo CAP 1.2</button>` : ""}
+      <button type="button" data-action="whatIf" data-id="${cid}">${tr("Симулация: 24 ч", "What-if: 24 h")}</button>
+      ${ACTIVE_REGION.startsWith("burgas_south") ? `<button type="button" data-action="showCap" data-id="${cid}">Galileo CAP 1.2</button>` : ""}
     </div>
-    <div id="wi-${cid}"></div>${opsButtons(id)}`;
+    <div data-wi="${cid}"></div>${opsButtons(id)}`;
   L.popup({ maxWidth: 340 }).setLatLng([c.lat, c.lon]).setContent(html).openOn(map);
 }
-window.whatIf = async (id) => {
-  const box = document.getElementById("wi-" + id);
+const whatIfBox = (id) => [...document.querySelectorAll("[data-wi]")].find((el) => el.dataset.wi === id);
+async function whatIf(id) {
+  const box = whatIfBox(id);
   if (!box) return;
   box.textContent = tr("Изчисляване на 24 ч ефект…", "Computing 24 h impact…");
   try {
-    const [scenRes, costRes] = await Promise.all([
-      fetch("/v1/scenario", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ crossings: [id] }) }),
-      fetch("/v1/costs/scenario", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          region: ACTIVE_REGION.startsWith("burgas_south") ? ACTIVE_REGION : "burgas_south",
-          crossings: [id],
-          hours: 24,
-          traffic_mode: "road_class_default",
-          seasonal_multiplier: Number(SCEN_STATE.s1Season) || 1.0,
-        }),
-      }),
-    ]);
-    if (!scenRes.ok || !costRes.ok) throw new Error(`HTTP ${scenRes.status}/${costRes.status}`);
-    const [r, cost] = await Promise.all([scenRes.json(), costRes.json()]);
+    // the popup lists crossings of the loaded extract, so its ids belong to ACTIVE_REGION
+    const cost = await postJson("/v1/costs/scenario", {
+      region: ACTIVE_REGION,
+      crossings: [id],
+      hours: 24,
+      traffic_mode: "road_class_default",
+      seasonal_multiplier: Number(SCEN_STATE.s1Season) || 1.0,
+    });
     const c1 = cost.components?.C1_detour_delay || {};
     const c2 = cost.components?.C2_access_loss || {};
     const c3 = cost.components?.C3_isolation || {};
-    const dMin = r.closed?.[0]?.detour_min;
-    const dKm = c1.detour_km ?? c1.max_detour_km;
+    const dMin = c1.max_detour_min;
+    const dKm = c1.max_detour_km;
     const severed = dMin == null || c1.status === "severed_no_detour" || c1.unserved_demand === "total";
     const detourStr = severed
       ? tr("— (прекъснат, няма алтернативен път)", "— (severed, no alternative road)")
@@ -707,7 +724,7 @@ window.whatIf = async (id) => {
               ? `${fmt(c1.proxy_person_hours)} ${tr("ч.ч. (локален обход)", "p-h (local proxy)")}`
               : tr("0 ч.ч. (кратък/резервен участък)", "0 p-h (redundant local link)")));
     const unservedLine = c1.blocked_journeys_per_day > 0
-      ? `<br><span style="color:#f4b774">${tr("Прекъснати пътувания:", "Unserved trips:")} ${fmt(c1.blocked_journeys_per_day)}/${tr("ден", "day")}</span>`
+      ? `<br><span style="color:var(--cell-warn)">${tr("Прекъснати пътувания:", "Unserved trips:")} ${fmt(c1.blocked_journeys_per_day)}/${tr("ден", "day")}</span>`
       : "";
     const isoPlaces = (c3.disconnected_settlements || []).length
       ? ` (${esc(c3.disconnected_settlements.join(", "))})`
@@ -730,19 +747,23 @@ window.whatIf = async (id) => {
       });
     }
   } catch (err) {
-    box.innerHTML = `<div class="ev muted">Error: ${esc(String(err))}</div>`;
+    box.innerHTML = `<div class="ev muted">${tr("Грешка", "Error")}: ${esc(err.message)}</div>`;
   }
-};
-window.showCap = async (id) => {
-  const box = document.getElementById("wi-" + id);
+}
+async function showCap(id) {
+  const box = whatIfBox(id);
   if (!box) return;
   box.textContent = "Galileo EWSS CAP 1.2…";
-  const r = await (await fetch(`/v1/galileo/cap/${encodeURIComponent(id)}`)).json();
-  box.innerHTML = `<div class="ev"><span class="badge-galileo">Galileo EWSS CAP 1.2 (${esc(r.status)})</span><pre class="cap">${esc(r.cap_xml)}</pre></div>`;
-};
+  try {
+    const r = await getJson(`/v1/galileo/cap/${encodeURIComponent(id)}`);
+    box.innerHTML = `<div class="ev"><span class="badge-galileo">Galileo EWSS CAP 1.2 (${esc(r.cap_status)})</span><pre class="cap">${esc(r.cap_xml)}</pre></div>`;
+  } catch (err) {
+    box.innerHTML = `<div class="ev muted">${tr("Грешка", "Error")}: ${esc(err.message)}</div>`;
+  }
+}
 
 // ---------------------------------------------------------------- Spreadsheet Summary & Opportunity-Cost Comparison
-window.downloadComparisonCsv = () => {
+function downloadComparisonCsv() {
   const econ = computeS1Economics();
   if (!econ.ready) return;
   const comp = econ.comparison || {};
@@ -819,11 +840,11 @@ window.downloadComparisonCsv = () => {
   document.body.appendChild(a);
   a.click();
   a.remove();
-};
+}
 
-window.focusSettlement = (lat, lon) => {
+function focusSettlement(lat, lon) {
   map.setView([lat, lon], 13);
-};
+}
 
 function slide4SpreadsheetHtml() {
   const econ = computeS1Economics();
@@ -851,16 +872,16 @@ function slide4SpreadsheetHtml() {
     <div class="card">
       <div class="top">
         <b>${tr("Условно сравнение на вариантите (Път А с Път Б)", "Conditional Option Comparison (Road A vs Road B)")}</b>
-        <button type="button" class="ghost" onclick="downloadComparisonCsv()" title="${tr("Изтегли всички 3 таблици в CSV", "Export all 3 tables to CSV")}">CSV</button>
+        <button type="button" class="ghost" data-action="csv" title="${tr("Изтегли всички 3 таблици в CSV", "Export all 3 tables to CSV")}">CSV</button>
       </div>
       <div class="muted" style="font-size:11.5px;margin-top:4px">
         ${esc(tr(comp.label_bg || "", comp.label_en || ""))} · ${tr("Критерий:", "Objective:")} <code>${esc(comp.objective || "")}</code> · ${tr("Проучване:", "Case study:")} ${esc(econ.caseStudy?.name || "")}
       </div>
       ${econ.dataGaps.length ? `<div class="econ-note" style="color:var(--reported)">${econ.dataGaps.map(esc).join(" ")}</div>` : ""}
       <div class="opt-pills">
-        <button type="button" class="${optCls(1)}" onclick="focusSlide4Option(1)">${tr("1. Първо Път А", "1. First Road A")}</button>
-        <button type="button" class="${optCls(2)}" onclick="focusSlide4Option(2)">${tr("2. Първо Път Б", "2. First Road B")}</button>
-        <button type="button" class="${optCls(3)}" onclick="focusSlide4Option(3)">${tr("3. Обход Б + А", "3. Bypass B + A")}</button>
+        <button type="button" class="${optCls(1)}" data-action="option" data-opt="1">${tr("1. Първо Път А", "1. First Road A")}</button>
+        <button type="button" class="${optCls(2)}" data-action="option" data-opt="2">${tr("2. Първо Път Б", "2. First Road B")}</button>
+        <button type="button" class="${optCls(3)}" data-action="option" data-opt="3">${tr("3. Обход Б + А", "3. Bypass B + A")}</button>
       </div>
       <div class="table-wrap">
         <table class="sheet-table">
@@ -875,7 +896,7 @@ function slide4SpreadsheetHtml() {
           </thead>
           <tbody>
             ${econ.options.map((o) => `
-              <tr class="${o.selectable ? "opt-row" : ""} ${o.opt === SELECTED_OPT ? "active-row" : ""}" ${o.selectable ? `onclick="focusSlide4Option(${o.opt})"` : ""}>
+              <tr class="${o.selectable ? "opt-row" : ""} ${o.opt === SELECTED_OPT ? "active-row" : ""}" ${o.selectable ? `data-action="option" data-opt="${Number(o.opt)}" tabindex="0"` : ""}>
                 <td><b>${esc(tr(o.name_bg, o.name_en))}</b></td>
                 <td class="num ${o.cls}">
                   ${esc(tr(o.days_bg, o.days_en))}
@@ -929,7 +950,7 @@ function slide4SpreadsheetHtml() {
           </thead>
           <tbody>
             ${econ.settlements.map((s) => `
-              <tr class="opt-row" onclick="focusSettlement(${s.lat}, ${s.lon})">
+              <tr class="opt-row" data-action="settlement" data-lat="${Number(s.lat)}" data-lon="${Number(s.lon)}" tabindex="0">
                 <td><b>${esc(tr(s.bg, s.en))}</b></td>
                 <td class="num">${fmt(s.scaledPop)}</td>
                 <td class="num">${s.base} ${tr("мин", "min")}</td>
@@ -960,7 +981,7 @@ function slide4SpreadsheetHtml() {
 `;
 }
 
-window.focusSlide4Option = (optNum) => {
+function focusSlide4Option(optNum) {
   SELECTED_OPT = optNum;
   const desiredRegion = optNum === 3 ? "burgas_south_4x4_tracks" : "burgas_south_rezovo";
   if (ACTIVE_MODE !== "s1" || SCEN_STATE.s1Region !== desiredRegion) {
@@ -971,7 +992,7 @@ window.focusSlide4Option = (optNum) => {
   }
   paintS1VisualImpact();
   renderSituation();
-};
+}
 
 // ---------------------------------------------------------------- scenario runner
 async function selectMode(mode) {
@@ -1048,21 +1069,18 @@ async function runSelectedScenario(seqOverride) {
       return;
     }
     const netPromise = ACTIVE_REGION !== targetRegion ? loadNetwork(targetRegion, true) : Promise.resolve();
-    const [costRes, briefRes] = await Promise.all([
-      fetch("/v1/costs/scenario", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
-      fetch("/v1/analyst/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+    const [costJson, briefJson] = await Promise.all([
+      postJson("/v1/costs/scenario", payload),
+      postJson("/v1/analyst/explain", payload),
       netPromise,
     ]);
-    if (mySeq !== scenReqSeq) return;
-    if (!costRes.ok || !briefRes.ok) throw new Error(`HTTP ${costRes.status} / ${briefRes.status}`);
-    const [costJson, briefJson] = await Promise.all([costRes.json(), briefRes.json()]);
     if (mySeq !== scenReqSeq) return;
     SCEN_CACHE[cacheKey] = { cost: costJson, brief: briefJson };
     SCEN_STATE.cost = costJson;
     SCEN_STATE.brief = briefJson;
   } catch (err) {
     if (mySeq !== scenReqSeq) return;
-    SCEN_STATE.error = String(err);
+    SCEN_STATE.error = err.message;
   } finally {
     if (mySeq === scenReqSeq) {
       SCEN_STATE.loading = false;
@@ -1394,22 +1412,32 @@ function renderAnalystTab() {
     const payload = { region: "burgas_south", crossings: [cid], hours: 24, traffic_mode: "road_class_default", seasonal_multiplier: 1.0 };
     SCEN_STATE.loading = true; renderSituation(); renderAnalystTab();
     try {
-      const [cr, br] = await Promise.all([
-        fetch("/v1/costs/scenario", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
-        fetch("/v1/analyst/explain", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
-      ]);
+      const [cost, brief] = await Promise.all([postJson("/v1/costs/scenario", payload), postJson("/v1/analyst/explain", payload)]);
       if (mySeq !== scenReqSeq) return;
-      SCEN_STATE.cost = await cr.json(); SCEN_STATE.brief = await br.json();
-    } catch (err) { if (mySeq === scenReqSeq) SCEN_STATE.error = String(err); }
+      SCEN_STATE.cost = cost; SCEN_STATE.brief = brief;
+    } catch (err) { if (mySeq === scenReqSeq) SCEN_STATE.error = err.message; }
     finally { if (mySeq === scenReqSeq) { SCEN_STATE.loading = false; paintScenarioOverlay(); renderSituation(); renderAnalystTab(); } }
   });
+}
+
+function renderFeeds() {
+  renderIncidents(); renderSources(); renderLog(); paintMarkers(); paintS1VisualImpact();
+  $("#updated").textContent = "data " + ago(SNAP.generated_at);
 }
 
 function render() {
   syncOperatorUi();
   if (!SNAP) return;
-  renderSituation(); renderAnalystTab(); renderIncidents(); renderSources(); renderLog(); paintMarkers(); paintS1VisualImpact();
-  $("#updated").textContent = "data " + ago(SNAP.generated_at);
+  renderSituation(); renderAnalystTab(); renderFeeds();
+}
+
+// A new snapshot only changes live panels; scenario and analyst inputs are left alone so typing is not lost
+function renderLive() {
+  if (!SNAP) return;
+  const el = document.activeElement;
+  const typing = el && el.matches("input, select, textarea") && el.closest("#situation");
+  if (ACTIVE_MODE === "live" && !typing) renderSituation();
+  renderFeeds();
 }
 
 function tick() {
@@ -1423,15 +1451,24 @@ function tick() {
 }
 setInterval(tick, 1000);
 
+let LIVE_OK = false;
+function setLive(ok) {
+  LIVE_OK = ok;
+  $("#live").className = ok ? "pill on" : "pill off";
+  $("#live").textContent = ok ? "live" : "reconnecting…";
+}
 function connect() {
   const es = new EventSource("/v1/stream");
-  es.addEventListener("open", () => { $("#live").className = "pill on"; $("#live").textContent = "live"; });
-  es.addEventListener("situation", (m) => { SNAP = JSON.parse(m.data); render(); });
-  es.addEventListener("error", () => { $("#live").className = "pill off"; $("#live").textContent = "reconnecting…"; });
+  es.addEventListener("open", () => setLive(true));
+  es.addEventListener("situation", (m) => { SNAP = JSON.parse(m.data); renderLive(); });
+  es.addEventListener("error", () => {
+    setLive(false);
+    if (es.readyState === EventSource.CLOSED) setTimeout(connect, 5000);  // the browser gives up after a non-stream answer
+  });
 }
 setInterval(async () => {
-  if ($("#live").textContent === "live") return;
-  try { SNAP = await (await fetch("/v1/situation")).json(); render(); } catch (e) { /* offline */ }
+  if (LIVE_OK) return;
+  try { SNAP = await getJson("/v1/situation"); renderLive(); } catch (_) { /* offline; SSE keeps retrying */ }
 }, 30000);
 
 // ---------------------------------------------------------------- repair order (Gabrovo + live weight sliders w1, w2, w3)
@@ -1448,21 +1485,34 @@ function clearRepair() {
   if (REPAIR) { REPAIR = null; renderRepairTab(); }
 }
 
+// Weights the server ranked with (scripts/repair_priority.py); the sliders start here
+function serverWeights() {
+  const w = REPAIR?.weights || {};
+  return { b: w.B_link_criticality ?? 0.4, c: w.C_access_loss ?? 0.4, a: w.A_nach ?? 0.2 };
+}
+
 function computeWeightedSequence() {
-  if (!REPAIR) return { rows: [], wNorm: { b: 0.4, c: 0.4, a: 0.2 } };
+  const base = serverWeights();
+  if (!REPAIR) return { rows: [], wNorm: base };
   const sum = (WEIGHTS.b + WEIGHTS.c + WEIGHTS.a) || 1;
   const wb = WEIGHTS.b / sum, wc = WEIGHTS.c / sum, wa = WEIGHTS.a / sum;
   const unitMap = {};
   REPAIR.units.forEach((u) => { unitMap[u.id] = u; });
+  const hospCut = (r) => (unitMap[r.unit]?.share_c || 0) > 0.005 || (r.gain_c || 0) > 0.002;
+  const atServerWeights = ["b", "c", "a"].every((k) => Math.abs(WEIGHTS[k] - base[k]) < 1e-9);
+  if (atServerWeights) {  // the server's greedy order is authoritative; re-sorting it by F reorders ties and near-ties
+    return { rows: REPAIR.sequence.map((r) => ({ ...r, orig_step: r.step, rank_delta: 0, hosp_cut: hospCut(r) })), wNorm: base };
+  }
 
+  // Changed weights: re-score each step's marginal gains (from the server's greedy run) and sort; an approximation
   const scored = REPAIR.sequence.map((r) => {
     const u = unitMap[r.unit] || {};
-    const rawB = (r.gain_b ?? 0) / 0.4, rawC = (r.gain_c ?? 0) / 0.4, rawA = (r.gain_a ?? 0) / 0.2;
+    const rawB = (r.gain_b ?? 0) / base.b, rawC = (r.gain_c ?? 0) / base.c, rawA = (r.gain_a ?? 0) / base.a;
     const baseNum = (r.gain_b ?? 0) + (r.gain_c ?? 0) + (r.gain_a ?? 0);
     const effort = r.F > 0 && baseNum > 0 ? baseNum / r.F : (u.time_days || 1);
     const newF = (wb * rawB + wc * rawC + wa * rawA) / effort;
     const dur = u.time_days ?? Math.max(0.1, (r.end_day || 0) - (r.start_day || 0));
-    return { ...r, orig_step: r.step, F: newF, dur, hosp_cut: (u.share_c || 0) > 0.005 || (r.gain_c || 0) > 0.002 };
+    return { ...r, orig_step: r.step, F: newF, dur, hosp_cut: hospCut(r) };
   });
 
   scored.sort((x, y) => (y.F - x.F) || (x.orig_step - y.orig_step));
@@ -1485,14 +1535,9 @@ async function loadRepair(force = false) {
     if (!force && REPAIR_CACHE) {
       REPAIR = REPAIR_CACHE;
     } else {
-      const r = await fetch(`/v1/priority?region=${REPAIR_REGION}`);
-      if (!r.ok) {
-        let msg = r.statusText;
-        try { msg = (await r.json()).detail || msg; } catch (_) { /* non-json */ }
-        throw new Error(msg);
-      }
-      REPAIR_CACHE = await r.json();
+      REPAIR_CACHE = await getJson(`/v1/priority?region=${REPAIR_REGION}`);
       REPAIR = REPAIR_CACHE;
+      WEIGHTS = serverWeights();
     }
     if (mySeq !== repairReqSeq) return;
     ACTIVE_MODE = "repair";
@@ -1504,13 +1549,12 @@ async function loadRepair(force = false) {
     if (scenarioLayer) { scenarioLayer.remove(); scenarioLayer = null; }
     if (s1VisualLayer) { s1VisualLayer.remove(); s1VisualLayer = null; }
     paintRepair(true);
-   
     updateMapBanner();
     updateLegend();
     renderSituation();
     renderAnalystTab();
   } catch (err) {
-    if (mySeq === repairReqSeq) repairError = String(err);
+    if (mySeq === repairReqSeq) repairError = err.message;
   } finally {
     if (mySeq === repairReqSeq) { repairLoading = false; renderRepairTab(); }
   }
@@ -1566,11 +1610,11 @@ function openRepairUnit(id) {
     ${fmt(u.cost_eur)} EUR, ${u.time_days} d (Monte Carlo P10–P90: ${s.rank_p10}–${s.rank_p90})`;
   L.popup({ maxWidth: 340 }).setLatLng([u.lat, u.lon]).setContent(html).openOn(map);
 }
-window.repairFocus = (id) => {
+function repairFocus(id) {
   const u = REPAIR.units.find((x) => x.id === id);
   map.fitBounds(L.polyline(u.shape).getBounds().pad(1.5), { maxZoom: 15 });
   openRepairUnit(id);
-};
+}
 
 function repairCurveSvg(curve) {
   const w = 300, h = 50, maxDay = curve[curve.length - 1].day || 1;
@@ -1586,10 +1630,10 @@ function renderRepairTab() {
     box.innerHTML = `
       <div class="tab-intro">
         <b>${tr("Регионален модел за приоритет (Габрово, NACH)", "Regional Repair Priority (Gabrovo, NACH)")}</b>:
-        ${tr("187 наводнени участъка, подредени по P_s = (w1*dL + w2*dA + w3*NACH) / ресурс.", "187 flood-damaged sections ranked by P_s = (w1*dL + w2*dA + w3*NACH) / effort.")}
+        ${tr("Наводнените участъци от модела RP100, подредени по F = (w1·B + w2·C + w3·A) / ресурс.", "Flood-damaged sections from the RP100 scenario, ranked by F = (w1·B + w2·C + w3·A) / effort.")}
       </div>
       <div class="card">
-        <div class="ops"><button id="repairLoad" class="primary-btn">${repairLoading ? tr("Зареждане…", "Loading…") : tr("Зареди сценарий Габрово (187 участъка + NACH)", "Load Gabrovo scenario (187 sections + NACH)")}</button></div>
+        <div class="ops"><button id="repairLoad" class="primary-btn">${repairLoading ? tr("Зареждане…", "Loading…") : tr("Зареди сценарий Габрово (NACH)", "Load Gabrovo scenario (NACH)")}</button></div>
         ${repairError ? `<p class="muted">Error: ${esc(repairError)}</p>` : ""}
       </div>`;
     $("#repairLoad")?.addEventListener("click", () => loadRepair(false));
@@ -1629,7 +1673,7 @@ function renderRepairTab() {
         ${rows.map((r) => {
           const deltaStr = r.rank_delta > 0 ? ` <span style="color:#27b660">+${r.rank_delta}</span>` : r.rank_delta < 0 ? ` <span style="color:#e5711c">${r.rank_delta}</span>` : "";
           const hospBadge = r.hosp_cut ? ` <span class="badge-hosp">${tr("Болница", "Hospital")}</span>` : "";
-          return `<tr class="opt-row" onclick="repairFocus('${esc(r.unit)}')"><td><span class="dot" style="background:${stepColor(r.step)}"></span><b>${r.step}</b>${deltaStr}</td><td>${esc(r.name)}${hospBadge}</td><td class="num">${r.F.toFixed(3)}</td>
+          return `<tr class="opt-row" data-action="repair" data-id="${esc(r.unit)}" tabindex="0"><td><span class="dot" style="background:${stepColor(r.step)}"></span><b>${r.step}</b>${deltaStr}</td><td>${esc(r.name)}${hospBadge}</td><td class="num">${r.F.toFixed(3)}</td>
           <td class="num">${fmt(r.cost_eur)}</td><td class="num">${r.start_day}–${r.end_day}</td></tr>`;
         }).join("")}</table>
     </div>
@@ -1644,7 +1688,7 @@ function renderRepairTab() {
   $("#wSliderB")?.addEventListener("change", onWeightChange);
   $("#wSliderC")?.addEventListener("change", onWeightChange);
   $("#wSliderA")?.addEventListener("change", onWeightChange);
-  $("#wResetBtn")?.addEventListener("click", () => { WEIGHTS = { b: 0.4, c: 0.4, a: 0.2 }; paintRepair(); renderRepairTab(); });
+  $("#wResetBtn")?.addEventListener("click", () => { WEIGHTS = serverWeights(); paintRepair(); renderRepairTab(); });
   $("#repairReload")?.addEventListener("click", () => loadRepair(true));
   $("#repairMore")?.addEventListener("click", () => { repairAll = !repairAll; renderRepairTab(); });
   $("#repairNach")?.addEventListener("change", (e) => { e.target.checked ? nachLayer.addTo(map) : nachLayer.remove(); });
@@ -1653,4 +1697,7 @@ function renderRepairTab() {
 syncStaticChrome();
 renderRepairTab();
 fetchS1Compare();
-loadNetwork("burgas_south", true).then(connect);
+connect();
+loadNetwork("burgas_south", true).then(render).catch((err) => {
+  $("#situation").innerHTML = `<p class="muted">${tr("Пътната мрежа не се зареди", "Road network failed to load")}: ${esc(err.message)}</p>`;
+});

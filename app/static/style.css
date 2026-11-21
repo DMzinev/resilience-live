@@ -42,9 +42,6 @@
   --legend-bg:rgba(20,30,42,.92);
   --scrim:rgba(7,12,18,.76);
   --shadow:rgba(4,8,14,.46);
-  --popup-btn-bg:#eef2f7;
-  --popup-btn-fg:#0e151e;
-  --popup-btn-line:#c8d3df;
 }
 * { box-sizing:border-box; }
 *:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
@@ -280,7 +277,9 @@ pre.cap {
   padding:8px; font-size:11px; overflow:auto; max-height:180px; white-space:pre-wrap;
 }
 .leaflet-popup-content { font:13px/1.4 system-ui, sans-serif; min-width:210px; max-width:min(330px, 78vw); }
-.leaflet-popup-content .ops button { background:var(--popup-btn-bg); color:var(--popup-btn-fg); border-color:var(--popup-btn-line); }
+/* Leaflet popups default to white; the content uses the dark-theme text tokens */
+.leaflet-popup-content-wrapper, .leaflet-popup-tip { background:var(--panel); color:var(--text); border:1px solid var(--line); box-shadow:0 4px 16px var(--shadow); }
+.leaflet-container a.leaflet-popup-close-button { color:var(--muted); }
 .legend {
   background:var(--legend-bg); color:var(--text); padding:8px;
   border-radius:6px; font-size:11.5px; line-height:1.55; max-width:225px;
