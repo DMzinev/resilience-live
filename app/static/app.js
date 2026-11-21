@@ -54,6 +54,7 @@ let SCEN_STATE = {
   s1Season: 1.0,
   s1Vot: 12.5,
   s1IsoEur: 30,
+  s1BypassEur: 0,
   s2Season: 1.0,
   compare: null,
   compareLoading: false,
@@ -87,6 +88,7 @@ async function fetchS1Compare() {
     seasonal_multiplier: Math.min(5, Math.max(1, Number(SCEN_STATE.s1Season || 1))),
     value_of_time_eur: Math.min(200, Math.max(0, Number(SCEN_STATE.s1Vot ?? 12.5))),
     daily_isolation_eur_per_person: Math.min(500, Math.max(0, Number(SCEN_STATE.s1IsoEur ?? 30))),
+    bypass_setup_eur: Math.min(50000000, Math.max(0, Number(SCEN_STATE.s1BypassEur ?? 0))),
   };
   const ck = JSON.stringify(payload);
   if (COMPARE_CACHE[ck]) {
@@ -171,6 +173,7 @@ function computeS1Economics() {
       co2Tonnes: sb.astar_co2_tonnes,
       co2Eur: sb.astar_co2_eur,
       logisticsEur: sb.emergency_logistics_eur,
+      bypassSetupEur: sb.bypass_setup_eur ?? 0,
       compEur: sb.comprehensive_indirect_eur,
       verdict_bg: o.verdict_bg || o.verdict || "",
       verdict_en: o.verdict_en || o.verdict || "",
@@ -213,6 +216,7 @@ function computeS1Economics() {
       daysA: pr.repair_days_a,
       daysB: pr.repair_days_b,
       bypassB: pr.bypass_days_b,
+      bypassSetupEur: pr.bypass_setup_eur ?? 0,
       horizon: pr.horizon_days,
       ROAD_A_DETOUR_KM: astar.road_a_extra_km,
       BYPASS_B_DETOUR_KM: astar.road_b_bypass_extra_km,
@@ -926,8 +930,8 @@ function slide4SpreadsheetHtml() {
               <th>${tr("Вариант", "Option")}</th>
               <th class="num">${tr("Без болница", "Hospital Cut")}</th>
               <th class="num">${tr("Обходи C1", "Detour C1")}</th>
-              <th class="num">${tr("Непряка загуба (€)", "Indirect Loss (€)")}</th>
-              <th>${tr("Условна оценка", "Conditional Verdict")}</th>
+              <th class="num">${tr("Пълен моделиран разход (€)", "Total modelled cost (€)")}</th>
+              <th>${tr("Разлика спрямо най-ниския", "Delta vs lowest")}</th>
             </tr>
           </thead>
           <tbody>
@@ -939,11 +943,24 @@ function slide4SpreadsheetHtml() {
                   <div class="bar-track"><div class="bar-fill" style="width:${o.barPct}%;background:${o.barColor}"></div></div>
                 </td>
                 <td class="num">${o.c1Ph == null ? tr("неизв.", "Unknown") : fmt(o.c1Ph)}</td>
-                <td class="num"><b>${o.totEur == null ? tr("неизв.", "Unknown") : fmtEur(o.totEur)}</b></td>
+                <td class="num"><b>${o.compEur == null ? tr("неизв.", "Unknown") : fmtEur(o.compEur)}</b></td>
                 <td class="${o.cls}">${esc(tr(o.verdict_bg, o.verdict_en))}</td>
               </tr>`).join("")}
           </tbody>
         </table>
+      </div>
+      <div class="econ-note" style="margin-top:6px">
+        ${activeOpt.compEur == null
+          ? tr("Липсват входни данни за пълната сума.", "Missing inputs for the total modelled cost.")
+          : `${tr("Състав на сумата за", "Sum breakdown for")} <b>${optTitle}</b>: ` +
+            `${tr("C1 време", "C1 time")} ${fmtEur(activeOpt.c1Eur)} + ` +
+            `${tr("Изолация", "Isolation")} ${fmtEur(activeOpt.isoEur)} + ` +
+            `${tr("Гориво/VOC", "Fuel/VOC")} ${fmtEur(activeOpt.fuelVocEur)} + ` +
+            `CO₂ ${fmtEur(activeOpt.co2Eur)} + ` +
+            `${tr("Спешна логистика", "Relief logistics")} ${fmtEur(activeOpt.logisticsEur)}` +
+            (activeOpt.bypassSetupEur > 0 ? ` + ${tr("Обход/понтон", "Bypass setup")} ${fmtEur(activeOpt.bypassSetupEur)}` : "") +
+            ` = <b>${fmtEur(activeOpt.compEur)}</b>. ` +
+            tr("Вариантът с най-нисък разход и разликите (+) в таблицата се изчисляват директно по тази обща сума.", "The lower-cost option and all (+) differences in the table are computed directly from this exact total.")}
       </div>
       <div class="econ-box">
         <b>${tr("Алтернативен разход и цена на закъснението:", "Opportunity Cost & Cost of Delay:")} ${optTitle}</b>
@@ -963,8 +980,11 @@ function slide4SpreadsheetHtml() {
           <div>• <b>${tr("Път Б (Царево–Ахтопол, +24 ч):", "Road B (Tsarevo–Ahtopol, +24 h):")}</b> <b>+${fmt(d.c3BPhDay)} ${tr("ч.ч.", "p-h")}</b> ${tr("без болница", "cut off")} (${fmt(p.scaledPopB)} ${tr("души", "pop")}) + <b>+${fmtEur(d.isoBEurDay)} / ${tr("ден", "day")}</b> ${tr("Изолация (допускане)", "Assumed isolation cost")}${d.c1BBypassEurDay == null ? "" : ` (${tr("обход Б +7.54 км:", "Bypass B +7.54 km:")} +${fmt(d.c1BBypassPhDay)} ${tr("ч.ч.", "p-h")} = <b>+${fmtEur(d.c1BBypassEurDay)} / ${tr("ден", "day")}</b>)`}</div>
         </div>
         <div class="econ-note">
-          <b>${tr("Директни разходи за ремонт:", "Direct repair costs:")}</b>
-          ${tr("изключени от обхвата / фиксирани спрямо поредността; сравнението е условно спрямо зададените допускания", "excluded from scope / invariant to sequence; ranking is conditional on stated assumptions")} (VOT ${p.vot ?? "?"} €/ч, ${tr("изол.", "iso")} ${p.isoEurDayRate ?? "?"} €/д).
+          <b>${tr("Директни разходи и ограничения на обхода:", "Direct costs & bypass constraints:")}</b>
+          ${tr(
+            `Постоянните ремонти на Път А и Б са еднакви при всички варианти и са изключени. Временният обход/понтон (Вариант 3) е допълнителна намеса — текущо заложена цена: ${fmtEur(p.bypassSetupEur || 0)}${comp.bypass_max_affordable_eur != null ? ` (праг на изгодна цена спрямо Вар. 1: ${fmtEur(comp.bypass_max_affordable_eur)})` : ""}. Ограничение за 4×4: горският обход не гарантира автоматично стандартен автомобилен или линейков достъп за всички ${fmt(p.scaledPopB)} жители; изисква проходимост, капацитет и високопроходим медицински транспорт.`,
+            `Permanent repairs of Roads A and B are identical across sequences and excluded. The interim bypass/pontoon (Option 3) is an extra intervention — currently entered setup cost: ${fmtEur(p.bypassSetupEur || 0)}${comp.bypass_max_affordable_eur != null ? ` (break-even ceiling vs Opt 1: ${fmtEur(comp.bypass_max_affordable_eur)})` : ""}. 4×4 medical-access limit: a 4×4 track does not automatically guarantee standard ambulance or passenger-car access for all ${fmt(p.scaledPopB)} residents; it assumes physical passability, capacity, and 4×4 medical evacuation transport.`
+          )}
         </div>
       </div>
     </div>
@@ -998,15 +1018,25 @@ function slide4SpreadsheetHtml() {
     </div>
 
     <details class="drawer" id="advEconDrawer" ${ADV_DRAWER_OPEN ? "open" : ""}>
-      <summary>${tr("Разширен разчет и източници (VOC, CO₂, логистика)", "Extended Breakdown & Provenance (Fuel/VOC, CO₂, Logistics)")} <span>▾</span></summary>
+      <summary>${tr("Икономическа обосновка, състав и проверка за двойно броене", "Economic basis, breakdown & double-counting check")} <span>▾</span></summary>
       <div class="econ-delay-row">
         <div>
-          <b>${tr("Пълен моделиран разчет за", "Extended indirect breakdown for")} ${optTitle}:</b>
+          <b>${tr("Подробен разчет за", "Detailed breakdown for")} ${optTitle}:</b>
           ${activeOpt.compEur == null
             ? tr("непълни входни данни (неизвестен общ разход)", "insufficient inputs (comprehensive total unknown)")
-            : `${fmt(activeOpt.extraVehKm)} ${tr("авт.-км", "veh-km")} · ${tr("Базова C1+Изол:", "Core C1+Iso:")} ${fmtEur(activeOpt.totEur)} + ${tr("Гориво/VOC", "Fuel/VOC")} (${p.vocEurKm} €/km): ${fmtEur(activeOpt.fuelVocEur)} + CO₂ (${p.co2GPerKm} g/km @ ${p.carbonEurTonne} €/t, ${activeOpt.co2Tonnes} t): ${fmtEur(activeOpt.co2Eur)} + ${tr("Ав. логистика", "Relief logistics")} (${p.logEurPersonDay} €/d): ${fmtEur(activeOpt.logisticsEur)} = <b>${fmtEur(activeOpt.compEur)}</b>`}
+            : `${fmt(activeOpt.extraVehKm)} ${tr("авт.-км", "veh-km")} · ${tr("Подсума C1+Изол:", "Subtotal C1+Iso:")} ${fmtEur(activeOpt.totEur)} + ${tr("Гориво/VOC", "Fuel/VOC")} (${p.vocEurKm} €/km): ${fmtEur(activeOpt.fuelVocEur)} + CO₂ (${p.co2GPerKm} g/km @ ${p.carbonEurTonne} €/t, ${activeOpt.co2Tonnes} t): ${fmtEur(activeOpt.co2Eur)} + ${tr("Спешна логистика", "Relief logistics")} (${p.logEurPersonDay} €/d): ${fmtEur(activeOpt.logisticsEur)}${activeOpt.bypassSetupEur > 0 ? ` + ${tr("Обход/понтон", "Bypass setup")}: ${fmtEur(activeOpt.bypassSetupEur)}` : ""} = <b>${fmtEur(activeOpt.compEur)}</b>`}
         </div>
         ${swRate != null ? `<div class="muted">${tr(`Праг на превключване (Вар. 1 спрямо Вар. 3): ≈ ${swRate} €/човекоден изолация.`, `Model switching threshold (Option 1 vs Option 3): ≈ ${swRate} EUR/person/day isolation.`)}</div>` : ""}
+        <div class="econ-note">
+          <b>${tr("Откъде идват ставките:", "Where the unit rates come from:")}</b><br>
+          • <b>${p.vot} €/ч (VOT):</b> ${tr("стойност на загубеното време при обход (условен ориентир по Наръчника на ЕК/ЕИБ за външните транспортни разходи, адаптиран за България; изменяем).", "value of lost detour travel time (assumed benchmark from EU/EIB Handbook on External Costs of Transport, BG-adjusted; editable).")}<br>
+          • <b>${p.isoEurDayRate} €/д (${tr("изолация", "isolation")}):</b> ${tr("илюстративна условна оценка за дневна домакинска/икономическа загуба при пълна липса на пътен достъп (не е наблюдавана пазарна цена — задайте 0 € за оценка само на транспортните разходи).", "illustrative assumed placeholder for daily household/economic loss under total road cut-off (not an observed market price — set to 0 € to evaluate transport costs alone).")}<br>
+          <b>${tr("Проверка за двойно броене:", "Double-counting check:")}</b>
+          ${tr(
+            "C1 (време) се начислява само за пренасочени пътувания по отворен обход; изолацията — само за дни без никакъв достъп (нулево припокриване за един и същ човекоден). Гориво/VOC и CO₂ измерват допълнителните километри, а не времето. Спешната логистика (12 €/д) е публичен разход за снабдяване/евакуация отделно от домакинската изолация; при съмнение за припокриване намалете ставката за изолация.",
+            "C1 (time) counts only rerouted trips on an open detour; isolation counts only days with no road access (zero overlap on the same person-day). Fuel/VOC and CO₂ measure extra vehicle-km rather than time. Relief logistics (12 €/d) models public supply/evacuation overhead separately from household isolation; if you treat them as overlapping, lower the isolation rate accordingly."
+          )}
+        </div>
         <div class="provenance-row">
           <span class="label">Observed</span> ${tr("OSM граф, маршрутни обходи (+106.3 / +7.54 км), болница и селища", "OSM graph, routed detours (+106.3 / +7.54 km), hospital & settlements")} ·
           <span class="label">Modelled</span> ${tr("C1 време, C3 изолация, гориво/VOC, CO₂ и логистика", "C1 time, C3 isolation, Fuel/VOC, CO₂ & relief logistics")} ·
@@ -1168,6 +1198,7 @@ function scenarioBarHtml() {
             <label>${tr("Сезон ×", "Season ×")} <input id="s1Season" type="number" min="1" max="5" step="0.5" value="${SCEN_STATE.s1Season}" style="width:58px"></label>
             <label>${tr("Време (€/ч)", "VOT (€/h)")} <input id="s1Vot" type="number" min="0" max="200" step="0.5" value="${SCEN_STATE.s1Vot}" style="width:64px"></label>
             <label>${tr("Изолация (€/д)", "Isolation (€/d)")} <input id="s1IsoEur" type="number" min="0" max="500" step="5" value="${SCEN_STATE.s1IsoEur}" style="width:64px"></label>
+            <label>${tr("Обход/понтон (€)", "Bypass setup (€)")} <input id="s1BypassEur" type="number" min="0" max="50000000" step="10000" value="${SCEN_STATE.s1BypassEur}" style="width:88px"></label>
           </div>` : ""}
         ${ACTIVE_MODE === "s1" ? `
           <div class="form-row">
@@ -1211,6 +1242,7 @@ function bindScenarioControls() {
   $("#s1Season")?.addEventListener("change", (e) => { SCEN_STATE.s1Season = Math.min(5, Math.max(1, Number(e.target.value === "" ? 1 : e.target.value))); applyEconUi(); });
   $("#s1Vot")?.addEventListener("change", (e) => { SCEN_STATE.s1Vot = Math.min(200, Math.max(0, Number(e.target.value === "" ? 12.5 : e.target.value))); applyEconUi(); });
   $("#s1IsoEur")?.addEventListener("change", (e) => { SCEN_STATE.s1IsoEur = Math.min(500, Math.max(0, Number(e.target.value === "" ? 30 : e.target.value))); applyEconUi(); });
+  $("#s1BypassEur")?.addEventListener("change", (e) => { SCEN_STATE.s1BypassEur = Math.min(50000000, Math.max(0, Number(e.target.value === "" ? 0 : e.target.value))); applyEconUi(); });
   $("#s2Rerun")?.addEventListener("click", () => { SCEN_STATE.s2Season = Number($("#s2Season").value || 1); runSelectedScenario(); });
 }
 
@@ -1334,17 +1366,23 @@ function renderSituation() {
   const s = SNAP, x = s.situation, c = s.counts, m = x.impact ? x.impact.modelled : null;
   const totalSources = (s.sources || []).length;
   const okSources = (s.sources || []).filter((src) => src.status === "ok").length;
+  const nonOkSources = (s.sources || []).filter((src) => src.status !== "ok");
+  const incompleteCoverage = totalSources > 0 && okSources < totalSources;
   const anyActive = (c.confirmed || 0) + (c.reported || 0) + (c.suspected || 0) > 0;
   $("#situation").innerHTML = scenarioBarHtml() + `
     <div class="card">
       <div class="top">
         <b>${tr("Статус на емисиите на живо (Южно Бургаско)", "Live Feed Status (Burgas South)")}</b>
-        <span class="pill ${okSources > 0 ? "on" : "off"}">${okSources}/${totalSources} ${tr("активни", "ok")}</span>
+        <span class="pill ${okSources === totalSources && totalSources > 0 ? "on" : (okSources > 0 ? "st-suspected" : "off")}">${okSources}/${totalSources} ${tr("активни", "ok")}</span>
       </div>
       <div class="muted" style="margin-top:4px;font-size:12px">
         ${tr("Последно обновяване:", "Last updated:")} ${ago(s.generated_at)} ·
         <button type="button" class="link-btn" id="liveToSources">${tr("Виж източниците", "Inspect feeds")}</button>
       </div>
+      ${incompleteCoverage ? `<div class="act high" style="margin-top:8px;margin-bottom:0">
+        <b>${tr(`Непълно покритие (${okSources}/${totalSources} източника активни) — липсата на сигнали не потвърждава липса на прекъсвания.`, `Incomplete coverage (${okSources}/${totalSources} feeds active) — absence of alerts does not confirm absence of closures.`)}</b>
+        <div class="muted" style="margin-top:4px;font-size:11.5px">${nonOkSources.map((src) => `${esc(src.source)}: ${esc(src.status.replace("_", " "))}`).join(" · ")}</div>
+      </div>` : ""}
     </div>
     <div class="kpis">
       <div class="kpi"><b style="color:${COLORS.confirmed}">${c.confirmed}</b><small>${tr("потвърдени", "confirmed")}</small></div>
@@ -1359,10 +1397,14 @@ function renderSituation() {
     ${x.actions.length
       ? `<div class="card"><b>${tr("Активни действия на живо", "Active live actions")}</b><div style="margin-top:8px">${x.actions.map((a) => `<div class="act ${esc(a.priority)}"><b>${esc(a.priority)}</b>: ${esc(a.text)}</div>`).join("")}</div></div>`
       : `<div class="card">
-          <b>${anyActive ? tr("Няма препоръчани спешни действия", "No immediate actions triggered") : tr("Няма активни пътни прекъсвания на живо", "No active road closures in live feeds")}</b>
+          <b>${anyActive
+            ? tr("Няма препоръчани спешни действия", "No immediate actions triggered")
+            : (incompleteCoverage
+                ? tr(`Няма постъпили сигнали от активните източници (${okSources}/${totalSources})`, `No alerts received from active feeds (${okSources}/${totalSources})`)
+                : tr("Няма активни пътни прекъсвания на живо", "No active road closures in live feeds"))}</b>
           <p class="muted" style="margin:8px 0">${tr(
-            "Емисиите на живо (АПИ, Copernicus, GloFAS, Meteoalarm) в момента не отчитат потвърдени затворени мостове в Южно Бургаско. Можете да кликнете на всеки мост на картата за 24 ч симулация или да отворите историческия казус S1: Царево (2023).",
-            "Live feeds (Road Agency, Copernicus, GloFAS, Meteoalarm) currently report no confirmed closed bridges in Burgas South. Click any crossing on the map for a 24 h simulation, or open the historical S1: Tsarevo (2023) case study."
+            "Активните емисии в момента не отчитат потвърдени затворени мостове в Южно Бургаско. Можете да кликнете на всеки мост на картата за 24 ч симулация или да отворите историческия казус S1: Царево (2023).",
+            "Active feeds currently report no confirmed closed bridges in Burgas South. Click any crossing on the map for a 24 h simulation, or open the historical S1: Tsarevo (2023) case study."
           )}</p>
           <div class="ops">
             <button type="button" id="openS1FromLive" class="primary-btn">${tr("Отвори казус S1: Царево (А и Б)", "Open S1: Tsarevo case study")}</button>

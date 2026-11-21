@@ -403,6 +403,7 @@ class RepairComparisonRequest(BaseModel):
     emergency_logistics_eur_per_person_day: Optional[float] = assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY
     stock_depletion_threshold_days: Optional[float] = None
     stock_depletion_multiplier: float = 1.0
+    bypass_setup_eur: float = Field(0.0, ge=0, le=50_000_000)
 
 
 def _build_map_overlay(base_net: network.Network, net: network.Network, region: str, fp, res: dict,
@@ -610,6 +611,7 @@ async def post_cost_compare(request: Request, body: RepairComparisonRequest):
             crossing_b=body.crossing_b,
             stock_depletion_threshold_days=body.stock_depletion_threshold_days,
             stock_depletion_multiplier=body.stock_depletion_multiplier,
+            bypass_setup_eur=body.bypass_setup_eur,
         )
     except ValueError as err:
         raise HTTPException(422, str(err))

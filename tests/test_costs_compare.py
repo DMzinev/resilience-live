@@ -57,3 +57,29 @@ def test_situation_build_stays_fast_with_many_incidents():
     assert time.perf_counter() - started < 1.5
     assert len(built["repair_priority"]) == 10
     assert "inspection_voi" not in built
+
+
+def test_bypass_setup_cost_and_exact_total_differences(client):
+    base = costs.compare_repair_options()
+    opts = {o["option"]: o for o in base["options"]}
+    lowest = base["comparison"]["lowest_comprehensive_indirect_eur"]
+    for n in (1, 2, 3):
+        comp = opts[n]["science_indirect_breakdown"]["comprehensive_indirect_eur"]
+        assert opts[n]["difference_from_lowest_eur"] == comp - lowest
+
+    ceiling = base["comparison"]["bypass_max_affordable_eur"]
+    assert ceiling == opts[1]["science_indirect_breakdown"]["comprehensive_indirect_eur"] - opts[3]["science_indirect_breakdown"]["comprehensive_indirect_eur"]
+    assert ceiling > 0
+
+    # Adding a bypass setup cost above the break-even ceiling flips the lower-cost option from 3 to 1
+    expensive = costs.compare_repair_options(bypass_setup_eur=ceiling + 10_000)
+    assert expensive["comparison"]["lower_cost_option"] == 1
+    assert expensive["options"][3]["science_indirect_breakdown"]["bypass_setup_eur"] == ceiling + 10_000
+    assert expensive["options"][1]["science_indirect_breakdown"]["bypass_setup_eur"] == 0
+
+    # API route accepts valid bypass_setup_eur and rejects negative values
+    ok = client.post("/v1/costs/compare", json={"bypass_setup_eur": 120000})
+    assert ok.status_code == 200
+    assert ok.json()["parameters"]["bypass_setup_eur"] == 120000
+    bad = client.post("/v1/costs/compare", json={"bypass_setup_eur": -1})
+    assert bad.status_code == 422

@@ -624,6 +624,7 @@ def _science_breakdown(
     carbon_eur_per_tonne: float | None,
     emergency_logistics_eur_per_person_day: float | None,
     stock_depletion_surcharge_eur: int | None = 0,
+    bypass_setup_eur: float = 0.0,
 ) -> dict[str, Any]:
     fuel_voc_eur = _round_half_up(extra_veh_km * voc_eur_per_km) if (extra_veh_km is not None and voc_eur_per_km is not None) else None
     co2_tonnes = round((extra_veh_km * co2_g_per_km) / 1_000_000.0, 2) if (extra_veh_km is not None and co2_g_per_km is not None) else None
@@ -634,7 +635,8 @@ def _science_breakdown(
         cut_days is not None and scaled_pop_b is not None and emergency_logistics_eur_per_person_day is not None
     ) else None
     surcharge = int(stock_depletion_surcharge_eur or 0) if (iso_eur is not None) else None
-    parts = (c1_eur, fuel_voc_eur, co2_eur, iso_eur, logistics_eur, surcharge)
+    setup_eur = _round_half_up(bypass_setup_eur)
+    parts = (c1_eur, fuel_voc_eur, co2_eur, iso_eur, logistics_eur, surcharge, setup_eur)
     comp_eur = sum(parts) if all(v is not None for v in parts) else None
     return {
         "c1_time_eur": c1_eur,
@@ -645,6 +647,7 @@ def _science_breakdown(
         "isolation_cost_eur_assumed": iso_eur,
         "emergency_logistics_eur": logistics_eur,
         "stock_depletion_surcharge_eur": surcharge,
+        "bypass_setup_eur": setup_eur,
         "comprehensive_indirect_eur": comp_eur,
     }
 
@@ -770,12 +773,13 @@ def compare_repair_options(
     crossing_b: str | None = None,
     stock_depletion_threshold_days: float | None = None,
     stock_depletion_multiplier: float = 1.0,
+    bypass_setup_eur: float = 0.0,
 ) -> dict[str, Any]:
     """Compare Road A vs Road B repair sequences with conditional objective ranking.
 
     Without region/crossings it uses the frozen Tsarevo case study (X027/X045); with them it computes
     detour and isolation from that region's graph. Optional stock depletion raises the isolation cost
-    after a threshold number of days.
+    after a threshold number of days, and bypass_setup_eur accounts for Option 3's extra intervention cost.
     """
     _validate_compare_args(
         journeys_a, occupancy, seasonal_multiplier, value_of_time_eur,
@@ -786,6 +790,8 @@ def compare_repair_options(
         raise ValueError("stock_depletion_threshold_days must be between 0 and 90")
     if not (1.0 <= stock_depletion_multiplier <= 5.0):
         raise ValueError("stock_depletion_multiplier must be between 1.0 and 5.0")
+    if not (0.0 <= bypass_setup_eur <= 50_000_000.0):
+        raise ValueError("bypass_setup_eur must be between 0 and 50000000")
 
     dynamic_mode = any(x is not None for x in (region, crossing_a, crossing_b))
     data_gaps: list[str] = []
@@ -874,7 +880,7 @@ def compare_repair_options(
     veh_km_a_day = (journeys_a * detour_km_a) if (journeys_a is not None and detour_km_a is not None) else None
     veh_km_bypass_day = (_BYPASS_B_DAILY_VEHICLES * (journeys_a / _REFERENCE_JOURNEYS_A) * _BYPASS_B_DETOUR_KM) if (bypass_available and journeys_a is not None) else (0.0 if not bypass_available else None)
 
-    def _calc(a_days: float | None, cut_days: float | None, byp_days: float | None) -> dict[str, Any]:
+    def _calc(a_days: float | None, cut_days: float | None, byp_days: float | None, setup_eur: float = 0.0) -> dict[str, Any]:
         c1_ph = (
             _round_half_up(c1_a_ph_day * a_days) + _round_half_up(c1_b_bypass_ph_day * byp_days)
             if (c1_a_ph_day is not None and c1_b_bypass_ph_day is not None and a_days is not None and byp_days is not None)
@@ -902,6 +908,7 @@ def compare_repair_options(
             c1_eur, iso_eur, cut_days, scaled_pop_b, vkm,
             voc_eur_per_km, co2_g_per_km, carbon_eur_per_tonne, emergency_logistics_eur_per_person_day,
             stock_depletion_surcharge_eur=stock_eur,
+            bypass_setup_eur=setup_eur,
         )
         return {"c1_ph": c1_ph, "c1_eur": c1_eur, "c3_ph": c3_ph, "iso_eur": iso_eur, "tot_eur": tot_eur, "vkm": vkm, "sb": sb}
 
@@ -914,7 +921,7 @@ def compare_repair_options(
     opt3_a_days = (bypass_days_b + repair_days_a) if (bypass_days_b is not None and repair_days_a is not None) else None
     # one crew: bypass B, then repair A, then repair B; the bypass carries B's traffic until B is repaired
     opt3_bypass_days = horizon_days
-    o3 = _calc(opt3_a_days, bypass_days_b, opt3_bypass_days)
+    o3 = _calc(opt3_a_days, bypass_days_b, opt3_bypass_days, setup_eur=bypass_setup_eur)
 
     saved_iso_opt2 = _sub(o0["c3_ph"], o2["c3_ph"])
     saved_iso_opt3 = _sub(o0["c3_ph"], o3["c3_ph"])
@@ -1326,6 +1333,12 @@ def compare_repair_options(
         for s in settlements_src
     ]
 
+    bypass_max_affordable_eur = (
+        max(0, int(o1["sb"]["comprehensive_indirect_eur"] - (o3["sb"]["comprehensive_indirect_eur"] - o3["sb"]["bypass_setup_eur"])))
+        if (bypass_available and o1["sb"]["comprehensive_indirect_eur"] is not None and o3["sb"]["comprehensive_indirect_eur"] is not None)
+        else None
+    )
+
     return {
         "case_study": case_study_meta,
         "comparison": {
@@ -1343,6 +1356,7 @@ def compare_repair_options(
             "label_bg": label_bg,
             "switching_isolation_eur_per_person_day_opt1_vs_opt3": switching_iso,
             "switching_vs_winner": switching_vs_winner,
+            "bypass_max_affordable_eur": bypass_max_affordable_eur,
         },
         "data_gaps": data_gaps,
         "parameters": {
@@ -1358,6 +1372,7 @@ def compare_repair_options(
             "repair_days_a": repair_days_a,
             "repair_days_b": repair_days_b,
             "bypass_days_b": bypass_days_b,
+            "bypass_setup_eur": _round_half_up(bypass_setup_eur),
             "horizon_days": horizon_days,
             "scaled_isolated_population_b": scaled_pop_b,
             "stock_depletion_threshold_days": stock_depletion_threshold_days,
