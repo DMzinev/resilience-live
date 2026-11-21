@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response, Streami
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import assumptions, config, costs, galileo, http as feeds, network, voi
+from . import assumptions, config, costs, galileo, http as feeds, network, repair_plan, voi
 from .agent import analyst, tools as agent_tools
 from .engine import Engine
 from .hazard_adapters import flood as flood_adapter
@@ -404,6 +404,17 @@ class RepairComparisonRequest(BaseModel):
     stock_depletion_threshold_days: Optional[float] = None
     stock_depletion_multiplier: float = 1.0
     bypass_setup_eur: float = Field(0.0, ge=0, le=50_000_000)
+    mc_draws: int = Field(200, ge=0, le=2000)
+
+
+class RepairPlanRequest(BaseModel):
+    region: str = "gabrovo"
+    crews: int = Field(1, ge=1, le=10)
+    budget_eur: Optional[float] = Field(None, ge=0, le=500_000_000)
+    hospitals_first: bool = False
+    weight_b: float = Field(0.4, ge=0, le=10)
+    weight_c: float = Field(0.4, ge=0, le=10)
+    weight_a: float = Field(0.2, ge=0, le=10)
 
 
 class FloodUploadRequest(BaseModel):
@@ -716,6 +727,24 @@ async def post_cost_compare(request: Request, body: RepairComparisonRequest):
             stock_depletion_threshold_days=body.stock_depletion_threshold_days,
             stock_depletion_multiplier=body.stock_depletion_multiplier,
             bypass_setup_eur=body.bypass_setup_eur,
+            mc_draws=body.mc_draws,
+        )
+    except ValueError as err:
+        raise HTTPException(422, str(err))
+
+
+@app.post("/v1/repair/plan")
+async def post_repair_plan(request: Request, body: RepairPlanRequest):
+    """Build a multi-crew, budget-constrained repair sequence for a priority catalogue."""
+    _check_compute_rate_limit(request)
+    try:
+        return await asyncio.to_thread(
+            repair_plan.plan_repairs,
+            region=body.region,
+            crews=body.crews,
+            budget_eur=body.budget_eur,
+            hospitals_first=body.hospitals_first,
+            weights={"b": body.weight_b, "c": body.weight_c, "a": body.weight_a},
         )
     except ValueError as err:
         raise HTTPException(422, str(err))

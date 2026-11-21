@@ -814,14 +814,26 @@ def _dynamic_corridor_inputs(region: str, crossing_a: str, crossing_b: str) -> d
     dm_a = net.detour_metrics(net.closed_edges([crossing_a]))
     t1_nodes = [f["node"] for f in _facilities_by_tier(net).get("life_critical") or []]
     base_h = net.times(t1_nodes) if t1_nodes else {}
-    scen_b = net.times(t1_nodes, net.closed_edges([crossing_b])) if t1_nodes else {}
+    edges_a = net.closed_edges([crossing_a])
+    edges_b = net.closed_edges([crossing_b])
+    edges_ab = net.closed_edges([crossing_a, crossing_b])
+    scen_a = net.times(t1_nodes, edges_a) if t1_nodes else {}
+    scen_b = net.times(t1_nodes, edges_b) if t1_nodes else {}
+    scen_ab = net.times(t1_nodes, edges_ab) if t1_nodes else {}
     setts = []
-    iso_pop_b = 0
+    iso_pop_a = iso_pop_b = iso_pop_ab = 0
+    extra_joint_names = []
     for p in net.data["places"]:
         tb = base_h.get(p["node"])
+        if tb is None:
+            continue
+        pop = int(p.get("population") or 0)
+        ta = scen_a.get(p["node"])
         ts = scen_b.get(p["node"])
-        if tb is not None and ts is None:
-            pop = int(p.get("population") or 0)
+        tab = scen_ab.get(p["node"])
+        if ta is None:
+            iso_pop_a += pop
+        if ts is None:
             iso_pop_b += pop
             setts.append({
                 "id": str(p["name"]).lower().replace(" ", "_"),
@@ -834,6 +846,19 @@ def _dynamic_corridor_inputs(region: str, crossing_a: str, crossing_b: str) -> d
                 "lon": p["lon"],
                 "dir": "right",
             })
+        if tab is None:
+            iso_pop_ab += pop
+            if ta is not None and ts is not None:
+                extra_joint_names.append(p["name"])
+    detour_a_with_b = net.detour(crossing_a, edges_ab)
+    joint_interaction = {
+        "isolated_pop_a": iso_pop_a,
+        "isolated_pop_b": iso_pop_b,
+        "isolated_pop_joint_ab": iso_pop_ab,
+        "synergy_extra_isolated_pop": max(0, iso_pop_ab - (iso_pop_a + iso_pop_b)),
+        "additional_settlements_joint_ab": extra_joint_names,
+        "detour_a_with_b_closed_min": round(detour_a_with_b, 1) if detour_a_with_b is not None else None,
+    }
     return {
         "case_study": {
             "id": f"dynamic_{region}_{crossing_a}_{crossing_b}",
@@ -848,6 +873,7 @@ def _dynamic_corridor_inputs(region: str, crossing_a: str, crossing_b: str) -> d
                 "bypass_b_available": False,
                 "base_isolated_population_b": iso_pop_b,
                 "settlements": setts,
+                "joint_closure_interaction": joint_interaction,
             },
         },
         "detour_min_a": dm_a["max_detour_min"],
@@ -855,6 +881,7 @@ def _dynamic_corridor_inputs(region: str, crossing_a: str, crossing_b: str) -> d
         "base_iso_pop_b": iso_pop_b,
         "settlements_raw": setts,
         "bypass_available": False,
+        "joint_closure_interaction": joint_interaction,
     }
 
 
@@ -878,6 +905,7 @@ def compare_repair_options(
     stock_depletion_threshold_days: float | None = None,
     stock_depletion_multiplier: float = 1.0,
     bypass_setup_eur: float = 0.0,
+    mc_draws: int = 200,
 ) -> dict[str, Any]:
     """Compare Road A vs Road B repair sequences with conditional objective ranking.
 
@@ -896,9 +924,12 @@ def compare_repair_options(
         raise ValueError("stock_depletion_multiplier must be between 1.0 and 5.0")
     if not (0.0 <= bypass_setup_eur <= 50_000_000.0):
         raise ValueError("bypass_setup_eur must be between 0 and 50000000")
+    if not (0 <= mc_draws <= 2000):
+        raise ValueError("mc_draws must be between 0 and 2000")
 
     dynamic_mode = any(x is not None for x in (region, crossing_a, crossing_b))
     data_gaps: list[str] = []
+    joint_interaction: dict[str, Any] | None = None
     if dynamic_mode:
         if not crossing_a or not crossing_b:
             raise ValueError("Provide both crossing_a and crossing_b for dynamic regional A/B comparison.")
@@ -909,6 +940,12 @@ def compare_repair_options(
         settlements_src = corridor["settlements_raw"]
         bypass_available = corridor["bypass_available"]
         case_study_meta = corridor["case_study"]
+        joint_interaction = corridor["joint_closure_interaction"]
+        if joint_interaction["synergy_extra_isolated_pop"] > 0:
+            data_gaps.append(
+                f"Joint A+B closure isolates +{joint_interaction['synergy_extra_isolated_pop']:,} extra residents "
+                "beyond single-crossing totals; single-corridor comparison treats isolated population on B independently."
+            )
         if detour_min_a is None:
             data_gaps.append(f"Crossing {crossing_a} is severed (no alternate route in extract); Road A detour cost is unknown, not zero.")
         if not bypass_available:
@@ -1431,8 +1468,73 @@ def compare_repair_options(
         else None
     )
 
+    eligible_mc = [
+        o for o in options
+        if o["option"] in eligible_opts and o["science_indirect_breakdown"]["comprehensive_indirect_eur"] is not None
+    ]
+    win_probabilities: dict[str, float] = {}
+    if mc_draws > 0 and not missing_fields and eligible_mc:
+        rng = random.Random(assumptions.MONTE_CARLO_SEED)
+        parts_by_opt = {}
+        for o in options:
+            sb = o["science_indirect_breakdown"]
+            if sb["comprehensive_indirect_eur"] is not None:
+                parts_by_opt[o["option"]] = (
+                    float(sb["c1_time_eur"] or 0),
+                    float((sb["astar_fuel_voc_eur"] or 0) + (sb["astar_co2_eur"] or 0)),
+                    float(
+                        (sb["isolation_cost_eur_assumed"] or 0)
+                        + (sb.get("stock_depletion_surcharge_eur") or 0)
+                        + (sb["emergency_logistics_eur"] or 0)
+                    ),
+                    float(sb["bypass_setup_eur"] or 0),
+                )
+        samples: dict[int, list[float]] = {num: [] for num in parts_by_opt}
+        wins: dict[int, int] = {num: 0 for num in eligible_opts}
+        eligible_nums = [o["option"] for o in eligible_mc]
+        for _ in range(mc_draws):
+            f_traf = rng.triangular(assumptions.TRAFFIC_FACTOR_BOUNDS[0], assumptions.TRAFFIC_FACTOR_BOUNDS[1], 1.0)
+            f_pop = rng.triangular(assumptions.POPULATION_FACTOR_BOUNDS[0], assumptions.POPULATION_FACTOR_BOUNDS[1], 1.0)
+            f_spd = rng.triangular(assumptions.SPEED_FACTOR_BOUNDS[0], assumptions.SPEED_FACTOR_BOUNDS[1], 1.0)
+            f_dur = rng.triangular(assumptions.DURATION_FACTOR_BOUNDS[0], assumptions.DURATION_FACTOR_BOUNDS[1], 1.0)
+            f_val = rng.triangular(0.80, 1.20, 1.0)
+            f_byp = rng.triangular(0.85, 1.25, 1.0)
+            flow_scale = (f_traf * f_dur) / f_spd
+            iso_scale = f_pop * f_val * f_dur
+            best_num = None
+            best_val = None
+            for num, (c1_p, vkm_p, iso_p, byp_p) in parts_by_opt.items():
+                draw_val = flow_scale * (c1_p * f_val + vkm_p) + iso_scale * iso_p + f_byp * byp_p
+                samples[num].append(draw_val)
+                if num in eligible_nums and (best_val is None or draw_val < best_val):
+                    best_val = draw_val
+                    best_num = num
+            if best_num is not None:
+                wins[best_num] += 1
+        for o in options:
+            num = o["option"]
+            if num in samples:
+                vals = samples[num]
+                o["monte_carlo"] = {
+                    "p10_eur": _round_half_up(percentile(vals, 10)),
+                    "p50_eur": _round_half_up(percentile(vals, 50)),
+                    "p90_eur": _round_half_up(percentile(vals, 90)),
+                    "draws": mc_draws,
+                    "seed": assumptions.MONTE_CARLO_SEED,
+                }
+                o["win_probability"] = round(wins[num] / mc_draws, 3) if num in eligible_nums else 0.0
+            else:
+                o["monte_carlo"] = None
+                o["win_probability"] = None
+        win_probabilities = {o["code"]: o["win_probability"] for o in eligible_mc}
+    else:
+        for o in options:
+            o["monte_carlo"] = None
+            o["win_probability"] = None
+
     return {
         "case_study": case_study_meta,
+        "joint_closure_interaction": joint_interaction,
         "comparison": {
             "objective": objective,
             "status": comp_status,
@@ -1449,6 +1551,9 @@ def compare_repair_options(
             "switching_isolation_eur_per_person_day_opt1_vs_opt3": switching_iso,
             "switching_vs_winner": switching_vs_winner,
             "bypass_max_affordable_eur": bypass_max_affordable_eur,
+            "win_probabilities": win_probabilities,
+            "mc_draws": mc_draws if win_probabilities else 0,
+            "mc_seed": assumptions.MONTE_CARLO_SEED,
         },
         "data_gaps": data_gaps,
         "parameters": {
