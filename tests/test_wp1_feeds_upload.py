@@ -170,3 +170,72 @@ def test_voi_rank_orders_uncertain_hospital_crossings_and_caps_20(client):
     ok = client.post("/v1/voi/rank", json={"region": "burgas_south", "crossing_ids": ["X027", "X045"]})
     assert ok.status_code == 200
     assert len(ok.json()["recommendations"]) == 2
+
+
+def test_datex_url_template_override_and_engine_error_truncation(monkeypatch, tmp_path):
+    net = network.load()
+    now = datetime(2026, 11, 21, 12, tzinfo=timezone.utc)
+    seen_urls = []
+    empty_xml = "<d2LogicalModel xmlns='http://datex2.eu/schema/2/2_0'></d2LogicalModel>"
+
+    monkeypatch.setattr(config, "DATEX_URL_TEMPLATE", "https://mirror.example.org/datex/{day}/{cat}.xml")
+    monkeypatch.setattr(datex, "URL", datex.DEFAULT_URL)
+    monkeypatch.setattr(datex, "_last_text", {})
+
+    async def mirror_get(_http, url, **_kw):
+        seen_urls.append(url)
+        if "/20261121/" in url:
+            return empty_xml
+        raise feeds.FeedError("HTTP 404")
+
+    monkeypatch.setattr(datex.feeds, "get", mirror_get)
+    _, raws, errs = asyncio.run(datex.poll(None, net, now, None))
+    assert errs == [] and len(raws) == len(datex.CATEGORIES)
+    assert all(u.startswith("https://mirror.example.org/datex/20261121/") for u in seen_urls)
+
+    # Check engine clean truncation and degraded warnings surface in health dict
+    from app.engine import Engine
+    from app.store import Store
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'eng_diag.db'}")
+    import importlib
+    import app.config as cfg_mod
+    importlib.reload(cfg_mod)
+
+    async def _check_engine():
+        store = Store()
+        await store.start()
+        try:
+            eng = Engine(store, net)
+
+            class _WarnSrc:
+                NAME = datex.NAME
+                INTERVAL_S = 300
+                MAX_STALE_S = 3600
+
+                async def poll(self, _c, _n, _t, _s):
+                    return [], [], ["partial batch cell skipped"]
+
+            await eng.poll(_WarnSrc(), None)
+            h = eng.health[datex.NAME]
+            assert h["status"] == "degraded"
+            assert h["warnings"] == ["partial batch cell skipped"]
+
+            class _FailSrc:
+                NAME = datex.NAME
+                INTERVAL_S = 300
+                MAX_STALE_S = 3600
+
+                async def poll(self, _c, _n, _t, _s):
+                    raise feeds.FeedError("; ".join([f"roadworks_r0{i}: ConnectTimeout https://datasheet.api.bg/long/path" for i in range(1, 10)]))
+
+            await eng.poll(_FailSrc(), None)
+            err_msg = eng.health[datex.NAME]["last_error"]
+            assert err_msg.endswith("…") and not err_msg.endswith(":…") and len(err_msg) <= 385
+        finally:
+            await store.close()
+
+    try:
+        asyncio.run(_check_engine())
+    finally:
+        importlib.reload(cfg_mod)

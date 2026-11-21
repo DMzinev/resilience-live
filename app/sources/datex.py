@@ -10,13 +10,14 @@ import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
 from datetime import timedelta, timezone
 
-from .. import http as feeds
+from .. import config, http as feeds
 from ..geo import distance_m, iso, parse_time
 
 NAME = "Road agency (DATEX II)"
 INTERVAL_S = 300
 MAX_STALE_S = 6 * 3600
-URL = "https://datasheet.api.bg/files/{day}_{cat}.xml"
+DEFAULT_URL = "https://datasheet.api.bg/files/{day}_{cat}.xml"
+URL = DEFAULT_URL
 CATEGORIES = {  # category -> kind when the hazard wording matches (otherwise 'planned' or the fallback below)
     "roadworks_r01": "closure",
     "roadworks_r02": "restriction",
@@ -106,6 +107,7 @@ def records(text, category, net, now, ref):
 
 async def poll(http, net, now, ctx):
     local = now.astimezone(SOFIA)
+    tpl = URL if URL != DEFAULT_URL else config.DATEX_URL_TEMPLATE
     gate = asyncio.Semaphore(3)
 
     async def _poll_category(category):
@@ -115,7 +117,7 @@ async def poll(http, net, now, ctx):
             last_err = None
             fetched = False
             for back in (0, 1, 2):
-                url = URL.format(day=(local - timedelta(days=back)).strftime("%Y%m%d"), cat=category)
+                url = tpl.format(day=(local - timedelta(days=back)).strftime("%Y%m%d"), cat=category)
                 try:
                     text = await feeds.get(http, url, conditional=True, attempts=2)
                     _last_text[category] = (url, text)

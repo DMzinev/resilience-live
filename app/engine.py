@@ -117,7 +117,12 @@ class Engine:
             except NotConfigured as e:
                 h.update(status="not_configured", last_error=str(e))
             except Exception as e:  # any source failure is contained here
-                h.update(status="error", last_error=f"{type(e).__name__}: {str(e)[:200]}", failures=h["failures"] + 1)
+                raw_msg = str(e)
+                if len(raw_msg) > 360:
+                    cut = raw_msg[:360]
+                    sep = max(cut.rfind("; "), cut.rfind(" "))
+                    raw_msg = (cut[:sep] if sep > 120 else cut).rstrip() + "…"
+                h.update(status="error", last_error=f"{type(e).__name__}: {raw_msg}", failures=h["failures"] + 1)
                 log.warning("%s failed: %s", name, h["last_error"])
             h["duration_ms"] = round((time.monotonic() - started) * 1000)
             if (h["status"], self._signal_key(self.signals[name])) != before:

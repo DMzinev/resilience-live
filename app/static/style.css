@@ -356,7 +356,7 @@ dialog.modal-card::backdrop { background:var(--scrim); }
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 760px) {
   .brand-sub, .brand-tag { display:none; }
   .mobile-view-bar { display:flex; }
   main { flex-direction:column; }

@@ -311,6 +311,11 @@ function computeS1Economics() {
 }
 
 const map = L.map("map", { zoomControl: true }).setView([42.3, 27.6], 10);
+L.Icon.Default.mergeOptions({
+  iconUrl: "/static/vendor/leaflet/images/marker-icon.png",
+  iconRetinaUrl: "/static/vendor/leaflet/images/marker-icon.png",
+  shadowUrl: "",
+});
 let baseTileLayer = null;
 const legend = L.control({ position: "bottomleft" });
 legend.onAdd = () => {
@@ -553,12 +558,16 @@ $("#opLockBtn")?.addEventListener("click", () => {
   closeOpModal(); syncOperatorUi(); render();
 });
 
+const CAP_CACHE = {};
 // One delegated handler for buttons and rows rendered as HTML strings (no inline onclick: ids stay data, never code)
 const ACTIONS = {
   act: (d) => act(d.id, d.kind),
   whatIf: (d) => whatIf(d.id),
   showCap: (d) => showCap(d.id),
+  downloadCap: (d) => downloadCapXml(d.id),
   csv: () => downloadComparisonCsv(),
+  repairCsv: () => downloadRepairPlanCsv(),
+  copyLink: (_, el) => copyShareLink(el),
   print: () => window.print(),
   preset: (d) => applyS1Preset(d.preset),
   fitall: () => fitRepairBounds(false),
@@ -583,7 +592,7 @@ function applyS1Preset(name) {
 }
 const runAction = (e) => {
   const el = e.target.closest("[data-action]");
-  if (el && ACTIONS[el.dataset.action]) ACTIONS[el.dataset.action](el.dataset);
+  if (el && ACTIONS[el.dataset.action]) ACTIONS[el.dataset.action](el.dataset, el);
 };
 document.addEventListener("click", runAction);
 document.addEventListener("keydown", (e) => {
@@ -709,6 +718,7 @@ async function loadNetwork(region = "burgas_south", fit = true) {
     NET_CACHE[region] = data;
   }
   if (mySeq !== netReqSeq) return;
+  if (ACTIVE_MODE === "repair" && region !== REPAIR_REGION) return;
   ACTIVE_REGION = region;
   NET = data;
   if (!baseTileLayer) {
@@ -897,10 +907,35 @@ async function showCap(id) {
   box.textContent = "Galileo EWSS CAP 1.2…";
   try {
     const r = await getJson(`/v1/galileo/cap/${encodeURIComponent(id)}`);
-    box.innerHTML = `<div class="ev"><span class="badge-galileo">Galileo EWSS CAP 1.2 (${esc(r.cap_status)})</span><pre class="cap">${esc(r.cap_xml)}</pre></div>`;
+    CAP_CACHE[id] = r.cap_xml || "";
+    box.innerHTML = `<div class="ev">
+      <div class="top">
+        <span class="badge-galileo">Galileo EWSS CAP 1.2 (${esc(r.cap_status)})</span>
+        <button type="button" class="ghost" data-action="downloadCap" data-id="${esc(id)}">${tr("Изтегли CAP .xml", "Download CAP .xml")}</button>
+      </div>
+      <pre class="cap" style="margin-top:6px">${esc(r.cap_xml)}</pre>
+    </div>`;
   } catch (err) {
     box.innerHTML = `<div class="ev muted">${tr("Грешка", "Error")}: ${esc(err.message)}</div>`;
   }
+}
+
+function downloadTextFile(filename, mimeType, text) {
+  const blob = new Blob([text], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadCapXml(id) {
+  const xml = CAP_CACHE[id];
+  if (!xml) return;
+  downloadTextFile(`resilience-cap-${String(id).replace(/[^a-zA-Z0-9_-]/g, "")}.xml`, "application/xml;charset=utf-8;", xml);
 }
 
 // ---------------------------------------------------------------- Spreadsheet Summary & Opportunity-Cost Comparison
@@ -974,13 +1009,102 @@ function downloadComparisonCsv() {
     }),
   ];
   const csv = bom + rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "resilience-watch-options-s1.csv";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  downloadTextFile("resilience-watch-options-s1.csv", "text/csv;charset=utf-8;", csv);
+}
+
+function downloadRepairPlanCsv() {
+  if (!REPAIR) return;
+  const plan = SCEN_STATE.repairPlan;
+  const rows = plan?.sequence || computeWeightedSequence().rows;
+  const unitById = Object.fromEntries((REPAIR.units || []).map((u) => [u.id, u]));
+  const deferredIds = plan?.deferred_units || [];
+  const header = [
+    "Step", "Unit", "Section", "Crew", "Start Day", "End Day", "Duration (d)",
+    "Repair Cost (EUR)", "Hospital Impact", "Share B", "Share C", "Share A", "Rank Delta", "Status",
+  ];
+  const body = rows.map((r) => [
+    String(r.step), r.unit, r.name, String(r.crew ?? 1), String(r.start_day ?? 0), String(r.end_day ?? 0),
+    String(r.time_days ?? unitById[r.unit]?.time_days ?? ""), String(r.cost_eur ?? ""),
+    r.hosp_cut ? "Yes" : "No", String(r.share_b ?? ""), String(r.share_c ?? ""), String(r.share_a ?? ""),
+    String(r.rank_delta ?? 0), "Scheduled",
+  ]);
+  deferredIds.forEach((uid) => {
+    const u = unitById[uid] || {};
+    body.push([
+      "-", uid, u.name || uid, "-", "-", "-", String(u.time_days ?? ""),
+      String(u.cost_eur ?? ""), (u.share_c || 0) > 0 ? "Yes" : "No",
+      String(u.share_b ?? ""), String(u.share_c ?? ""), String(u.share_a ?? ""), "", "Deferred (over budget)",
+    ]);
+  });
+  const csv = "\uFEFF" + [header, ...body].map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  downloadTextFile(`resilience-watch-repair-${REPAIR_REGION}.csv`, "text/csv;charset=utf-8;", csv);
+}
+
+function buildShareUrl() {
+  const url = new URL(window.location.href);
+  const p = new URLSearchParams();
+  const activeTab = document.querySelector("nav button.on")?.dataset.tab;
+  if (activeTab === "repair" || ACTIVE_MODE === "repair") {
+    p.set("tab", "repair");
+    p.set("crews", String(SCEN_STATE.repairCrews || 1));
+    if (String(SCEN_STATE.repairBudgetM ?? "").trim() !== "") p.set("budget", String(SCEN_STATE.repairBudgetM).trim());
+    if (SCEN_STATE.repairHospFirst) p.set("hosp", "1");
+  } else if (ACTIVE_MODE === "s1") {
+    p.set("mode", "s1");
+    p.set("opt", String(SELECTED_OPT));
+    p.set("season", String(SCEN_STATE.s1Season));
+    p.set("vot", String(SCEN_STATE.s1Vot));
+    p.set("iso", String(SCEN_STATE.s1IsoEur));
+    if (Number(SCEN_STATE.s1BypassEur) > 0) p.set("bypass", String(SCEN_STATE.s1BypassEur));
+    if (Number(SCEN_STATE.s1StockDay) > 0) p.set("stock", String(SCEN_STATE.s1StockDay));
+  } else if (ACTIVE_MODE === "s2") {
+    p.set("mode", "s2");
+    p.set("s2s", String(SCEN_STATE.s2Season));
+  } else {
+    p.set("mode", "live");
+  }
+  url.search = p.toString();
+  return url.toString();
+}
+
+async function copyShareLink(btn) {
+  const url = buildShareUrl();
+  try { history.replaceState(null, "", url); } catch (_) { /* ignore history error */ }
+  try { await navigator.clipboard?.writeText(url); } catch (_) { /* clipboard optional */ }
+  if (btn) {
+    const prev = btn.textContent;
+    btn.textContent = tr("Копирано", "Copied");
+    setTimeout(() => { btn.textContent = prev; }, 1600);
+  }
+}
+
+let START_TAB = null, START_MODE = null;
+function applyUrlState() {
+  const q = new URLSearchParams(window.location.search);
+  const clamp = (v, lo, hi, fb) => {
+    if (v === null || v === "") return fb;
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fb;
+  };
+  if (q.get("tab") === "repair") {
+    START_TAB = "repair";
+    SCEN_STATE.repairCrews = Math.round(clamp(q.get("crews"), 1, 10, 1));
+    if (q.has("budget") && q.get("budget") !== "") SCEN_STATE.repairBudgetM = String(clamp(q.get("budget"), 0, 500, 0));
+    if (q.get("hosp") === "1" || q.get("hosp") === "true") SCEN_STATE.repairHospFirst = true;
+  } else if (q.get("mode") === "s1" || q.get("mode") === "s2") {
+    START_MODE = q.get("mode");
+    if (START_MODE === "s1") {
+      SELECTED_OPT = [1, 2, 3].includes(Number(q.get("opt"))) ? Number(q.get("opt")) : 3;
+      SCEN_STATE.s1Region = SELECTED_OPT === 3 ? "burgas_south_4x4_tracks" : "burgas_south_rezovo";
+      SCEN_STATE.s1Season = clamp(q.get("season"), 1, 5, SCEN_STATE.s1Season);
+      SCEN_STATE.s1Vot = clamp(q.get("vot"), 0, 200, SCEN_STATE.s1Vot);
+      SCEN_STATE.s1IsoEur = clamp(q.get("iso"), 0, 500, SCEN_STATE.s1IsoEur);
+      if (q.has("bypass")) SCEN_STATE.s1BypassEur = clamp(q.get("bypass"), 0, 50000000, 0);
+      if (q.has("stock")) SCEN_STATE.s1StockDay = clamp(q.get("stock"), 0, 90, 0);
+    } else {
+      SCEN_STATE.s2Season = clamp(q.get("s2s"), 1, 5, SCEN_STATE.s2Season);
+    }
+  }
 }
 
 function focusSettlement(lat, lon) {
@@ -1062,6 +1186,7 @@ function slide4SpreadsheetHtml() {
       <div class="top">
         <b>${tr("Царево · Два прекъснати пътя и един ремонтен екип", "Tsarevo · Two cut roads, one repair crew")}</b>
         <div style="display:flex;gap:6px">
+          <button type="button" class="ghost" data-action="copyLink" title="${tr("Копирай споделяем линк към сценария", "Copy shareable scenario link")}">${tr("Копирай линк", "Copy link")}</button>
           <button type="button" class="ghost" data-action="csv" title="${tr("Изтегли всички 3 таблици в CSV", "Export all 3 tables to CSV")}">CSV</button>
           <button type="button" class="ghost" data-action="print" title="${tr("Печат или PDF отчет", "Print or save PDF brief")}">${tr("Печат", "Print")}</button>
         </div>
@@ -1607,7 +1732,7 @@ function renderSituation() {
             ${SCEN_STATE.voiResult.recommendations.map((r, idx) => `
               <tr class="opt-row" data-action="focusCrossing" data-id="${esc(r.id)}" tabindex="0">
                 <td><b>${idx + 1}</b></td>
-                <td>${esc(r.name)}${r.hospital_priority ? ` <span class="badge-hosp">${tr("Болница", "Hospital")}</span>` : ""}</td>
+                <td><code>${esc(r.id)}</code> ${esc(r.name)}${r.hospital_priority ? ` <span class="badge-hosp">${tr("Болница", "Hospital")}</span>` : ""}</td>
                 <td class="num">${fmt(r.evpi_eur)} €</td>
                 <td class="num">${fmt((r.population_disconnected || 0) + (r.population_losing_access || 0))}</td>
               </tr>`).join("")}
@@ -1663,10 +1788,14 @@ function renderSources() {
     ${tr("Времето за сателитно наблюдение (минути до часове) се отчита отделно от мрежовото изчисление (милисекунди).", "Satellite acquisition latency (minutes to hours) is tracked separately from network computation (milliseconds).")}
   </div>`;
   $("#sources").innerHTML = intro + `<div class="table-wrap"><table class="sheet-table"><tr><th>${tr("Източник", "Source")}</th><th>${tr("Състояние", "Status")}</th><th>${tr("Проверен", "Checked")}</th><th class="num">${tr("Сигнали", "Signals")}</th></tr>
-    ${SNAP.sources.map((h) => `<tr><td><b>${esc(h.source)}</b></td>
-    <td><span class="dot" style="background:${color[h.status] || C.normal}"></span>${esc(h.status.replace("_", " "))}</td>
-    <td>${ago(h.last_ok)}</td><td class="num">${h.signals} (${h.matched})</td></tr>
-    ${h.last_error ? `<tr><td colspan="4" class="muted">${esc(h.last_error)}</td></tr>` : ""}`).join("")}</table></div>
+    ${SNAP.sources.map((h) => {
+      const warnList = Array.isArray(h.warnings) && h.warnings.length ? h.warnings.map(esc).join("; ") : "";
+      const detail = h.last_error ? esc(h.last_error) : warnList;
+      return `<tr><td><b>${esc(h.source)}</b></td>
+      <td><span class="dot" style="background:${color[h.status] || C.normal}"></span>${esc(h.status.replace("_", " "))}</td>
+      <td>${ago(h.last_ok)}</td><td class="num">${h.signals} (${h.matched})</td></tr>
+      ${detail ? `<tr><td colspan="4" class="muted">${detail}</td></tr>` : ""}`;
+    }).join("")}</table></div>
     <p class="muted op-only">Database: ${esc(SNAP.database.kind)} (${SNAP.database.ok ? "ok" : "fallback"}). Snapshot v${SNAP.version}, <a href="/v1/raw" target="_blank" rel="noopener">/v1/raw</a>.</p>`;
 }
 
@@ -2199,6 +2328,8 @@ function renderRepairTab() {
       <span><span class="dot" style="background:${C.reported}"></span>#11–30</span>
       <span><span class="dot" style="background:${C.suspected}"></span>#31+</span>
       <button type="button" class="link-btn" data-action="fitall">${tr("Цялата област", "Fit all 187")}</button>
+      <button type="button" class="link-btn" data-action="repairCsv">${tr("Експорт CSV", "Export CSV")}</button>
+      <button type="button" class="link-btn" data-action="copyLink">${tr("Копирай линк", "Copy link")}</button>
       <button type="button" class="link-btn" id="repairReload">${tr("Презареди", "Reload")}</button>
     </div>
     ${SCEN_STATE.repairPlanError ? `<div class="callout warn" style="margin-bottom:8px">${esc(SCEN_STATE.repairPlanError)}</div>` : ""}
@@ -2250,10 +2381,19 @@ function renderRepairTab() {
   $("#repairNach")?.addEventListener("change", (e) => { e.target.checked ? nachLayer.addTo(map) : nachLayer.remove(); });
 }
 
+applyUrlState();
 syncStaticChrome();
 renderRepairTab();
 fetchS1Compare();
 connect();
-loadNetwork("burgas_south", true).then(render).catch((err) => {
-  $("#situation").innerHTML = `<p class="muted">${tr("Пътната мрежа не се зареди", "Road network failed to load")}: ${esc(err.message)}</p>`;
-});
+if (START_TAB === "repair") {
+  activateTab("repair");
+  loadNetwork("burgas_south", false).catch(() => {});
+} else {
+  loadNetwork("burgas_south", true).then(() => {
+    render();
+    if (START_MODE === "s1" || START_MODE === "s2") selectMode(START_MODE);
+  }).catch((err) => {
+    $("#situation").innerHTML = `<p class="muted">${tr("Пътната мрежа не се зареди", "Road network failed to load")}: ${esc(err.message)}</p>`;
+  });
+}
