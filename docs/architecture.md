@@ -6,7 +6,7 @@
 - **Фронтенд:** Leaflet конзола с чист JavaScript, сервирана от `app/static`.
 - **Тестове:** pytest.
 - **Внедряване:** Render (`render.yaml`) и GitHub Actions.
-- **Сървърът е без ГИС зависимости:** пътната мрежа се държи в паметта; най-късите пътища се смятат с Dijkstra (`app/network.py`). ГИС пакетите (`osmium`, `rasterio`, `shapely`, `numpy`, `scipy`) са нужни само за **офлайн скриптовете за Габрово** (`scripts/requirements-gabrovo.txt`) и не се зареждат от сървъра.
+- **Сървърът е без ГИС зависимости:** пътната мрежа се държи в паметта; най-късите пътища се смятат с Dijkstra, а обходите при затваряне — с A* (същите времена, `app/network.py`). ГИС пакетите (`osmium`, `rasterio`, `shapely`, `numpy`, `scipy`) са нужни само за **офлайн скриптовете за Габрово** (`scripts/requirements-gabrovo.txt`) и не се зареждат от сървъра.
 
 ## Модули (`app/`)
 
@@ -19,7 +19,7 @@
 | `sources/` | Адаптери: DATEX II, Meteoalarm, CEMS, GloFAS, площ на наводнение |
 | `fusion.py` | Правила F1–F7 за статус на преминаване |
 | `geo.py` | Геометрия, разстояния, съпоставяне M1–M3 |
-| `network.py` | Графът на пътната мрежа, Dijkstra, достижимост |
+| `network.py` | Графът на пътната мрежа, Dijkstra и A*, обходи, достижимост |
 | `situation.py` | Моментна картина, оценка на изолация, подредба на ремонтите |
 | `engine.py` | Сценарии „какво ако“ върху мрежата |
 | `costs.py` | Модел на разходите C1–C6, Монте Карло |
@@ -56,7 +56,7 @@
 | Скриптове | `scripts/build_gabrovo.py`, `nach.py`, `build_gabrovo_flood.py`, `repair_priority.py` | веднъж изграждат `data/gabrovo*.json` и `data/replay/gabrovo_flood_rp100.json` |
 | Регион | `app/network.py`: `NETWORKS["gabrovo"]`; болницата за региона се чете от `regional_hospital` във файла | мрежата за Габрово се зарежда като другите региони |
 | Ендпойнт | `app/main.py`: `GET /v1/priority?region=gabrovo` | връща `data/gabrovo_priority.json` |
-| Интерфейс | `app/static/`: раздел „Repair order“ | рисува полигони, участъци, таблица и крива |
+| Интерфейс | `app/static/`: раздел „Приоритет (NACH)“ | рисува полигони, участъци, таблица и крива |
 
 Потокът за Габрово е описан в [gabrovo-nach-repair.md](gabrovo-nach-repair.md); термините — в [glossary.md](glossary.md). Фоновите заявки, сливането F1–F7 и живата картина **не се използват** от този раздел.
 

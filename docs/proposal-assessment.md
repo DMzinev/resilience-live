@@ -2,6 +2,8 @@
 
 Assessor role: independent code and concept reviewer. Date: 20 Nov 2026. Commit assessed: `be18f81`.
 
+> Later changes (21 Nov 2026): the restoration sequencing prototype (section 5), `/v1/costs/sequence`, `/v1/costs/proof` and `/v1/eu/space-resilience` were removed; the Road A/B Option 3 bypass now runs until Road B is repaired, which moves the isolation switching value from about 8.6 to 9.6 EUR/person/day. Figures below are as assessed at `be18f81`.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

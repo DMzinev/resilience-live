@@ -1,6 +1,6 @@
 # Район Габрово: NACH, модел на ремонта и оценка F
 
-Тази добавка реализира на практика хибридния подход F от `cassini-challenge2-documentation.md` за район **Габрово – Трявна – Дряново – Севлиево** (долината на р. Янтра). Тя е **локално допълнение** към кода на DMzinev: не променя поведението на пилота Бургас юг/Царево и не засяга живите източници.
+Тази добавка реализира хибридния подход F (виж [comparison-hybrid-F.md](comparison-hybrid-F.md)) за район **Габрово – Трявна – Дряново – Севлиево** (долината на р. Янтра). Тя е **локално допълнение** към кода на DMzinev: не променя поведението на пилота Бургас юг/Царево и не засяга живите източници.
 
 > **Статус: прототип за преглед.** Наводнението е **моделиран сценарий, а не наблюдение**; цените, времената и теглата са **допускания на екипа**. Резултатът показва *как работи методът*, а не реален оперативен план за ремонт.
 
@@ -42,7 +42,7 @@
 | `tests/test_gabrovo_priority.py` | 15 теста (NACH, единици за ремонт, разходи, greedy, API) |
 | `app/network.py` | **2 реда**: регион `gabrovo` и `regional_hospital` от файла вместо твърдо зададената болница в Бургас |
 | `app/main.py` | нов `GET /v1/priority?region=gabrovo` (връща предизчисления файл) |
-| `app/static/index.html`, `app/static/app.js` | един нов таб „Repair order“ (около 110 реда JS, в края на файла, плюс един ред в `selectMode`) |
+| `app/static/index.html`, `app/static/app.js` | един нов таб „Приоритет (NACH)“ (около 110 реда JS, в края на файла, плюс един ред в `selectMode`) |
 
 Останалият интерфейс е непроменен.
 
@@ -147,14 +147,14 @@ F(u | състояние) = ( w1·B + w2·C + w3·A ) / усилие(u)
 
 ## 9. Интерфейс
 
-В конзолата има нов таб **„Repair order“**. Бутонът „Load Gabrovo scenario“ зарежда мрежата на района, показва карта с полигоните на наводнението по дълбочина, ремонтните участъци (червено – първите 10, оранжево – до 30, жълто – останалите), по избор NACH сегментите, и таблица на последователността (щракване върху ред приближава картата и отваря подробности: дялове B/C/A, цена, време, ранг P10–P90). Показват се и кривата на остатъчната вреда, ограниченията и етикетът „Modelled“. При избор на „Live feeds“, S1 или S2 слоят се изчиства.
+В конзолата има нов таб **„Приоритет (NACH)“**. Бутонът „Load Gabrovo scenario“ зарежда мрежата на района, показва карта с полигоните на наводнението по дълбочина, ремонтните участъци (червено – първите 10, оранжево – до 30, жълто – останалите), по избор NACH сегментите, и таблица на последователността (щракване върху ред приближава картата и отваря подробности: дялове B/C/A, цена, време, ранг P10–P90). Показват се и кривата на остатъчната вреда, ограниченията и етикетът „Modelled“. При избор на „Live feeds“, S1 или S2 слоят се изчиства.
 
 Забележка: първото зареждане на `/v1/network?region=gabrovo` отнема ≈30–35 с (класиране на 376 преминавания), след което се кешира.
 
 ## 10. Възпроизвеждане
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest -r scripts/requirements-gabrovo.txt
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirements-dev.txt -r scripts/requirements-gabrovo.txt
 # 1. OSM -> мрежа (изисква bulgaria-latest.osm.pbf от Geofabrik)
 .venv/bin/python scripts/build_gabrovo.py ../.cache/bulgaria-latest.osm.pbf
 # 2. NACH
@@ -163,8 +163,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest -r scr
 .venv/bin/python scripts/build_gabrovo_flood.py ../.cache/jrc/floodmap_EFAS_RP100_C.tif
 # 4. цена, време, F, greedy, чувствителност
 .venv/bin/python scripts/repair_priority.py                 # --w-b/--w-c/--w-a, --crews, --exact-top
-POLLING=0 .venv/bin/uvicorn app.main:app --port 8090        # таб „Repair order“
-.venv/bin/python -m pytest tests                              # 36 теста
+POLLING=0 .venv/bin/uvicorn app.main:app --port 8090        # таб „Приоритет (NACH)“
+.venv/bin/python -m pytest tests                              # всички тестове, без пропуснати
 ```
 
 Използвайте `--help` на всеки скрипт за точните аргументи. Изходните големи файлове (PBF, GeoTIFF) са извън хранилището.

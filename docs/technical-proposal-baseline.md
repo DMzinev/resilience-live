@@ -1,3 +1,5 @@
+> Historical specification (14 Nov 2026), kept unchanged because code comments cite its sections. Module names in §2 and Appendix A (`watcher.py`, `incidents.py`, stdlib server, `resilience-watch`) refer to the earlier prototype; the current layout is in [architecture.md](architecture.md).
+
 # Resilience Watch: Multi-Hazard Indirect-Cost Engine
 
 Technical proposal for CASSINI Hackathon 12, Challenge 2 (Space-enabled crisis response and civil resilience)

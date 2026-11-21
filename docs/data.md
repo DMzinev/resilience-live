@@ -29,7 +29,6 @@
 
 - `build_from_pbf.py` — изгражда извадките от OSM;
 - `backtest.py` — обратен тест на наводнение при Царево и EMSR738 (виж [backtest.md](backtest.md));
-- `update_online.py` — пуска тестове, изпраща `main` и задейства Render hook;
 - Габрово (зависимости: `requirements-gabrovo.txt`; големите входове — `bulgaria-latest.osm.pbf` и растера JRC — остават извън хранилището): `build_gabrovo.py` → `nach.py` → `build_gabrovo_flood.py` → `repair_priority.py`. Подробно: [gabrovo-nach-repair.md](gabrovo-nach-repair.md).
 
 ## Лицензи
@@ -42,5 +41,5 @@
 ## Съхранение на живите записи и граници на проверка
 
 - В базата данни (`app/store.py`) `raw_payloads` съхранява сурови отговори от външни източници (`_clean_url` премахва query параметрите). Таблиците `operator_actions`, `events` и `incidents` съдържат операторски бележки (`note`), в които не бива да се въвеждат лични данни.
-- `RAW_RETENTION_DAYS` (по подразбиране `30` дни) премахва записи **само** от `raw_payloads` и **не** обхваща `operator_actions`, `events`, `incidents`, `source_state` или `kv`.
+- `RAW_RETENTION_DAYS` (по подразбиране `30` дни) премахва стари записи от `raw_payloads`, а `events` и приключени `incidents` — след `max(RAW_RETENTION_DAYS, 30)` дни; не обхваща `operator_actions`, `operator_audit_chain`, `source_state` и `kv`.
 - `render.yaml` посочва регион Франкфурт (`region: frankfurt`), но юрисдикцията на доставчика, подизпълнителите, резервните копия, трансферите и трайността на безплатния Postgres **не са проверени**; не се правят твърдения за суверенитет в ЕС или GDPR съответствие. Подробно в [operations.md](operations.md).

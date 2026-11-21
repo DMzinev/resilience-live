@@ -1,11 +1,11 @@
 # API v1
 
-Интерактивна документация при работещ сървър: `/docs`.
+Интерактивна документация при работещ сървър: `/docs`. Изчислителните заявки (`/v1/scenario`, `/v1/costs/*`, `/v1/analyst/explain`, `/v1/hazards/{id}/footprint`, `/v1/galileo/cap/*`) са ограничени до 30 на минута от един адрес.
 
 | Метод и път | Предназначение |
 |---|---|
 | `GET /v1/health` | проверка на състоянието |
-| `GET /v1/network` | пътна мрежа по `?region=` (поддържа ETag; регионът `gabrovo` се зарежда ~30 с първия път) |
+| `GET /v1/network` | пътна мрежа по `?region=` (`burgas_south`, `burgas_south_rezovo`, `burgas_south_4x4_tracks`, `burgas_south_all_roads`, `emsr738`, `gabrovo`); поддържа ETag; 404 за непознат регион; първата заявка за `gabrovo` отнема няколко секунди |
 | `GET /v1/priority` | ред на ремонтите и оценка F по `?region=gabrovo`; 404 за непознат регион или без `data/<регион>_priority.json` |
 | `GET /v1/situation` | текуща моментна картина |
 | `GET /v1/stream` | SSE поток от промени |
@@ -14,15 +14,16 @@
 | `GET /v1/signals` | сигнали (доказателства) |
 | `GET /v1/events` | журнал на събитията |
 | `GET /v1/raw`, `GET /v1/raw/{payload_id}` | архив на суровите отговори |
-| `POST /v1/reports` | доклад на оператор; изисква `X-Operator-Key` |
-| `POST /v1/scenario` | „какво ако“ за 1–20 преминавания, напр. `{"crossings":["X045"]}` |
+| `POST /v1/reports` | доклад на оператор; изисква `X-Operator-Key`; `persisted: false` означава, че базата е недостъпна и действието е само в паметта |
+| `POST /v1/scenario` | „какво ако“ за 1–20 преминавания в `burgas_south`, напр. `{"crossings":["X045"]}` |
 | `POST /v1/admin/poll/{slug}` | принудително запитване; изисква ключ |
 | `GET /v1/assumptions` | регистър на допусканията с произход |
 | `GET /v1/hazards` | живи инциденти и пакетирани реплей събития |
 | `GET /v1/hazards/{event_id}/footprint` | `HazardFootprint` (затворени ребра, обекти, пропуски) |
-| `POST /v1/costs/scenario` | разходи C1–C6 + картов слой с диапазон P10–P90 |
+| `POST /v1/costs/scenario` | разходи C1–C6 + картов слой с диапазон P10–P90; `crossings` са ID от `burgas_south` за вариантите `burgas_south_*` и собствени ID за `gabrovo` и `emsr738` |
+| `POST /v1/costs/compare` | условно сравнение Път А / Път Б (казус Царево по подразбиране или `region` + `crossing_a` + `crossing_b`) |
 | `POST /v1/analyst/explain` | валидирана справка на аналитика |
-| `GET /v1/galileo/cap/{crossing}` | макет на CAP 1.2 (неоперативен) |
+| `GET /v1/galileo/cap/{crossing}` | макет на CAP 1.2 за сценарий „какво ако“ (`status=Test`, `certainty=Possible`) |
 | `GET /` | конзола; `GET /robots.txt` |
 
 ## Пример
