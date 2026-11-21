@@ -83,3 +83,38 @@ def test_bypass_setup_cost_and_exact_total_differences(client):
     assert ok.json()["parameters"]["bypass_setup_eur"] == 120000
     bad = client.post("/v1/costs/compare", json={"bypass_setup_eur": -1})
     assert bad.status_code == 422
+
+
+def test_compare_timeline_uncertainty_transport_and_stock_depletion():
+    base = costs.compare_repair_options()
+    o0_comp = base["options"][0]["science_indirect_breakdown"]["comprehensive_indirect_eur"]
+    for opt in base["options"]:
+        sb = opt["science_indirect_breakdown"]
+        comp = sb["comprehensive_indirect_eur"]
+        tl = opt["timeline"]
+        assert len(tl) == 10  # Day 0..9
+        assert tl[0]["day"] == 0
+        assert tl[-1]["day"] == 9
+        assert tl[-1]["cumulative_eur"] == comp
+        assert all(tl[i]["cumulative_eur"] <= tl[i + 1]["cumulative_eur"] for i in range(len(tl) - 1))
+
+        rng = sb["uncertainty_range_eur"]
+        assert rng["low"] <= rng["base"] == comp <= rng["high"]
+        assert opt["transport_only_eur"] <= comp
+        assert opt["comprehensive_saved_vs_no_action_eur"] == o0_comp - comp
+        assert opt["hospital_constraint_breached"] is True
+
+    # Stock-depletion threshold increases daily slope after the threshold day
+    dep = costs.compare_repair_options(stock_depletion_threshold_days=3.0, stock_depletion_multiplier=2.0)
+    tl0 = dep["options"][0]["timeline"]
+    assert (tl0[6]["cumulative_eur"] - tl0[5]["cumulative_eur"]) > (tl0[3]["cumulative_eur"] - tl0[2]["cumulative_eur"])
+    base_tl1 = base["options"][1]["timeline"]
+    dep_tl1 = dep["options"][1]["timeline"]
+    assert (dep_tl1[6]["cumulative_eur"] - dep_tl1[5]["cumulative_eur"]) > (base_tl1[6]["cumulative_eur"] - base_tl1[5]["cumulative_eur"])
+    assert dep_tl1[-1]["cumulative_eur"] == dep["options"][1]["science_indirect_breakdown"]["comprehensive_indirect_eur"]
+
+    # Missing inputs leave timeline empty and uncertainty_range_eur as None
+    missing = costs.compare_repair_options(journeys_a=None)
+    assert missing["options"][1]["timeline"] == []
+    assert missing["options"][1]["science_indirect_breakdown"]["uncertainty_range_eur"] is None
+    assert missing["options"][1]["transport_only_eur"] is None

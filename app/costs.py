@@ -636,8 +636,21 @@ def _science_breakdown(
     ) else None
     surcharge = int(stock_depletion_surcharge_eur or 0) if (iso_eur is not None) else None
     setup_eur = _round_half_up(bypass_setup_eur)
-    parts = (c1_eur, fuel_voc_eur, co2_eur, iso_eur, logistics_eur, surcharge, setup_eur)
+    var_parts = (c1_eur, fuel_voc_eur, co2_eur, iso_eur, logistics_eur, surcharge)
+    parts = (*var_parts, setup_eur)
     comp_eur = sum(parts) if all(v is not None for v in parts) else None
+    if comp_eur is not None:
+        var_sum = sum(var_parts)  # type: ignore[arg-type]
+        low_eur = min(comp_eur, _round_half_up(var_sum * 0.75) + setup_eur)
+        high_eur = max(comp_eur, _round_half_up(var_sum * 1.30) + setup_eur)
+        uncertainty_range = {
+            "low": low_eur,
+            "base": comp_eur,
+            "high": high_eur,
+            "basis": "±25%/-25%..+30% traffic, VOT, isolation & logistics band",
+        }
+    else:
+        uncertainty_range = None
     return {
         "c1_time_eur": c1_eur,
         "astar_extra_vehicle_km": extra_veh_km,
@@ -649,6 +662,7 @@ def _science_breakdown(
         "stock_depletion_surcharge_eur": surcharge,
         "bypass_setup_eur": setup_eur,
         "comprehensive_indirect_eur": comp_eur,
+        "uncertainty_range_eur": uncertainty_range,
     }
 
 
@@ -914,6 +928,55 @@ def compare_repair_options(
 
     def _sub(a: int | float | None, b: int | float | None) -> int | float | None:
         return (a - b) if (a is not None and b is not None) else None
+
+    def _daily_cumulative_timeline(
+        a_days: float | None,
+        cut_days: float | None,
+        byp_days: float | None,
+        setup_eur: float,
+        comp_eur: int | None,
+    ) -> list[dict[str, int]]:
+        if (
+            comp_eur is None
+            or horizon_days is None
+            or a_days is None
+            or cut_days is None
+            or byp_days is None
+            or c1_a_ph_day is None
+            or c1_b_bypass_ph_day is None
+            or veh_km_a_day is None
+            or veh_km_bypass_day is None
+            or scaled_pop_b is None
+            or value_of_time_eur is None
+            or voc_eur_per_km is None
+            or co2_g_per_km is None
+            or carbon_eur_per_tonne is None
+            or daily_isolation_eur_per_person is None
+            or emergency_logistics_eur_per_person_day is None
+            or iso_b_eur_day is None
+        ):
+            return []
+        per_km_eur = voc_eur_per_km + (co2_g_per_km / 1_000_000.0) * carbon_eur_per_tonne
+        rate_a = c1_a_ph_day * value_of_time_eur + veh_km_a_day * per_km_eur
+        rate_byp = c1_b_bypass_ph_day * value_of_time_eur + veh_km_bypass_day * per_km_eur
+        rate_cut = scaled_pop_b * (daily_isolation_eur_per_person + emergency_logistics_eur_per_person_day)
+        thresh = stock_depletion_threshold_days
+        has_depletion = thresh is not None and stock_depletion_multiplier > 1.0
+        total_days = max(1, math.ceil(horizon_days))
+        cum = float(_round_half_up(setup_eur))
+        out = [{"day": 0, "cumulative_eur": min(comp_eur, int(cum))}]
+        for d in range(1, total_days + 1):
+            frac_a = min(1.0, max(0.0, a_days - (d - 1)))
+            frac_cut = min(1.0, max(0.0, cut_days - (d - 1)))
+            frac_byp = min(1.0, max(0.0, byp_days - (d - 1)))
+            day_loss = frac_a * rate_a + frac_cut * rate_cut + frac_byp * rate_byp
+            if has_depletion and thresh is not None:
+                excess_frac = max(0.0, min(float(d), cut_days) - max(float(d - 1), thresh))
+                day_loss += excess_frac * iso_b_eur_day * (stock_depletion_multiplier - 1.0)
+            cum += day_loss
+            val = comp_eur if d == total_days else max(out[-1]["cumulative_eur"], min(comp_eur, _round_half_up(cum)))
+            out.append({"day": d, "cumulative_eur": val})
+        return out
 
     o0 = _calc(horizon_days, horizon_days, 0.0 if horizon_days is not None else None)
     o1 = _calc(repair_days_a, horizon_days, 0.0 if repair_days_a is not None else None)
@@ -1187,6 +1250,20 @@ def compare_repair_options(
             },
         },
     ]
+
+    schedules = [
+        (horizon_days, horizon_days, 0.0 if horizon_days is not None else None, 0.0, o0),
+        (repair_days_a, horizon_days, 0.0 if repair_days_a is not None else None, 0.0, o1),
+        (horizon_days, repair_days_b, 0.0 if horizon_days is not None else None, 0.0, o2),
+        (opt3_a_days, bypass_days_b, opt3_bypass_days, bypass_setup_eur, o3),
+    ]
+    for opt, (a_d, c_d, b_d, s_e, calc) in zip(options, schedules):
+        comp = calc["sb"]["comprehensive_indirect_eur"]
+        t_parts = (calc["c1_eur"], calc["sb"]["astar_fuel_voc_eur"], calc["sb"]["astar_co2_eur"], calc["sb"]["bypass_setup_eur"])
+        opt["transport_only_eur"] = sum(t_parts) if all(v is not None for v in t_parts) else None
+        opt["comprehensive_saved_vs_no_action_eur"] = _sub(o0["sb"]["comprehensive_indirect_eur"], comp)
+        opt["hospital_constraint_breached"] = bool(opt["hospital_cut_days"] and opt["hospital_cut_days"] > 0)
+        opt["timeline"] = _daily_cumulative_timeline(a_d, c_d, b_d, s_e, comp)
 
     objective = "lowest_comprehensive_indirect_eur"
     tie_tolerance_eur = 1.0

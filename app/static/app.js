@@ -22,7 +22,7 @@ const statusLabel = (st) => ({
 // Colours come from the CSS tokens in style.css; Leaflet needs resolved values for SVG attributes
 const ROOT_CSS = getComputedStyle(document.documentElement);
 const tok = (name) => ROOT_CSS.getPropertyValue(`--${name}`).trim();
-const C = Object.fromEntries(["bg", "ok", "normal", "suspected", "reported", "confirmed", "hospital", "hospital-line",
+const C = Object.fromEntries(["bg", "line", "muted", "ok", "normal", "suspected", "reported", "confirmed", "hospital", "hospital-line",
   "facility", "facility-line", "nach", "track", "off", "accent-bright", "accent-soft", "accent-active-bg"].map((k) => [k, tok(k)]));
 const COLORS = { normal: C.normal, suspected: C.suspected, reported: C.reported, confirmed: C.confirmed };
 const ago = (iso) => {
@@ -55,7 +55,13 @@ let SCEN_STATE = {
   s1Vot: 12.5,
   s1IsoEur: 30,
   s1BypassEur: 0,
+  s1DaysA: 3,
+  s1DaysB: 6,
+  s1BypassDays: 1,
+  s1StockDay: 0,
+  s1StockMult: 1.5,
   s2Season: 1.0,
+  repairHospFirst: false,
   compare: null,
   compareLoading: false,
   compareError: null,
@@ -82,6 +88,12 @@ const S1_BRIDGES = {
 async function fetchS1Compare() {
   const mySeq = ++compareReqSeq;
   const jVal = SCEN_STATE.s1Journeys === "unknown" ? null : Math.min(200000, Math.max(0, Number(SCEN_STATE.s1Journeys || 2500)));
+  const daysA = Math.min(90, Math.max(0.5, Number(SCEN_STATE.s1DaysA || 3)));
+  const daysB = Math.min(90, Math.max(0.5, Number(SCEN_STATE.s1DaysB || 6)));
+  const bypassDays = Math.min(daysB, Math.max(0.5, Number(SCEN_STATE.s1BypassDays || 1)));
+  SCEN_STATE.s1BypassDays = bypassDays;
+  const stockDay = Math.min(90, Math.max(0, Number(SCEN_STATE.s1StockDay || 0)));
+  const stockMult = Math.min(5, Math.max(1, Number(SCEN_STATE.s1StockMult || 1.5)));
   const payload = {
     journeys_a: jVal,
     occupancy: 1.5,
@@ -89,6 +101,10 @@ async function fetchS1Compare() {
     value_of_time_eur: Math.min(200, Math.max(0, Number(SCEN_STATE.s1Vot ?? 12.5))),
     daily_isolation_eur_per_person: Math.min(500, Math.max(0, Number(SCEN_STATE.s1IsoEur ?? 30))),
     bypass_setup_eur: Math.min(50000000, Math.max(0, Number(SCEN_STATE.s1BypassEur ?? 0))),
+    repair_days_a: daysA,
+    repair_days_b: daysB,
+    bypass_days_b: bypassDays,
+    ...(stockDay > 0 ? { stock_depletion_threshold_days: stockDay, stock_depletion_multiplier: stockMult } : {}),
   };
   const ck = JSON.stringify(payload);
   if (COMPARE_CACHE[ck]) {
@@ -101,6 +117,7 @@ async function fetchS1Compare() {
   }
   SCEN_STATE.compareLoading = true;
   SCEN_STATE.compareError = null;
+  document.querySelector(".s1-compare-card")?.classList.add("is-updating");
   try {
     const data = await postJson("/v1/costs/compare", payload);
     if (mySeq !== compareReqSeq) return;
@@ -175,6 +192,11 @@ function computeS1Economics() {
       logisticsEur: sb.emergency_logistics_eur,
       bypassSetupEur: sb.bypass_setup_eur ?? 0,
       compEur: sb.comprehensive_indirect_eur,
+      uncertaintyRange: sb.uncertainty_range_eur || null,
+      transportOnlyEur: o.transport_only_eur ?? null,
+      compSavedVsNoAction: o.comprehensive_saved_vs_no_action_eur ?? null,
+      hospBreached: Boolean(o.hospital_constraint_breached),
+      timeline: Array.isArray(o.timeline) ? o.timeline : [],
       verdict_bg: o.verdict_bg || o.verdict || "",
       verdict_en: o.verdict_en || o.verdict || "",
       opp_bg: opp.short_bg || o.verdict_bg || "",
@@ -218,6 +240,8 @@ function computeS1Economics() {
       bypassB: pr.bypass_days_b,
       bypassSetupEur: pr.bypass_setup_eur ?? 0,
       horizon: pr.horizon_days,
+      stockThresholdDay: pr.stock_depletion_threshold_days ?? 0,
+      stockMult: pr.stock_depletion_multiplier ?? 1.0,
       ROAD_A_DETOUR_KM: astar.road_a_extra_km,
       BYPASS_B_DETOUR_KM: astar.road_b_bypass_extra_km,
     },
@@ -886,6 +910,45 @@ function focusSettlement(lat, lon) {
   map.setView([lat, lon], 13);
 }
 
+function delayCurveSvg(econ) {
+  const curves = econ.options.filter((o) => o.timeline && o.timeline.length >= 2);
+  if (!curves.length) return "";
+  const w = 360, h = 110, padL = 8, padR = 8, padT = 10, padB = 18;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const maxDay = Math.max(1, ...curves.flatMap((o) => o.timeline.map((pt) => pt.day)));
+  const maxEur = Math.max(1, ...curves.flatMap((o) => o.timeline.map((pt) => pt.cumulative_eur)));
+  const xAt = (day) => (padL + (day / maxDay) * plotW).toFixed(1);
+  const yAt = (eur) => (padT + plotH - (eur / maxEur) * plotH).toFixed(1);
+  const colByOpt = { 0: C.normal, 1: C.confirmed, 2: C.reported, 3: C.ok };
+  const sDay = econ.params.stockThresholdDay;
+  const threshLine = sDay > 0 && sDay <= maxDay
+    ? `<line x1="${xAt(sDay)}" y1="${padT}" x2="${xAt(sDay)}" y2="${padT + plotH}" stroke="${C.suspected}" stroke-width="1" stroke-dasharray="2 3"/>
+       <text x="${Math.min(w - 34, Number(xAt(sDay)) + 3)}" y="${padT + 9}" fill="${C.suspected}" font-size="9">${tr("Праг", "Thresh")} ${sDay}д</text>`
+    : "";
+  const lines = curves.map((o) => {
+    const pts = o.timeline.map((pt) => `${xAt(pt.day)},${yAt(pt.cumulative_eur)}`).join(" ");
+    const sel = o.opt === SELECTED_OPT;
+    return `<polyline points="${pts}" fill="none" stroke="${colByOpt[o.opt] || C.hospital}" stroke-width="${sel ? 2.8 : 1.5}" opacity="${sel ? 1 : (o.opt === 0 ? 0.55 : 0.72)}" ${o.opt === 0 ? 'stroke-dasharray="4 3"' : ""}/>`;
+  }).join("");
+  return `<div class="delay-chart-wrap">
+    <div class="muted" style="font-size:11.5px;margin-bottom:4px"><b>${tr("Натрупване на загубите във времето ∫ l(t) dt", "Cumulative Cost of Delay ∫ l(t) dt")}</b> (0–${maxDay} ${tr("дни", "d")}, max ${fmtEur(maxEur)})</div>
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" role="img" aria-label="${tr("Натрупани загуби във времето", "Cumulative cost of delay over time")}">
+      <line x1="${padL}" y1="${padT}" x2="${w - padR}" y2="${padT}" stroke="${C.line}" stroke-width="0.7" stroke-dasharray="2 3"/>
+      <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="${C.line}" stroke-width="1"/>
+      ${threshLine}${lines}
+      <text x="${padL}" y="${h - 4}" fill="${C.muted}" font-size="9.5">${tr("Ден 0", "Day 0")}</text>
+      <text x="${w - padR}" y="${h - 4}" text-anchor="end" fill="${C.muted}" font-size="9.5">${tr("Ден", "Day")} ${maxDay}</text>
+      <text x="${w - padR}" y="${padT + 9}" text-anchor="end" fill="${C.muted}" font-size="9.5">${fmtEur(maxEur)}</text>
+    </svg>
+    <div class="delay-legend">
+      <span><span class="dot" style="background:${C.normal}"></span>0: ${tr("Без действие", "No action")}</span>
+      <span><span class="dot" style="background:${C.confirmed}"></span>1: ${tr("Първо А", "First A")}</span>
+      <span><span class="dot" style="background:${C.reported}"></span>2: ${tr("Първо Б", "First B")}</span>
+      <span><span class="dot" style="background:${C.ok}"></span>3: ${tr("Обход Б", "Bypass B")}</span>
+    </div>
+  </div>`;
+}
+
 function slide4SpreadsheetHtml() {
   const econ = computeS1Economics();
   if (!econ.ready) {
@@ -899,17 +962,17 @@ function slide4SpreadsheetHtml() {
   const optCls = (n) => [optByNum[n]?.isLowerCost ? "best-btn" : "", SELECTED_OPT === n ? "active" : ""].filter(Boolean).join(" ");
 
   const sRowStatus = (s) => {
-    if (SELECTED_OPT === 1) return `<span class="cell-bad">${tr("Отрязано 9д", "Cut 9d")} (+${fmtEur(s.dailyIsoEur)}/${tr("д", "d")})</span>`;
-    if (SELECTED_OPT === 2) return `<span class="cell-warn">${tr("Отрязано 6д", "Cut 6d")} (+${fmtEur(s.dailyIsoEur)}/${tr("д", "d")})</span>`;
-    return `<span class="cell-good">${s.bypass} ${tr("мин (Ден 1)", "min (Day 1)")}</span>`;
+    if (SELECTED_OPT === 1) return `<span class="cell-bad">${tr(`Отрязано ${p.horizon}д`, `Cut ${p.horizon}d`)} (+${fmtEur(s.dailyIsoEur)}/${tr("д", "d")})</span>`;
+    if (SELECTED_OPT === 2) return `<span class="cell-warn">${tr(`Отрязано ${p.daysB}д`, `Cut ${p.daysB}d`)} (+${fmtEur(s.dailyIsoEur)}/${tr("д", "d")})</span>`;
+    return `<span class="cell-good">${s.bypass} ${tr(`мин (Ден ${p.bypassB})`, `min (Day ${p.bypassB})`)}</span>`;
   };
   const optTitle = SELECTED_OPT === 1 ? tr("Вариант 1 (Първо А)", "Option 1 (First A)")
     : SELECTED_OPT === 2 ? tr("Вариант 2 (Първо Б)", "Option 2 (First B)")
-    : tr("Вариант 3 (Обход Б от Ден 1)", "Option 3 (Bypass B Day 1)");
+    : tr(`Вариант 3 (Обход Б от Ден ${p.bypassB})`, `Option 3 (Bypass B Day ${p.bypassB})`);
   const swRate = comp.switching_isolation_eur_per_person_day_opt1_vs_opt3;
 
   return `
-    <div class="card">
+    <div class="card s1-compare-card${SCEN_STATE.compareLoading ? " is-updating" : ""}">
       <div class="top">
         <b>${tr("Условно сравнение на вариантите (Път А с Път Б)", "Conditional Option Comparison (Road A vs Road B)")}</b>
         <button type="button" class="ghost" data-action="csv" title="${tr("Изтегли всички 3 таблици в CSV", "Export all 3 tables to CSV")}">CSV</button>
@@ -941,9 +1004,13 @@ function slide4SpreadsheetHtml() {
                 <td class="num ${o.cls}">
                   ${esc(tr(o.days_bg, o.days_en))}
                   <div class="bar-track"><div class="bar-fill" style="width:${o.barPct}%;background:${o.barColor}"></div></div>
+                  ${o.opt === 3 ? `<div class="sub-range" style="color:var(--cell-good)">${tr("Достъп от Ден", "Access Day")} ${p.bypassB}</div>` : (o.hospBreached && o.opt > 0 ? `<div class="sub-range" style="color:var(--cell-bad)">${tr("Нарушено ограничение", "Hospital breached")}</div>` : "")}
                 </td>
                 <td class="num">${o.c1Ph == null ? tr("неизв.", "Unknown") : fmt(o.c1Ph)}</td>
-                <td class="num"><b>${o.compEur == null ? tr("неизв.", "Unknown") : fmtEur(o.compEur)}</b></td>
+                <td class="num">
+                  <b>${o.compEur == null ? tr("неизв.", "Unknown") : fmtEur(o.compEur)}</b>
+                  ${o.uncertaintyRange ? `<div class="sub-range">${fmt(o.uncertaintyRange.low)}–${fmt(o.uncertaintyRange.high)} €</div>` : ""}
+                </td>
                 <td class="${o.cls}">${esc(tr(o.verdict_bg, o.verdict_en))}</td>
               </tr>`).join("")}
           </tbody>
@@ -962,16 +1029,19 @@ function slide4SpreadsheetHtml() {
             ` = <b>${fmtEur(activeOpt.compEur)}</b>. ` +
             tr("Вариантът с най-нисък разход и разликите (+) в таблицата се изчисляват директно по тази обща сума.", "The lower-cost option and all (+) differences in the table are computed directly from this exact total.")}
       </div>
+      ${delayCurveSvg(econ)}
       <div class="econ-box">
         <b>${tr("Алтернативен разход и цена на закъснението:", "Opportunity Cost & Cost of Delay:")} ${optTitle}</b>
         <div class="econ-grid">
           <div class="econ-item good">
             <b>${tr("Какво печелим:", "What we gain:")}</b><br>
-            ${esc(tr(activeOpt.gain_bg, activeOpt.gain_en))}
+            ${esc(tr(activeOpt.gain_bg, activeOpt.gain_en))}<br>
+            <span class="muted">${tr("Избегната загуба спрямо без действие:", "Avoided loss vs no action:")} <b>${fmtEur(activeOpt.compSavedVsNoAction)}</b></span>
           </div>
           <div class="econ-item ${activeOpt.isLowerCost ? "warn" : "bad"}">
             <b>${tr("Алтернативен разход (какво губим):", "Opportunity cost (sacrificed):")}</b><br>
-            ${esc(tr(activeOpt.sac_bg, activeOpt.sac_en))}
+            ${esc(tr(activeOpt.sac_bg, activeOpt.sac_en))}<br>
+            <span class="muted">${tr("Само транспорт (без монет. изолация):", "Transport-only (no monetized isolation):")} <b>${fmtEur(activeOpt.transportOnlyEur)}</b></span>
           </div>
         </div>
         <div class="econ-delay-row">
@@ -1199,6 +1269,13 @@ function scenarioBarHtml() {
             <label>${tr("Време (€/ч)", "VOT (€/h)")} <input id="s1Vot" type="number" min="0" max="200" step="0.5" value="${SCEN_STATE.s1Vot}" style="width:64px"></label>
             <label>${tr("Изолация (€/д)", "Isolation (€/d)")} <input id="s1IsoEur" type="number" min="0" max="500" step="5" value="${SCEN_STATE.s1IsoEur}" style="width:64px"></label>
             <label>${tr("Обход/понтон (€)", "Bypass setup (€)")} <input id="s1BypassEur" type="number" min="0" max="50000000" step="10000" value="${SCEN_STATE.s1BypassEur}" style="width:88px"></label>
+          </div>
+          <div class="form-row">
+            <label>${tr("Ремонт А (д)", "Repair A (d)")} <input id="s1DaysA" type="number" min="0.5" max="90" step="0.5" value="${SCEN_STATE.s1DaysA}" style="width:58px"></label>
+            <label>${tr("Ремонт Б (д)", "Repair B (d)")} <input id="s1DaysB" type="number" min="0.5" max="90" step="0.5" value="${SCEN_STATE.s1DaysB}" style="width:58px"></label>
+            <label>${tr("Обход Б (д)", "Bypass B (d)")} <input id="s1BypassDays" type="number" min="0.5" max="${SCEN_STATE.s1DaysB}" step="0.5" value="${SCEN_STATE.s1BypassDays}" style="width:58px"></label>
+            <label>${tr("Праг запаси (д, 0=изкл.)", "Stock thresh (d, 0=off)")} <input id="s1StockDay" type="number" min="0" max="90" step="0.5" value="${SCEN_STATE.s1StockDay}" style="width:58px"></label>
+            <label>${tr("Множител ×", "Stock ×")} <input id="s1StockMult" type="number" min="1" max="5" step="0.1" value="${SCEN_STATE.s1StockMult}" style="width:58px"></label>
           </div>` : ""}
         ${ACTIVE_MODE === "s1" ? `
           <div class="form-row">
@@ -1225,10 +1302,25 @@ function scenarioBarHtml() {
     </div>`;
 }
 
+let s1CompareTimer = null;
 function bindScenarioControls() {
   const applyEconUi = () => {
-    fetchS1Compare();
-    if (ACTIVE_MODE === "s1") runSelectedScenario();
+    clearTimeout(s1CompareTimer);
+    s1CompareTimer = setTimeout(() => {
+      fetchS1Compare();
+      if (ACTIVE_MODE === "s1") runSelectedScenario();
+    }, 200);
+  };
+  const bindNum = (id, prop, minV, maxV, fallback) => {
+    $(id)?.addEventListener("change", (e) => {
+      const raw = e.target.value;
+      const capMax = prop === "s1BypassDays" ? SCEN_STATE.s1DaysB : maxV;
+      SCEN_STATE[prop] = Math.min(capMax, Math.max(minV, Number(raw === "" ? fallback : raw)));
+      if (prop === "s1DaysB" && SCEN_STATE.s1BypassDays > SCEN_STATE.s1DaysB) {
+        SCEN_STATE.s1BypassDays = SCEN_STATE.s1DaysB;
+      }
+      applyEconUi();
+    });
   };
   $("#modeLive")?.addEventListener("click", () => selectMode("live"));
   $("#modeS1")?.addEventListener("click", () => selectMode("s1"));
@@ -1239,10 +1331,15 @@ function bindScenarioControls() {
   $("#s1Bound")?.addEventListener("change", (e) => { SCEN_STATE.s1Region = e.target.value; SELECTED_OPT = e.target.value === "burgas_south_4x4_tracks" ? 3 : 1; runSelectedScenario(); });
   $("#s1Dur")?.addEventListener("change", (e) => { SCEN_STATE.s1Hours = Number(e.target.value); runSelectedScenario(); });
   $("#s1Traff")?.addEventListener("change", (e) => { SCEN_STATE.s1Journeys = e.target.value; applyEconUi(); });
-  $("#s1Season")?.addEventListener("change", (e) => { SCEN_STATE.s1Season = Math.min(5, Math.max(1, Number(e.target.value === "" ? 1 : e.target.value))); applyEconUi(); });
-  $("#s1Vot")?.addEventListener("change", (e) => { SCEN_STATE.s1Vot = Math.min(200, Math.max(0, Number(e.target.value === "" ? 12.5 : e.target.value))); applyEconUi(); });
-  $("#s1IsoEur")?.addEventListener("change", (e) => { SCEN_STATE.s1IsoEur = Math.min(500, Math.max(0, Number(e.target.value === "" ? 30 : e.target.value))); applyEconUi(); });
-  $("#s1BypassEur")?.addEventListener("change", (e) => { SCEN_STATE.s1BypassEur = Math.min(50000000, Math.max(0, Number(e.target.value === "" ? 0 : e.target.value))); applyEconUi(); });
+  bindNum("#s1Season", "s1Season", 1, 5, 1);
+  bindNum("#s1Vot", "s1Vot", 0, 200, 12.5);
+  bindNum("#s1IsoEur", "s1IsoEur", 0, 500, 30);
+  bindNum("#s1BypassEur", "s1BypassEur", 0, 50000000, 0);
+  bindNum("#s1DaysA", "s1DaysA", 0.5, 90, 3);
+  bindNum("#s1DaysB", "s1DaysB", 0.5, 90, 6);
+  bindNum("#s1BypassDays", "s1BypassDays", 0.5, 90, 1);
+  bindNum("#s1StockDay", "s1StockDay", 0, 90, 0);
+  bindNum("#s1StockMult", "s1StockMult", 1, 5, 1.5);
   $("#s2Rerun")?.addEventListener("click", () => { SCEN_STATE.s2Season = Number($("#s2Season").value || 1); runSelectedScenario(); });
 }
 
@@ -1353,13 +1450,17 @@ const evHtml = (e) => {
 };
 
 function renderSituation() {
+  const sitEl = $("#situation");
+  const prevScroll = sitEl ? sitEl.scrollTop : 0;
   if (ACTIVE_MODE !== "live") {
-    $("#situation").innerHTML = scenarioBarHtml() + costCardsHtml(SCEN_STATE.cost, SCEN_STATE.brief, true);
+    sitEl.innerHTML = scenarioBarHtml() + costCardsHtml(SCEN_STATE.cost, SCEN_STATE.brief, true);
+    sitEl.scrollTop = prevScroll;
     bindScenarioControls();
     return;
   }
   if (!SNAP) {
-    $("#situation").innerHTML = scenarioBarHtml() + `<p class="muted">${tr("Свързване с потока от данни на живо…", "Connecting to live situation…")}</p>`;
+    sitEl.innerHTML = scenarioBarHtml() + `<p class="muted">${tr("Свързване с потока от данни на живо…", "Connecting to live situation…")}</p>`;
+    sitEl.scrollTop = prevScroll;
     bindScenarioControls();
     return;
   }
@@ -1412,6 +1513,7 @@ function renderSituation() {
           </div>
         </div>`}`;
   bindScenarioControls();
+  sitEl.scrollTop = prevScroll;
   $("#liveToSources")?.addEventListener("click", () => activateTab("sources"));
   $("#openS1FromLive")?.addEventListener("click", () => selectMode("s1"));
   $("#openGabrovoFromLive")?.addEventListener("click", () => selectMode("repair_jump"));
@@ -1578,22 +1680,22 @@ function computeWeightedSequence() {
   REPAIR.units.forEach((u) => { unitMap[u.id] = u; });
   const hospCut = (r) => (unitMap[r.unit]?.share_c || 0) > 0.005 || (r.gain_c || 0) > 0.002;
   const atServerWeights = ["b", "c", "a"].every((k) => Math.abs(WEIGHTS[k] - base[k]) < 1e-9);
-  if (atServerWeights) {  // the server's greedy order is authoritative; re-sorting it by F reorders ties and near-ties
-    return { rows: REPAIR.sequence.map((r) => ({ ...r, orig_step: r.step, rank_delta: 0, hosp_cut: hospCut(r) })), wNorm: base };
+  if (atServerWeights && !SCEN_STATE.repairHospFirst) {  // the server's greedy order is authoritative; re-sorting it by F reorders ties and near-ties
+    return { rows: REPAIR.sequence.map((r) => ({ ...r, orig_step: r.step, rank_delta: 0, hosp_cut: hospCut(r), sens: unitMap[r.unit]?.sensitivity || null })), wNorm: base };
   }
 
-  // Changed weights: re-score each step's marginal gains (from the server's greedy run) and sort; an approximation
+  // Changed weights or hospital hard-constraint: re-score marginal gains and sort
   const scored = REPAIR.sequence.map((r) => {
     const u = unitMap[r.unit] || {};
     const rawB = (r.gain_b ?? 0) / base.b, rawC = (r.gain_c ?? 0) / base.c, rawA = (r.gain_a ?? 0) / base.a;
     const baseNum = (r.gain_b ?? 0) + (r.gain_c ?? 0) + (r.gain_a ?? 0);
     const effort = r.F > 0 && baseNum > 0 ? baseNum / r.F : (u.time_days || 1);
-    const newF = (wb * rawB + wc * rawC + wa * rawA) / effort;
+    const newF = atServerWeights ? r.F : (wb * rawB + wc * rawC + wa * rawA) / effort;
     const dur = u.time_days ?? Math.max(0.1, (r.end_day || 0) - (r.start_day || 0));
-    return { ...r, orig_step: r.step, F: newF, dur, hosp_cut: hospCut(r) };
+    return { ...r, orig_step: r.step, F: newF, dur, hosp_cut: hospCut(r), sens: u.sensitivity || null };
   });
 
-  scored.sort((x, y) => (y.F - x.F) || (x.orig_step - y.orig_step));
+  scored.sort((x, y) => (SCEN_STATE.repairHospFirst ? Number(y.hosp_cut) - Number(x.hosp_cut) : 0) || (y.F - x.F) || (x.orig_step - y.orig_step));
   let day = 0;
   scored.forEach((r, idx) => {
     r.step = idx + 1;
@@ -1602,7 +1704,7 @@ function computeWeightedSequence() {
     r.end_day = Number(day.toFixed(1));
     r.rank_delta = r.orig_step - r.step;
   });
-  return { rows: scored, wNorm: { b: wb, c: wc, a: wa } };
+  return { rows: scored, wNorm: atServerWeights ? base : { b: wb, c: wc, a: wa } };
 }
 
 async function loadRepair(force = false) {
@@ -1701,19 +1803,25 @@ function repairCurveSvg(curve) {
     <div class="muted">${tr("Оставаща вреда за", "Remaining harm over")} ${fmt(maxDay)} ${tr("дни", "days")}</div>`;
 }
 
+function repairNoticeHtml() {
+  return `<div class="tab-intro">
+    <b>${tr("Наводнен участък ≠ автоматично затворен път", "Flooded section ≠ automatically closed road")}</b>:
+    ${tr("обхватът е моделиран (RP100), проходимостта е допускане до потвърждение от терен/АПИ. Формулата е P_s = (w1·ΔL_s + w2·ΔA_s + w3·NACH_s) / ресурс.", "extent is modelled (RP100); passability remains an assumption until verified on site or by Road Agency. Formula: P_s = (w1·ΔL_s + w2·ΔA_s + w3·NACH_s) / effort.")}
+  </div>`;
+}
+
 function renderRepairTab() {
   const box = $("#repair");
   if (!box) return;
+  const prevScroll = box.scrollTop;
   if (!REPAIR) {
     box.innerHTML = `
-      <div class="tab-intro">
-        <b>${tr("Регионален модел за приоритет (Габрово, NACH)", "Regional Repair Priority (Gabrovo, NACH)")}</b>:
-        ${tr("Наводнените участъци от модела RP100, подредени по F = (w1·B + w2·C + w3·A) / ресурс.", "Flood-damaged sections from the RP100 scenario, ranked by F = (w1·B + w2·C + w3·A) / effort.")}
-      </div>
+      ${repairNoticeHtml()}
       <div class="card">
         <div class="ops"><button id="repairLoad" class="primary-btn">${repairLoading ? tr("Зареждане…", "Loading…") : tr("Зареди сценарий Габрово (NACH)", "Load Gabrovo scenario (NACH)")}</button></div>
         ${repairError ? `<p class="muted">Error: ${esc(repairError)}</p>` : ""}
       </div>`;
+    box.scrollTop = prevScroll;
     $("#repairLoad")?.addEventListener("click", () => loadRepair(false));
     return;
   }
@@ -1721,17 +1829,19 @@ function renderRepairTab() {
   const t = REPAIR.totals, rows = repairAll ? allWeighted : allWeighted.slice(0, 15);
   const shown = nachLayer && map.hasLayer(nachLayer);
   box.innerHTML = `
+    ${repairNoticeHtml()}
     <div class="card">
       <div class="weight-sliders">
         <b>${tr("Интерактивни тегла (w1, w2, w3):", "Interactive Weights (w1, w2, w3):")}</b>
-        <div class="w-row"><label for="wSliderB">w1 B (${tr("Обходи", "Detour")})</label><input id="wSliderB" type="range" min="0" max="1" step="0.05" value="${WEIGHTS.b}"><span class="w-val">${(wNorm.b * 100).toFixed(0)}%</span></div>
-        <div class="w-row"><label for="wSliderC">w2 C (${tr("Болница", "Hospital")})</label><input id="wSliderC" type="range" min="0" max="1" step="0.05" value="${WEIGHTS.c}"><span class="w-val">${(wNorm.c * 100).toFixed(0)}%</span></div>
-        <div class="w-row"><label for="wSliderA">w3 A (NACH)</label><input id="wSliderA" type="range" min="0" max="1" step="0.05" value="${WEIGHTS.a}"><span class="w-val">${(wNorm.a * 100).toFixed(0)}%</span></div>
+        <div class="w-row"><label for="wSliderB">w1 B (${tr("Обходи", "Detour")})</label><input id="wSliderB" type="range" min="0" max="1" step="0.05" value="${WEIGHTS.b}"><span class="w-val" id="wValB">${(wNorm.b * 100).toFixed(0)}%</span></div>
+        <div class="w-row"><label for="wSliderC">w2 C (${tr("Болница", "Hospital")})</label><input id="wSliderC" type="range" min="0" max="1" step="0.05" value="${WEIGHTS.c}"><span class="w-val" id="wValC">${(wNorm.c * 100).toFixed(0)}%</span></div>
+        <div class="w-row"><label for="wSliderA">w3 A (NACH)</label><input id="wSliderA" type="range" min="0" max="1" step="0.05" value="${WEIGHTS.a}"><span class="w-val" id="wValA">${(wNorm.a * 100).toFixed(0)}%</span></div>
       </div>
       <div class="ops">
         <button id="wResetBtn" class="ghost">${tr("Базови (40/40/20)", "Reset (40/40/20)")}</button>
         <button id="repairReload" class="ghost">${tr("Презареди", "Reload")}</button>
         <label style="display:flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" id="repairNach" ${shown ? "checked" : ""}> ${tr("Топ NACH", "NACH top")}</label>
+        <label style="display:flex;align-items:center;gap:4px;font-size:12px"><input type="checkbox" id="repairHospFirst" ${SCEN_STATE.repairHospFirst ? "checked" : ""}> ${tr("Твърдо ограничение: болници първо", "Hard constraint: hospitals first")}</label>
       </div>
     </div>
     <div class="kpis">
@@ -1751,25 +1861,32 @@ function renderRepairTab() {
         ${rows.map((r) => {
           const deltaStr = r.rank_delta > 0 ? ` <span style="color:${C.ok}">+${r.rank_delta}</span>` : r.rank_delta < 0 ? ` <span style="color:${C.reported}">${r.rank_delta}</span>` : "";
           const hospBadge = r.hosp_cut ? ` <span class="badge-hosp">${tr("Болница", "Hospital")}</span>` : "";
-          return `<tr class="opt-row" data-action="repair" data-id="${esc(r.unit)}" tabindex="0"><td><span class="dot" style="background:${stepColor(r.step)}"></span><b>${r.step}</b>${deltaStr}</td><td>${esc(r.name)}${hospBadge}</td><td class="num">${r.F.toFixed(3)}</td>
+          const sensLine = r.sens ? `<div class="sub-range">P10–90: ${r.sens.rank_p10}–${r.sens.rank_p90}</div>` : "";
+          return `<tr class="opt-row" data-action="repair" data-id="${esc(r.unit)}" tabindex="0"><td><span class="dot" style="background:${stepColor(r.step)}"></span><b>${r.step}</b>${deltaStr}${sensLine}</td><td>${esc(r.name)}${hospBadge}</td><td class="num">${r.F.toFixed(3)}</td>
           <td class="num">${fmt(r.cost_eur)}</td><td class="num">${r.start_day}–${r.end_day}</td></tr>`;
         }).join("")}</table>
     </div>
     <div class="ops" style="margin-top:8px"><button id="repairMore" class="ghost">${repairAll ? tr("Топ 15", "Top 15") : `${tr("Всички", "All")} ${REPAIR.sequence.length}`}</button></div>`;
+  box.scrollTop = prevScroll;
 
-  const onWeightChange = () => {
-    WEIGHTS.b = Number($("#wSliderB")?.value ?? 0.4);
-    WEIGHTS.c = Number($("#wSliderC")?.value ?? 0.4);
-    WEIGHTS.a = Number($("#wSliderA")?.value ?? 0.2);
-    paintRepair(); renderRepairTab();
+  const previewWeights = () => {
+    const b = Number($("#wSliderB")?.value ?? 0.4), c = Number($("#wSliderC")?.value ?? 0.4), a = Number($("#wSliderA")?.value ?? 0.2);
+    const s = (b + c + a) || 1;
+    WEIGHTS = { b, c, a };
+    if ($("#wValB")) $("#wValB").textContent = `${((b / s) * 100).toFixed(0)}%`;
+    if ($("#wValC")) $("#wValC").textContent = `${((c / s) * 100).toFixed(0)}%`;
+    if ($("#wValA")) $("#wValA").textContent = `${((a / s) * 100).toFixed(0)}%`;
   };
-  $("#wSliderB")?.addEventListener("change", onWeightChange);
-  $("#wSliderC")?.addEventListener("change", onWeightChange);
-  $("#wSliderA")?.addEventListener("change", onWeightChange);
+  const onWeightChange = () => { previewWeights(); paintRepair(); renderRepairTab(); };
+  ["#wSliderB", "#wSliderC", "#wSliderA"].forEach((sel) => {
+    $(sel)?.addEventListener("input", previewWeights);
+    $(sel)?.addEventListener("change", onWeightChange);
+  });
   $("#wResetBtn")?.addEventListener("click", () => { WEIGHTS = serverWeights(); paintRepair(); renderRepairTab(); });
   $("#repairReload")?.addEventListener("click", () => loadRepair(true));
   $("#repairMore")?.addEventListener("click", () => { repairAll = !repairAll; renderRepairTab(); });
   $("#repairNach")?.addEventListener("change", (e) => { e.target.checked ? nachLayer.addTo(map) : nachLayer.remove(); });
+  $("#repairHospFirst")?.addEventListener("change", (e) => { SCEN_STATE.repairHospFirst = e.target.checked; paintRepair(); renderRepairTab(); });
 }
 
 syncStaticChrome();
