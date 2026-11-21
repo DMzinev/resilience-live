@@ -1,5 +1,5 @@
-/* Hallmark · civic-cartographic | critique: pure tokens, 4px spacing scale, high-contrast focus & reduced-motion floor */
 :root {
+  color-scheme:dark;
   --bg:#0e151e;
   --panel:#141e2a;
   --surface:#0c131b;
@@ -19,6 +19,13 @@
   --reported:#e5711c;
   --confirmed:#d43333;
   --ok:#27b660;
+  --hospital:#3872c8;
+  --hospital-line:#1d4ed8;
+  --facility:#a855f7;
+  --facility-line:#581c87;
+  --nach:#7c3aed;
+  --track:#06b6d4;
+  --off:#475569;
   --focus:#7eb4ff;
   --pill-ok-bg:#144d2a;
   --pill-ok-fg:#bae8ca;
@@ -29,8 +36,6 @@
   --pill-rep-bg:#732d14;
   --pill-rep-fg:#f8d2a6;
   --pill-norm-bg:#334154;
-  --badge-road-bg:#39125e;
-  --badge-road-fg:#e6d2fa;
   --badge-gal-bg:#104668;
   --badge-gal-fg:#b6e2f8;
   --hover-row:rgba(56,114,200,.14);
@@ -66,7 +71,7 @@ header {
 }
 .brand-sub { color:var(--muted); font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .status { display:flex; gap:8px; align-items:center; flex-shrink:0; }
-.lang-btn { font-weight:700; color:var(--accent-soft); border-color:var(--accent-border); }
+.lang-btn { font-weight:600; color:var(--accent-soft); border-color:var(--accent-border); }
 
 .mobile-view-bar {
   display:none; background:var(--panel); border-bottom:1px solid var(--line);
@@ -195,7 +200,7 @@ details.drawer[open] summary { margin-bottom:8px; padding-bottom:8px; border-bot
 .w-row input[type="range"] { width:125px; accent-color:var(--accent); cursor:pointer; }
 .w-val { width:38px; text-align:right; font-variant-numeric:tabular-nums; color:var(--accent-soft); font-weight:600; }
 
-.pill { padding:4px 8px; border-radius:99px; font-size:12px; font-weight:600; background:var(--line); white-space:nowrap; }
+.pill { padding:4px 8px; border-radius:99px; font-size:12px; font-weight:600; background:var(--line); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .pill.on { background:var(--pill-ok-bg); color:var(--pill-ok-fg); }
 .pill.off { background:var(--pill-bad-bg); color:var(--pill-bad-fg); }
 .st-normal { background:var(--pill-norm-bg); }
@@ -204,13 +209,12 @@ details.drawer[open] summary { margin-bottom:8px; padding-bottom:8px; border-bot
 .st-confirmed { background:var(--pill-bad-bg); color:var(--pill-bad-fg); }
 .st-reopened, .st-cleared { background:var(--pill-ok-bg); color:var(--pill-ok-fg); }
 
-.badge-roadmap { background:var(--badge-road-bg); color:var(--badge-road-fg); padding:4px 8px; border-radius:4px; font-size:10.5px; font-weight:600; margin-left:4px; }
-.badge-hosp { background:var(--pill-bad-bg); color:var(--pill-bad-fg); padding:4px 8px; border-radius:4px; font-size:10.5px; font-weight:600; display:inline-block; }
-.badge-galileo { background:var(--badge-gal-bg); color:var(--badge-gal-fg); padding:4px 8px; border-radius:4px; font-size:10.5px; font-weight:600; }
+.badge-hosp { background:var(--pill-bad-bg); color:var(--pill-bad-fg); padding:4px 8px; border-radius:4px; font-size:11px; font-weight:600; display:inline-block; }
+.badge-galileo { background:var(--badge-gal-bg); color:var(--badge-gal-fg); padding:4px 8px; border-radius:4px; font-size:11px; font-weight:600; }
 
 .kpis { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin-bottom:8px; }
 .kpi { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 12px; min-width:0; color:var(--text); }
-.kpi b { display:block; font-size:19px; line-height:1.2; margin-bottom:4px; overflow-wrap:break-word; }
+.kpi b { display:block; font-size:19px; line-height:1.2; margin-bottom:4px; overflow-wrap:break-word; font-variant-numeric:tabular-nums; }
 .kpi small { color:var(--muted); font-size:11.5px; display:block; line-height:1.3; }
 .kpi.wide { grid-column:span 3; }
 
@@ -251,7 +255,7 @@ button.ghost.op-active {
 .ops button:hover:not(:disabled), button.ghost:hover:not(:disabled) { border-color:var(--accent); }
 .label {
   display:inline-block; font-size:11px; padding:4px 8px; border-radius:4px;
-  background:var(--line); color:var(--muted); margin-left:4px; vertical-align:middle;
+  background:var(--line); color:var(--muted); margin-left:4px; vertical-align:middle; font-variant-numeric:tabular-nums;
 }
 
 .form-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; }
@@ -327,3 +331,4 @@ dialog.modal-card::backdrop { background:var(--scrim); }
   .form-row select, .form-row input { width:100% !important; font-size:14px; padding:8px; }
   aside footer { font-size:11px; padding:8px; }
 }
+.link-btn { background:none; border:0; padding:0; color:var(--accent-soft); text-decoration:underline; font:inherit; cursor:pointer; }

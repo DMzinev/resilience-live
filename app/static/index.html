@@ -6,7 +6,7 @@
 <meta name="description" content="Decision-support console for municipal, national and EU civil protection quantifying indirect flood disruption and hospital access.">
 <title>Resilience Watch: Следващият час, оценка на непреките загуби</title>
 <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css?v=1.9.4-1" integrity="sha256-M3v8pcq9A7OYFbJwD+vis7ft9VkhxZzUn4jssyghIwM=">
-<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="stylesheet" href="/static/style.css?v=14">
 </head>
 <body>
 <header>
@@ -16,34 +16,34 @@
     <span class="brand-sub" id="brandSub">Екип на УНСС / CASSINI Hackathon 12 / Гражданска защита и общини</span>
   </div>
   <div class="status">
-    <span id="live" class="pill off">connecting…</span>
+    <span id="live" class="pill off" role="status" aria-live="polite">свързване…</span>
     <span id="updated" class="muted"></span>
     <button type="button" id="langBtn" class="ghost lang-btn" title="Switch language / Смяна на езика">BG / EN</button>
     <button type="button" id="keyBtn" class="ghost" title="Enable operator tools and audit log / Операторски режим">Operator mode</button>
   </div>
 </header>
 <div class="mobile-view-bar" id="mobileViewBar" aria-label="Mobile layout switcher">
-  <button type="button" data-mview="split" class="active" id="mviewSplit">Разделен екран</button>
-  <button type="button" data-mview="map" id="mviewMap">Само карта</button>
-  <button type="button" data-mview="panel" id="mviewPanel">Само данни</button>
+  <button type="button" data-mview="split" class="active" aria-pressed="true" id="mviewSplit">Разделен екран</button>
+  <button type="button" data-mview="map" aria-pressed="false" id="mviewMap">Само карта</button>
+  <button type="button" data-mview="panel" aria-pressed="false" id="mviewPanel">Само данни</button>
 </div>
 <main id="appMain" data-mview="split">
   <section id="map"></section>
   <aside>
-    <nav aria-label="Console sections">
-      <button type="button" data-tab="situation" class="on" id="tabBtnSituation" title="Непреки загуби, цена на забавянето и сравнение на варианти">Обстановка</button>
-      <button type="button" data-tab="repair" id="tabBtnRepair" title="Приоритет на възстановяване (B + C + NACH) и тегла w1, w2, w3">Приоритет (NACH)</button>
-      <button type="button" data-tab="analyst" id="tabBtnAnalyst" title="Обясним доклад с източници и допускания">Обосновка</button>
-      <button type="button" data-tab="incidents" id="tabBtnIncidents" title="Прекъснати пътища и мостове">Прекъсвания <b id="nInc"></b></button>
-      <button type="button" data-tab="sources" id="tabBtnSources" title="Официални източници от Copernicus, АПИ и Meteoalarm">Източници</button>
-      <button type="button" data-tab="log" class="op-only" id="tabBtnLog" title="Операторски одитен дневник на промените">Дневник</button>
+    <nav aria-label="Console sections" role="tablist">
+      <button type="button" data-tab="situation" role="tab" aria-controls="situation" aria-selected="true" class="on" id="tabBtnSituation" title="Непреки загуби, цена на забавянето и сравнение на варианти">Обстановка</button>
+      <button type="button" data-tab="repair" role="tab" aria-controls="repair" aria-selected="false" id="tabBtnRepair" title="Приоритет на възстановяване (B + C + NACH) и тегла w1, w2, w3">Приоритет (NACH)</button>
+      <button type="button" data-tab="analyst" role="tab" aria-controls="analyst" aria-selected="false" id="tabBtnAnalyst" title="Обясним доклад с източници и допускания">Обосновка</button>
+      <button type="button" data-tab="incidents" role="tab" aria-controls="incidents" aria-selected="false" id="tabBtnIncidents" title="Прекъснати пътища и мостове">Прекъсвания <b id="nInc"></b></button>
+      <button type="button" data-tab="sources" role="tab" aria-controls="sources" aria-selected="false" id="tabBtnSources" title="Официални източници от Copernicus, АПИ и Meteoalarm">Източници</button>
+      <button type="button" data-tab="log" role="tab" aria-controls="log" aria-selected="false" class="op-only" id="tabBtnLog" title="Операторски одитен дневник на промените">Дневник</button>
     </nav>
-    <div id="situation" class="tab on"></div>
-    <div id="repair" class="tab"></div>
-    <div id="analyst" class="tab"></div>
-    <div id="incidents" class="tab"></div>
-    <div id="sources" class="tab"></div>
-    <div id="log" class="tab"></div>
+    <div id="situation" class="tab on" role="tabpanel"></div>
+    <div id="repair" class="tab" role="tabpanel"></div>
+    <div id="analyst" class="tab" role="tabpanel"></div>
+    <div id="incidents" class="tab" role="tabpanel"></div>
+    <div id="sources" class="tab" role="tabpanel"></div>
+    <div id="log" class="tab" role="tabpanel"></div>
     <footer class="muted" id="appFooter">
       Помощен инструмент за възстановяване след наводнение (общини, ГД ПБЗН, АПИ и ЕС). Стойностите са етикетирани като <i>Потвърдено</i>, <i>Моделирано</i> или <i>Предполагаемо</i>.
       © European Union, Copernicus Emergency Management Service; © OpenStreetMap contributors (ODbL). <a href="/docs" target="_blank" rel="noopener">API</a>
@@ -61,7 +61,7 @@
   </p>
   <div class="form-row" style="margin-top:8px">
     <label style="flex:1"><span id="opKeyLabel">Операторски ключ (X-Operator-Key за запис или празно за преглед на дневника):</span>
-      <input id="opKeyInput" type="password" placeholder="X-Operator-Key" style="width:100%;margin-top:4px">
+      <input id="opKeyInput" type="password" autocomplete="current-password" placeholder="X-Operator-Key" style="width:100%;margin-top:4px">
     </label>
   </div>
   <div class="ops" style="margin-top:12px;justify-content:flex-end">
@@ -70,6 +70,6 @@
   </div>
 </dialog>
 <script src="/static/vendor/leaflet/leaflet.js?v=1.9.4" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="></script>
-<script src="/static/app.js?v=13"></script>
+<script src="/static/app.js?v=14"></script>
 </body>
 </html>
