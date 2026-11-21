@@ -713,6 +713,96 @@ def _validate_compare_args(
         raise ValueError("emergency_logistics_eur_per_person_day must be between 0 and 200")
 
 
+def _effective_iso_days(cut_days: float | None, threshold_days: float | None, mult: float) -> float | None:
+    if cut_days is None:
+        return None
+    if threshold_days is not None and mult > 1.0:
+        return cut_days + max(0.0, cut_days - threshold_days) * (mult - 1.0)
+    return cut_days
+
+
+def _rank_compare_options(
+    options: list[dict[str, Any]],
+    bypass_available: bool,
+    tie_tolerance_eur: float = 1.0,
+) -> tuple[str, int | None, str | None, int | None, int | None, str, str, dict[str, int | None], dict[str, int | None]]:
+    eligible_opts = (1, 2, 3) if bypass_available else (1, 2)
+    candidates = [o for o in options if o["option"] in eligible_opts]
+    cand_vals = {
+        o["code"]: o["science_indirect_breakdown"]["comprehensive_indirect_eur"]
+        for o in candidates
+    }
+    if any(v is None for v in cand_vals.values()):
+        label_en = "Insufficient data for cost comparison under these assumptions"
+        label_bg = "Недостатъчни данни за сравнение на разходите при тези допускания"
+        for o in options:
+            o["is_lower_cost"] = False
+            o["difference_from_lowest_eur"] = None
+            if o["option"] == 0:
+                o["verdict_en"], o["verdict_bg"] = "No-action baseline", "База без действие"
+            elif o["option"] == 3 and not bypass_available:
+                o["verdict_en"], o["verdict_bg"] = "Bypass unavailable in extract", "Липсва временен обход в извлечението"
+            else:
+                o["verdict_en"], o["verdict_bg"] = "Insufficient data", "Недостатъчни данни"
+            o["verdict"] = o["verdict_en"]
+        return "insufficient_data", None, None, None, None, label_en, label_bg, cand_vals, {k: None for k in cand_vals}
+
+    sorted_vals = sorted(cand_vals.values())  # type: ignore[type-var]
+    min_val = int(sorted_vals[0])
+    winners = [o for o in candidates if abs(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] - min_val) <= tie_tolerance_eur]
+    diffs_by_code: dict[str, int | None] = {k: int(v - min_val) for k, v in cand_vals.items() if v is not None}
+    runner_diff = int(sorted_vals[1] - min_val) if len(sorted_vals) > 1 else 0
+
+    if len(winners) > 1:
+        label_en = "Tie: equal modelled cost under these assumptions"
+        label_bg = "Равенство: еднакъв моделиран разход при тези допускания"
+        for o in options:
+            o["is_lower_cost"] = False
+            if o["option"] == 0:
+                o["difference_from_lowest_eur"] = None
+                o["verdict_en"], o["verdict_bg"] = "No-action baseline", "База без действие"
+            elif o["option"] == 3 and not bypass_available:
+                o["difference_from_lowest_eur"] = None
+                o["verdict_en"], o["verdict_bg"] = "Bypass unavailable in extract", "Липсва временен обход в извлечението"
+            else:
+                d_low = int(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] - min_val)
+                o["difference_from_lowest_eur"] = d_low
+                if d_low <= tie_tolerance_eur:
+                    o["verdict_en"], o["verdict_bg"] = "Tie under these assumptions", "Равенство при тези допускания"
+                else:
+                    o["verdict_en"] = f"+{d_low:,} EUR vs lowest under these assumptions"
+                    o["verdict_bg"] = f"+{d_low:,} € спрямо най-ниския при тези допускания"
+            o["verdict"] = o["verdict_en"]
+        return "tie", None, None, min_val, runner_diff, label_en, label_bg, cand_vals, diffs_by_code
+
+    winner = winners[0]
+    lower_opt = winner["option"]
+    lower_code = winner["code"]
+    label_en = "Lower modelled cost under these assumptions"
+    label_bg = "По-нисък моделиран разход при тези допускания"
+    for o in options:
+        if o["option"] == 0:
+            o["is_lower_cost"] = False
+            o["difference_from_lowest_eur"] = None
+            o["verdict_en"], o["verdict_bg"] = "No-action baseline", "База без действие"
+        elif o["option"] == 3 and not bypass_available:
+            o["is_lower_cost"] = False
+            o["difference_from_lowest_eur"] = None
+            o["verdict_en"], o["verdict_bg"] = "Bypass unavailable in extract", "Липсва временен обход в извлечението"
+        elif o["option"] == lower_opt:
+            o["is_lower_cost"] = True
+            o["difference_from_lowest_eur"] = 0
+            o["verdict_en"], o["verdict_bg"] = label_en, label_bg
+        else:
+            o["is_lower_cost"] = False
+            d_low = int(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] - min_val)
+            o["difference_from_lowest_eur"] = d_low
+            o["verdict_en"] = f"+{d_low:,} EUR vs lowest ({o['hospital_cut_days']:g}d cut off)"
+            o["verdict_bg"] = f"+{d_low:,} € спрямо най-ниския ({o['hospital_cut_days']:g}д без болница)"
+        o["verdict"] = o["verdict_en"]
+    return "conditional_comparison", lower_opt, lower_code, min_val, runner_diff, label_en, label_bg, cand_vals, diffs_by_code
+
+
 def _dynamic_corridor_inputs(region: str, crossing_a: str, crossing_b: str) -> dict[str, Any]:
     if crossing_a == crossing_b:
         raise ValueError("crossing_a and crossing_b must be distinct crossings.")
@@ -1269,109 +1359,35 @@ def compare_repair_options(
     tie_tolerance_eur = 1.0
     eligible_opts = (1, 2, 3) if bypass_available else (1, 2)
     candidates = [o for o in options if o["option"] in eligible_opts]
-    cand_vals = {
-        o["code"]: o["science_indirect_breakdown"]["comprehensive_indirect_eur"]
-        for o in candidates
-    }
-    if any(v is None for v in cand_vals.values()):
-        comp_status = "insufficient_data"
-        lower_opt = None
-        lower_code = None
-        min_val = None
-        runner_diff = None
-        label_en = "Insufficient data for cost comparison under these assumptions"
-        label_bg = "Недостатъчни данни за сравнение на разходите при тези допускания"
-        diffs_by_code = {k: None for k in cand_vals}
-        for o in options:
-            o["is_lower_cost"] = False
-            o["difference_from_lowest_eur"] = None
-            if o["option"] == 0:
-                o["verdict_en"] = "No-action baseline"
-                o["verdict_bg"] = "База без действие"
-            elif o["option"] == 3 and not bypass_available:
-                o["verdict_en"] = "Bypass unavailable in extract"
-                o["verdict_bg"] = "Липсва временен обход в извлечението"
-            else:
-                o["verdict_en"] = "Insufficient data"
-                o["verdict_bg"] = "Недостатъчни данни"
-            o["verdict"] = o["verdict_en"]
-    else:
-        sorted_vals = sorted(cand_vals.values())
-        min_val = sorted_vals[0]
-        winners = [o for o in candidates if abs(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] - min_val) <= tie_tolerance_eur]
-        diffs_by_code = {k: int(v - min_val) for k, v in cand_vals.items()}
-        runner_diff = int(sorted_vals[1] - min_val) if len(sorted_vals) > 1 else 0
-        if len(winners) > 1:
-            comp_status = "tie"
-            lower_opt = None
-            lower_code = None
-            label_en = "Tie: equal modelled cost under these assumptions"
-            label_bg = "Равенство: еднакъв моделиран разход при тези допускания"
-            for o in options:
-                o["is_lower_cost"] = False
-                if o["option"] == 0:
-                    o["difference_from_lowest_eur"] = None
-                    o["verdict_en"] = "No-action baseline"
-                    o["verdict_bg"] = "База без действие"
-                elif o["option"] == 3 and not bypass_available:
-                    o["difference_from_lowest_eur"] = None
-                    o["verdict_en"] = "Bypass unavailable in extract"
-                    o["verdict_bg"] = "Липсва временен обход в извлечението"
-                else:
-                    d_low = int(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] - min_val)
-                    o["difference_from_lowest_eur"] = d_low
-                    if d_low <= tie_tolerance_eur:
-                        o["verdict_en"] = "Tie under these assumptions"
-                        o["verdict_bg"] = "Равенство при тези допускания"
-                    else:
-                        o["verdict_en"] = f"+{d_low:,} EUR vs lowest under these assumptions"
-                        o["verdict_bg"] = f"+{d_low:,} € спрямо най-ниския при тези допускания"
-                o["verdict"] = o["verdict_en"]
-        else:
-            winner = winners[0]
-            comp_status = "conditional_comparison"
-            lower_opt = winner["option"]
-            lower_code = winner["code"]
-            label_en = "Lower modelled cost under these assumptions"
-            label_bg = "По-нисък моделиран разход при тези допускания"
-            for o in options:
-                if o["option"] == 0:
-                    o["is_lower_cost"] = False
-                    o["difference_from_lowest_eur"] = None
-                    o["verdict_en"] = "No-action baseline"
-                    o["verdict_bg"] = "База без действие"
-                elif o["option"] == 3 and not bypass_available:
-                    o["is_lower_cost"] = False
-                    o["difference_from_lowest_eur"] = None
-                    o["verdict_en"] = "Bypass unavailable in extract"
-                    o["verdict_bg"] = "Липсва временен обход в извлечението"
-                elif o["option"] == lower_opt:
-                    o["is_lower_cost"] = True
-                    o["difference_from_lowest_eur"] = 0
-                    o["verdict_en"] = label_en
-                    o["verdict_bg"] = label_bg
-                else:
-                    o["is_lower_cost"] = False
-                    d_low = int(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] - min_val)
-                    o["difference_from_lowest_eur"] = d_low
-                    o["verdict_en"] = f"+{d_low:,} EUR vs lowest ({o['hospital_cut_days']:g}d cut off)"
-                    o["verdict_bg"] = f"+{d_low:,} € спрямо най-ниския ({o['hospital_cut_days']:g}д без болница)"
-                o["verdict"] = o["verdict_en"]
+    (
+        comp_status,
+        lower_opt,
+        lower_code,
+        min_val,
+        runner_diff,
+        label_en,
+        label_bg,
+        cand_vals,
+        diffs_by_code,
+    ) = _rank_compare_options(options, bypass_available, tie_tolerance_eur)
 
-    # Analytical break-even isolation rate: Opt 1 vs Opt 3 (preserved) + winner vs best alternative
+    # Analytical break-even isolation rate: Opt 1 vs Opt 3 + winner vs runner-up (accounting for stock depletion)
+    def _non_iso(sb: dict[str, Any]) -> int:
+        return int(sb["comprehensive_indirect_eur"] - sb["isolation_cost_eur_assumed"] - (sb.get("stock_depletion_surcharge_eur") or 0))
+
     switching_iso = None
+    eff_1 = _effective_iso_days(horizon_days, stock_depletion_threshold_days, stock_depletion_multiplier)
+    eff_3 = _effective_iso_days(bypass_days_b, stock_depletion_threshold_days, stock_depletion_multiplier)
     if (
         bypass_available
         and not missing_fields
         and scaled_pop_b is not None
         and scaled_pop_b > 0
-        and horizon_days is not None
-        and bypass_days_b is not None
-        and (horizon_days - bypass_days_b) > 0
+        and eff_1 is not None
+        and eff_3 is not None
+        and (eff_1 - eff_3) > 0
     ):
-        non_iso_1 = o1["sb"]["comprehensive_indirect_eur"] - o1["sb"]["isolation_cost_eur_assumed"]
-        non_iso_3 = o3["sb"]["comprehensive_indirect_eur"] - o3["sb"]["isolation_cost_eur_assumed"]
-        sw = (non_iso_3 - non_iso_1) / ((horizon_days - bypass_days_b) * scaled_pop_b)
+        sw = (_non_iso(o3["sb"]) - _non_iso(o1["sb"])) / ((eff_1 - eff_3) * scaled_pop_b)
         if sw >= 0:
             switching_iso = round(sw, 2)
 
@@ -1380,13 +1396,12 @@ def compare_repair_options(
         ranked_cands = sorted(candidates, key=lambda x: x["science_indirect_breakdown"]["comprehensive_indirect_eur"])
         w_opt = ranked_cands[0]
         r_opt = ranked_cands[1] if len(ranked_cands) > 1 else None
-        if r_opt is not None and w_opt["hospital_cut_days"] is not None and r_opt["hospital_cut_days"] is not None:
-            d_cut = r_opt["hospital_cut_days"] - w_opt["hospital_cut_days"]
+        if r_opt is not None:
+            eff_w = _effective_iso_days(w_opt["hospital_cut_days"], stock_depletion_threshold_days, stock_depletion_multiplier)
+            eff_r = _effective_iso_days(r_opt["hospital_cut_days"], stock_depletion_threshold_days, stock_depletion_multiplier)
             sw_rate = None
-            if abs(d_cut) > 1e-9:
-                non_w = w_opt["science_indirect_breakdown"]["comprehensive_indirect_eur"] - w_opt["science_indirect_breakdown"]["isolation_cost_eur_assumed"]
-                non_r = r_opt["science_indirect_breakdown"]["comprehensive_indirect_eur"] - r_opt["science_indirect_breakdown"]["isolation_cost_eur_assumed"]
-                val = (non_w - non_r) / (d_cut * scaled_pop_b)
+            if eff_w is not None and eff_r is not None and abs(eff_r - eff_w) > 1e-9:
+                val = (_non_iso(w_opt["science_indirect_breakdown"]) - _non_iso(r_opt["science_indirect_breakdown"])) / ((eff_r - eff_w) * scaled_pop_b)
                 if val >= 0:
                     sw_rate = round(val, 2)
             switching_vs_winner = {

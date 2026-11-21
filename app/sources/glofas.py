@@ -17,13 +17,26 @@ MAX_STALE_S = 36 * 3600
 URL = "https://flood-api.open-meteo.com/v1/flood"
 
 
+async def _get_json_paced(http, url, params):
+    """Fetch JSON from Open-Meteo with single retry on HTTP 429 and gentle spacing."""
+    try:
+        data = await feeds.get_json(http, url, params=params)
+    except feeds.FeedError as exc:
+        if "429" not in str(exc):
+            raise
+        await asyncio.sleep(1.0)
+        data = await feeds.get_json(http, url, params=params)
+    await asyncio.sleep(0.15)
+    return data
+
+
 async def _limits(http, lat, lon, now, ctx):
     key = f"glofas:{lat},{lon}:p{config.GLOFAS_PERCENTILE:g}"
     hit = await ctx.kv_get(key)
     if hit and time.time() - hit["at"] < 30 * 86400:
         return hit
     today = now.date()
-    past = await feeds.get_json(http, URL, params={"latitude": lat, "longitude": lon, "daily": "river_discharge",
+    past = await _get_json_paced(http, URL, params={"latitude": lat, "longitude": lon, "daily": "river_discharge",
                                                    "start_date": (today - timedelta(days=5 * 365)).isoformat(),
                                                    "end_date": today.isoformat()})
     record = [v for v in (past.get("daily") or {}).get("river_discharge") or [] if isinstance(v, (int, float))]
@@ -38,7 +51,7 @@ async def poll(http, net, now, ctx):
     cells = {}
     for cid, c in net.crossings.items():
         cells.setdefault((round(c["lat"], 1), round(c["lon"], 1)), []).append(cid)
-    gate = asyncio.Semaphore(2)  # Open-Meteo returns HTTP 429 with more parallel requests
+    gate = asyncio.Semaphore(1)  # serialize calls so Open-Meteo does not return HTTP 429
 
     async def check(cell, ids):
         lat, lon = cell
@@ -46,7 +59,7 @@ async def poll(http, net, now, ctx):
             limits = await _limits(http, lat, lon, now, ctx)
             if not limits["river"]:
                 return None
-            daily = (await feeds.get_json(http, URL, params={"latitude": lat, "longitude": lon,
+            daily = (await _get_json_paced(http, URL, params={"latitude": lat, "longitude": lon,
                                                              "daily": "river_discharge", "forecast_days": 10})).get("daily") or {}
         days = [(t, v) for t, v in zip(daily.get("time") or [], daily.get("river_discharge") or []) if isinstance(v, (int, float))]
         if not days:

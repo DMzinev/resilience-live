@@ -96,3 +96,45 @@ def test_footprint_and_cap_endpoints_are_rate_limited(client):
     assert client.get("/v1/hazards/EMSR738/footprint", params={"region": "emsr738"}).status_code == 429
     assert client.get("/v1/galileo/cap/X045").status_code == 429
     assert client.post("/v1/scenario", json={"crossings": ["X045"]}).status_code == 429
+
+
+def test_datex_falls_back_two_days(monkeypatch):
+    from app import http as feeds
+    from app.sources import datex
+
+    net = network.load()
+    now = datetime(2026, 11, 21, 12, tzinfo=timezone.utc)
+    seen = []
+    sample = "<d2LogicalModel xmlns='http://datex2.eu/schema/2/2_0'></d2LogicalModel>"
+
+    async def fake_get(_http, url, **_kw):
+        seen.append(url)
+        if "20261119_" in url:
+            return sample
+        raise feeds.FeedError("HTTP 404")
+
+    monkeypatch.setattr(datex.feeds, "get", fake_get)
+    sigs, raws, errs = asyncio.run(datex.poll(None, net, now, None))
+    assert errs == [] and len(raws) == len(datex.CATEGORIES)
+    assert any("20261119_roadworks_r01.xml" in u for u in seen)
+
+
+def test_glofas_retries_on_429(monkeypatch):
+    from app import http as feeds
+    from app.sources import glofas
+
+    calls = {"n": 0}
+
+    async def fake_get_json(_http, _url, params=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise feeds.FeedError("HTTP 429 Too Many Requests")
+        return {"daily": {"time": [], "river_discharge": []}}
+
+    async def fast_sleep(_s):
+        return None
+
+    monkeypatch.setattr(glofas.feeds, "get_json", fake_get_json)
+    monkeypatch.setattr(glofas.asyncio, "sleep", fast_sleep)
+    res = asyncio.run(glofas._get_json_paced(None, glofas.URL, {}))
+    assert calls["n"] == 2 and "daily" in res

@@ -118,3 +118,17 @@ def test_compare_timeline_uncertainty_transport_and_stock_depletion():
     assert missing["options"][1]["timeline"] == []
     assert missing["options"][1]["science_indirect_breakdown"]["uncertainty_range_eur"] is None
     assert missing["options"][1]["transport_only_eur"] is None
+
+
+def test_switching_isolation_rate_accounts_for_stock_depletion():
+    dep = costs.compare_repair_options(stock_depletion_threshold_days=3.0, stock_depletion_multiplier=2.0)
+    sw = dep["comparison"]["switching_isolation_eur_per_person_day_opt1_vs_opt3"]
+    assert sw is not None and 0 < sw < 10.0
+    at_sw = costs.compare_repair_options(
+        daily_isolation_eur_per_person=sw,
+        stock_depletion_threshold_days=3.0,
+        stock_depletion_multiplier=2.0,
+    )
+    o1 = at_sw["options"][1]["science_indirect_breakdown"]["comprehensive_indirect_eur"]
+    o3 = at_sw["options"][3]["science_indirect_breakdown"]["comprehensive_indirect_eur"]
+    assert abs(o1 - o3) <= 500

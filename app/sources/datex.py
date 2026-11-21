@@ -107,7 +107,7 @@ async def poll(http, net, now, ctx):
     signals, raws, errors = [], [], []
     local = now.astimezone(SOFIA)
     for category in CATEGORIES:
-        for back in (0, 1):
+        for back in (0, 1, 2):
             url = URL.format(day=(local - timedelta(days=back)).strftime("%Y%m%d"), cat=category)
             try:
                 text = await feeds.get(http, url, conditional=True)
@@ -118,7 +118,7 @@ async def poll(http, net, now, ctx):
                 if text is None:
                     continue
             except feeds.FeedError as e:
-                if back:
+                if back == 2:
                     errors.append(f"{category}: {e}")
                 continue
             try:
