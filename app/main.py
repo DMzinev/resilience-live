@@ -17,11 +17,11 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response, Streami
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import assumptions, config, costs, galileo, network
+from . import assumptions, config, costs, galileo, http as feeds, network, voi
 from .agent import analyst, tools as agent_tools
 from .engine import Engine
 from .hazard_adapters import flood as flood_adapter
-from .sources import SLUG
+from .sources import SLUG, flood_extent
 from .store import Store, _clean_url
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -406,6 +406,43 @@ class RepairComparisonRequest(BaseModel):
     bypass_setup_eur: float = Field(0.0, ge=0, le=50_000_000)
 
 
+class FloodUploadRequest(BaseModel):
+    geojson: dict
+    region: str = "burgas_south"
+    event_id: str = Field("uploaded-flood", min_length=1, max_length=80)
+    hours: float = Field(24.0, gt=0, le=720)
+    buffer_m: Optional[float] = Field(None, ge=0, le=5000)
+    journeys: Optional[float] = Field(None, ge=0, le=200000)
+    occupancy: Optional[float] = Field(None, ge=1, le=5)
+    traffic_mode: str = "user"
+    seasonal_multiplier: float = Field(1.0, ge=1.0, le=5.0)
+    value_of_time: Optional[float] = Field(None, ge=0, le=200)
+
+
+class VoiRankRequest(BaseModel):
+    region: str = "burgas_south"
+    crossing_ids: Optional[list[str]] = Field(None, max_length=20)
+    statuses: Optional[dict[str, str]] = None
+    failure_probs: Optional[dict[str, float]] = None
+    hours: float = Field(24.0, gt=0, le=720)
+    daily_isolation_eur_per_person: float = Field(assumptions.DEFAULT_DAILY_ISOLATION_COST_EUR, ge=0, le=5000)
+    value_of_time_eur: float = Field(assumptions.DEFAULT_VALUE_OF_TIME_EUR, ge=0, le=500)
+    hospitals_first: bool = True
+    top_n: int = Field(10, ge=1, le=20)
+
+
+def _validate_geojson_limits(geojson: dict) -> list:
+    if geojson.get("type") not in ("FeatureCollection", "Feature", "Polygon", "MultiPolygon"):
+        raise ValueError("GeoJSON type must be FeatureCollection, Feature, Polygon, or MultiPolygon.")
+    try:
+        rings = flood_extent.extract_polygon_rings(geojson)
+    except feeds.FeedError as err:
+        raise ValueError(str(err)) from err
+    if not rings:
+        raise ValueError("GeoJSON contains no valid Polygon or MultiPolygon coordinates.")
+    return rings
+
+
 def _build_map_overlay(base_net: network.Network, net: network.Network, region: str, fp, res: dict,
                        crossings: list[str] | None) -> dict:
     closed_edge_shapes = []
@@ -470,6 +507,7 @@ def _build_map_overlay(base_net: network.Network, net: network.Network, region: 
 
     return {
         "burnt_geojson": fp.geometry if fp.hazard == "fire" else None,
+        "flood_geojson": fp.geometry if fp.hazard == "flood" and fp.geometry else None,
         "closed_edges": closed_edge_shapes,
         "closed_crossings": closed_crossings,
         "closed_facilities": closed_facilities,
@@ -562,6 +600,72 @@ async def get_assumptions():
 async def get_hazards(request: Request, status: Optional[str] = None):
     """List live incidents and bundled multi-hazard replay footprints."""
     return agent_tools.list_hazards(engine=_engine(request), net=request.app.state.net, status=status)
+
+
+@app.post("/v1/hazards/upload")
+async def post_hazards_upload(request: Request, body: FloodUploadRequest):
+    """Intersect an uploaded Copernicus/CEMS flood GeoJSON polygon with a road extract and evaluate C1-C6."""
+    _check_compute_rate_limit(request)
+    try:
+        _validate_geojson_limits(body.geojson)
+        base_net = request.app.state.net
+        net = base_net if body.region == "burgas_south" else await asyncio.to_thread(network.load_region, body.region)
+
+        def _run_upload():
+            fp = flood_adapter.from_geojson(
+                net,
+                body.geojson,
+                event_id=body.event_id,
+                source="Uploaded GeoJSON (Copernicus / Operator)",
+                buffer_m=body.buffer_m,
+                duration_hours=body.hours,
+                duration_source="user_supplied",
+            )
+            res = costs.evaluate(
+                net,
+                fp,
+                hours=body.hours,
+                journeys=body.journeys,
+                occupancy=body.occupancy,
+                traffic_mode=body.traffic_mode,
+                seasonal_multiplier=body.seasonal_multiplier,
+                value_of_time=body.value_of_time,
+            )
+            res["map_overlay"] = _build_map_overlay(
+                base_net, net, body.region, fp, res, fp.affected_crossings or None
+            )
+            return res
+
+        return await asyncio.to_thread(_run_upload)
+    except ValueError as err:
+        raise HTTPException(422, str(err))
+
+
+@app.post("/v1/voi/rank")
+async def post_voi_rank(request: Request, body: VoiRankRequest):
+    """Rank up to 20 crossings by Expected Value of Perfect Information (field inspection priority)."""
+    _check_compute_rate_limit(request)
+    try:
+        eng = _engine(request)
+        base_net = request.app.state.net
+        net = base_net if body.region == "burgas_south" else await asyncio.to_thread(network.load_region, body.region)
+        statuses = {cid: item["status"] for cid, item in eng.open.items()} if body.region == "burgas_south" else {}
+        if body.statuses:
+            statuses.update(body.statuses)
+        return await asyncio.to_thread(
+            voi.rank_crossings,
+            net,
+            crossing_ids=body.crossing_ids,
+            statuses=statuses,
+            failure_probs=body.failure_probs,
+            hours=body.hours,
+            daily_isolation_eur_per_person=body.daily_isolation_eur_per_person,
+            value_of_time_eur=body.value_of_time_eur,
+            hospitals_first=body.hospitals_first,
+            top_n=body.top_n,
+        )
+    except ValueError as err:
+        raise HTTPException(422, str(err))
 
 
 @app.get("/v1/hazards/{event_id}/footprint")

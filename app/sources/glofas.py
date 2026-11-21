@@ -47,33 +47,107 @@ async def _limits(http, lat, lon, now, ctx):
     return value
 
 
+async def _batch_get(http, coords, extra_params, batch_size=8):
+    """Fetch Open-Meteo Flood API for batches of (lat, lon) pairs, normalizing single-dict vs list replies."""
+    out = {}
+    for idx in range(0, len(coords), batch_size):
+        chunk = coords[idx : idx + batch_size]
+        params = {
+            "latitude": ",".join(str(lat) for lat, _ in chunk),
+            "longitude": ",".join(str(lon) for _, lon in chunk),
+            "daily": "river_discharge",
+            **extra_params,
+        }
+        try:
+            data = await _get_json_paced(http, URL, params=params)
+        except Exception as exc:
+            for c in chunk:
+                out[c] = exc
+            continue
+        items = data if isinstance(data, list) else [data]
+        for i, c in enumerate(chunk):
+            out[c] = items[i] if i < len(items) else feeds.FeedError("incomplete batch response")
+    return out
+
+
 async def poll(http, net, now, ctx):
     cells = {}
     for cid, c in net.crossings.items():
         cells.setdefault((round(c["lat"], 1), round(c["lon"], 1)), []).append(cid)
-    gate = asyncio.Semaphore(1)  # serialize calls so Open-Meteo does not return HTTP 429
+    if not cells:
+        return [], [], []
 
-    async def check(cell, ids):
+    now_ts = time.time()
+    today = now.date()
+    limits_by_cell = {}
+    missing = []
+    for cell in cells:
         lat, lon = cell
-        async with gate:
-            limits = await _limits(http, lat, lon, now, ctx)
-            if not limits["river"]:
-                return None
-            daily = (await _get_json_paced(http, URL, params={"latitude": lat, "longitude": lon,
-                                                             "daily": "river_discharge", "forecast_days": 10})).get("daily") or {}
-        days = [(t, v) for t, v in zip(daily.get("time") or [], daily.get("river_discharge") or []) if isinstance(v, (int, float))]
-        if not days:
-            return None
-        day, peak = max(days, key=lambda d: d[1])
-        level = "extreme" if peak > limits["max"] else "high" if peak > limits["p"] else None
-        if level:
-            return {"id": f"glofas-{lat}-{lon}-{day}", "source": NAME, "kind": "exposure", "confidence": "modelled",
-                    "crossings": ids, "observed_at": iso(now), "valid_from": None, "valid_until": None, "ref": URL,
-                    "note": f"GloFAS {level} river discharge forecast for {day} ({peak:.1f} m³/s, cell p"
-                            f"{config.GLOFAS_PERCENTILE:g} {limits['p']:.1f}) in the nearest ~5 km river cell."}
+        key = f"glofas:{lat},{lon}:p{config.GLOFAS_PERCENTILE:g}"
+        hit = await ctx.kv_get(key)
+        if hit and now_ts - hit["at"] < 30 * 86400:
+            limits_by_cell[cell] = hit
+        else:
+            missing.append(cell)
 
-    results = await asyncio.gather(*(check(k, v) for k, v in cells.items()), return_exceptions=True)
-    errors = [f"{type(r).__name__}: {r}" for r in results if isinstance(r, Exception)]
-    if errors and len(errors) == len(results):
+    errors = []
+    if missing:
+        past_map = await _batch_get(
+            http,
+            missing,
+            {"start_date": (today - timedelta(days=5 * 365)).isoformat(), "end_date": today.isoformat()},
+        )
+        for cell in missing:
+            lat, lon = cell
+            res = past_map.get(cell)
+            if isinstance(res, Exception):
+                errors.append(f"{type(res).__name__}: {res}")
+                continue
+            record = [v for v in (res.get("daily") or {}).get("river_discharge") or [] if isinstance(v, (int, float))]
+            value = {"at": now_ts, "river": len(record) >= 365}
+            if value["river"]:
+                value |= {"p": percentile(record, config.GLOFAS_PERCENTILE), "max": max(record)}
+            await ctx.kv_set(f"glofas:{lat},{lon}:p{config.GLOFAS_PERCENTILE:g}", value)
+            limits_by_cell[cell] = value
+
+    river_cells = [c for c, lim in limits_by_cell.items() if lim.get("river")]
+    signals = []
+    if river_cells:
+        fc_map = await _batch_get(http, river_cells, {"forecast_days": 10})
+        for cell in river_cells:
+            lat, lon = cell
+            res = fc_map.get(cell)
+            if isinstance(res, Exception):
+                errors.append(f"{type(res).__name__}: {res}")
+                continue
+            daily = res.get("daily") or {}
+            days = [
+                (t, v)
+                for t, v in zip(daily.get("time") or [], daily.get("river_discharge") or [])
+                if isinstance(v, (int, float))
+            ]
+            if not days:
+                continue
+            day, peak = max(days, key=lambda d: d[1])
+            limits = limits_by_cell[cell]
+            level = "extreme" if peak > limits["max"] else "high" if peak > limits["p"] else None
+            if level:
+                signals.append({
+                    "id": f"glofas-{lat}-{lon}-{day}",
+                    "source": NAME,
+                    "kind": "exposure",
+                    "confidence": "modelled",
+                    "crossings": cells[cell],
+                    "observed_at": iso(now),
+                    "valid_from": None,
+                    "valid_until": None,
+                    "ref": URL,
+                    "note": (
+                        f"GloFAS {level} river discharge forecast for {day} ({peak:.1f} m³/s, cell p"
+                        f"{config.GLOFAS_PERCENTILE:g} {limits['p']:.1f}) in the nearest ~5 km river cell."
+                    ),
+                })
+
+    if errors and len(errors) >= len(cells):
         raise feeds.FeedError(errors[0])
-    return [r for r in results if isinstance(r, dict)], [], errors
+    return signals, [], errors

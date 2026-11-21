@@ -20,8 +20,11 @@ class NotConfigured(Exception):
     pass
 
 
-def signals_from(geojson, net, source, ref, now):
-    features = geojson.get("features") if isinstance(geojson, dict) and "features" in geojson else [geojson]
+def extract_polygon_rings(geojson):
+    """Validate GeoJSON size against MAX_GEOJSON_FEATURES/VERTICES and extract outer polygon rings."""
+    if not isinstance(geojson, dict):
+        raise feeds.FeedError("GeoJSON payload must be a JSON object.")
+    features = geojson.get("features") if "features" in geojson else [geojson]
     features = features or []
     max_features = max(1, int(getattr(config, "MAX_GEOJSON_FEATURES", 5000)))
     max_vertices = max(3, int(getattr(config, "MAX_GEOJSON_VERTICES", 200000)))
@@ -43,6 +46,11 @@ def signals_from(geojson, net, source, ref, now):
                 if vertex_count > max_vertices:
                     raise feeds.FeedError(f"GeoJSON exceeds max {max_vertices} vertices")
                 rings.append([(y, x) for x, y, *_ in poly[0]])
+    return rings
+
+
+def signals_from(geojson, net, source, ref, now):
+    rings = extract_polygon_rings(geojson)
     hit = []
     for cid, c in net.crossings.items():
         near = [r for r in rings if inside(c["lat"], c["lon"], r)

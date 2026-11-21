@@ -4,6 +4,7 @@ One file per day and category, regenerated about every 10-15 minutes during the 
 Record locations are points; the hazard is only in Bulgarian free text, so a wording gate (HAZARD_WORDS)
 separates damage from planned works. Matching follows README rules M1/M2.
 """
+import asyncio
 import re
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
@@ -104,29 +105,59 @@ def records(text, category, net, now, ref):
 
 
 async def poll(http, net, now, ctx):
-    signals, raws, errors = [], [], []
     local = now.astimezone(SOFIA)
-    for category in CATEGORIES:
-        for back in (0, 1, 2):
-            url = URL.format(day=(local - timedelta(days=back)).strftime("%Y%m%d"), cat=category)
-            try:
-                text = await feeds.get(http, url, conditional=True)
-                _last_text[category] = (url, text)
-                raws.append((url, text))
-            except feeds.NotModified:
-                url, text = _last_text.get(category, (url, None))
-                if text is None:
+    gate = asyncio.Semaphore(3)
+
+    async def _poll_category(category):
+        cat_signals, cat_raws, cat_errors = [], [], []
+        fatal = False
+        async with gate:
+            last_err = None
+            fetched = False
+            for back in (0, 1, 2):
+                url = URL.format(day=(local - timedelta(days=back)).strftime("%Y%m%d"), cat=category)
+                try:
+                    text = await feeds.get(http, url, conditional=True, attempts=2)
+                    _last_text[category] = (url, text)
+                    cat_raws.append((url, text))
+                except feeds.NotModified:
+                    url, text = _last_text.get(category, (url, None))
+                    if text is None:
+                        continue
+                except feeds.FeedError as e:
+                    last_err = e
                     continue
-            except feeds.FeedError as e:
-                if back == 2:
-                    errors.append(f"{category}: {e}")
-                continue
-            try:
-                signals += records(text, category, net, now, url)
-            except ET.ParseError as e:
-                errors.append(f"{category}: invalid XML ({e})")
-            break
-    if errors and len(errors) == len(CATEGORIES):
+                try:
+                    cat_signals += records(text, category, net, now, url)
+                except ET.ParseError as e:
+                    cat_errors.append(f"{category}: invalid XML ({e})")
+                fetched = True
+                break
+            if not fetched and last_err is not None:
+                cached = _last_text.get(category)
+                if cached and cached[1]:
+                    c_url, c_text = cached
+                    try:
+                        cat_signals += records(c_text, category, net, now, c_url)
+                        cat_errors.append(f"{category}: cached fallback ({last_err})")
+                    except ET.ParseError as e:
+                        cat_errors.append(f"{category}: {last_err}; cached invalid XML ({e})")
+                        fatal = True
+                else:
+                    cat_errors.append(f"{category}: {last_err}")
+                    fatal = True
+        return cat_signals, cat_raws, cat_errors, fatal
+
+    per_cat = await asyncio.gather(*(_poll_category(c) for c in CATEGORIES))
+    signals, raws, errors = [], [], []
+    fatal_count = 0
+    for cat_signals, cat_raws, cat_errors, fatal in per_cat:
+        signals += cat_signals
+        raws += cat_raws
+        errors += cat_errors
+        if fatal:
+            fatal_count += 1
+    if errors and fatal_count == len(CATEGORIES):
         raise feeds.FeedError("; ".join(errors[:3]))
     best = {}
     for s in signals:  # the same record is often published in several categories: keep its strongest reading
