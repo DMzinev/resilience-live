@@ -29,7 +29,7 @@ CAP_XML_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
     <event>{event}</event>
     <urgency>Immediate</urgency>
     <severity>{severity}</severity>
-    <certainty>Observed</certainty>
+    <certainty>Possible</certainty>
     <expires>{expires}</expires>
     <headline>{headline}</headline>
     <description>{description}</description>
@@ -53,13 +53,13 @@ def mock_cap_alert(
     sent_at: datetime | None = None,
     radius_km: float = 5.0,
 ) -> dict[str, Any]:
-    """Build a mock CAP 1.2 alert (JSON + XML) for a confirmed incident."""
+    """Build a mock CAP 1.2 alert (JSON + XML) for a what-if closure: modelled impact, not an observed event."""
     t = sent_at or datetime.now(timezone.utc)
     expires = t + timedelta(hours=12)
     severity = "Severe" if people_isolated > 0 else "Moderate"
-    headline = f"Confirmed {hazard} disruption at {crossing_name}"
+    headline = f"Modelled {hazard} disruption scenario at {crossing_name}"
     description = (
-        f"Confirmed disruption at {crossing_name} ({incident_id}). "
+        f"What-if closure of {crossing_name} ({incident_id}). "
         f"Modelled impact: {people_isolated} residents cut off from life-critical care; "
         f"{people_losing_access} losing 30-min access. "
         f"Mock Galileo EWSS CAP prototype — verify via official civil-protection channels."

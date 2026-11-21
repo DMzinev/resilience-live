@@ -279,12 +279,12 @@ def test_opportunity_cost_and_delay_comparison(client):
     opts = {o["option"]: o for o in data["options"]}
     assert opts[1]["total_indirect_eur"] == 937200
     assert opts[2]["total_indirect_eur"] == 1246050
-    assert opts[3]["total_indirect_eur"] == 567650
+    assert opts[3]["total_indirect_eur"] == 584913
     assert data["cost_of_delay"]["road_a_24h"]["eur_per_day"] == 88750
     assert data["cost_of_delay"]["road_b_bypass_24h"]["eur_per_day"] == 17263
     assert "move_symbol" not in opts[3]
     assert "brilliance_summary" not in data
-    assert opts[3]["science_indirect_breakdown"]["comprehensive_indirect_eur"] == 926692
+    assert opts[3]["science_indirect_breakdown"]["comprehensive_indirect_eur"] == 946886
     assert data["astar_routing"]["algorithm"] == "A*"
     assert data["astar_routing"]["road_a_extra_km"] == 106.3
 

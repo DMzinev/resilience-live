@@ -92,7 +92,10 @@ class Engine:
                 self.health[name] |= {k: v for k, v in health.items() if k in self.health[name]}
         self.actions = await self.store.load_actions()
         for item in await self.store.load_incidents():
-            item["name"] = self.net.crossings.get(item["crossing"], {}).get("name", item["crossing"])
+            if item["crossing"] not in self.net.crossings:  # stored before the extract was rebuilt
+                log.warning("skipping stored incident %s: crossing %s not in the network", item["id"], item["crossing"])
+                continue
+            item["name"] = self.net.crossings[item["crossing"]]["name"]
             (self.closed.append(item) if item.get("closed_at") else self.open.__setitem__(item["crossing"], item))
         self.events.extend(reversed(await self.store.load_events(100)))
         await self.recompute("restore")
@@ -129,7 +132,10 @@ class Engine:
     async def _loop(self, module, client, delay):
         await asyncio.sleep(delay)
         while True:
-            await self.poll(module, client)
+            try:
+                await self.poll(module, client)
+            except Exception:  # keep polling; one bad recompute must not stop this source for good
+                log.exception("%s poll loop error", module.NAME)
             failures = self.health[module.NAME]["failures"]
             wait = module.INTERVAL_S * (2 ** min(failures, 3)) if failures else module.INTERVAL_S
             if self.health[module.NAME]["status"] == "not_configured":
@@ -139,9 +145,12 @@ class Engine:
     async def _ticker(self):
         while True:
             await asyncio.sleep(60)
-            if not self.store.ok:
-                await self.store.reconnect(min_interval_s=60.0)
-            await self.recompute("tick")
+            try:
+                if not self.store.ok:
+                    await self.store.reconnect(min_interval_s=60.0)
+                await self.recompute("tick")
+            except Exception:
+                log.exception("ticker error")
 
     async def _keepalive(self, client):
         url = config.PUBLIC_URL.rstrip("/") + "/v1/health"
@@ -283,10 +292,10 @@ class Engine:
     def _failed_at(ev, rule, t):
         floor = t - timedelta(days=30)
         if rule.startswith("F1"):
-            times = [_t(e.get("valid_from")) or _t(e["observed_at"]) for e in ev if e["kind"] == "closure"]
-            value = min(x for x in times if x)
+            times = [_t(e.get("valid_from")) or _t(e.get("observed_at")) for e in ev if e["kind"] == "closure"]
+            value = min((x for x in times if x), default=t)
         else:  # F2: confirmed when the second independent source arrived
-            value = max(_t(e["observed_at"]) for e in ev)
+            value = max((x for x in (_t(e.get("observed_at")) for e in ev) if x), default=t)
         return min(max(value, floor), t)
 
     async def _event(self, t, item, old, new, rule, by):

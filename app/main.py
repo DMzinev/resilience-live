@@ -94,9 +94,7 @@ def _engine(request) -> Engine:
     return request.app.state.engine
 
 
-def _client_ip(request: Optional[Request]) -> str:
-    if request is None:
-        return "unknown"
+def _client_ip(request: Request) -> str:
     peer = request.client.host if request.client else "unknown"
     xff = request.headers.get("x-forwarded-for", "")
     if xff and config.is_trusted_proxy(peer):
@@ -114,12 +112,8 @@ def _prune_window(q: deque, now_t: float, window_s: float = _AUTH_WINDOW_S) -> N
         q.popleft()
 
 
-def _check_compute_rate_limit(request: Optional[Request]) -> None:
-    if request is None:
-        return
-    reqs = getattr(request.app.state, "compute_requests", None)
-    if reqs is None:
-        return
+def _check_compute_rate_limit(request: Request) -> None:
+    reqs = request.app.state.compute_requests
     ip = _client_ip(request)
     now_t = time.monotonic()
     q = reqs.setdefault(ip, deque())
@@ -138,69 +132,55 @@ def _check_compute_rate_limit(request: Optional[Request]) -> None:
             reqs.pop(k, None)
 
 
-def _authorise(key, request: Optional[Request] = None):
+def _lock_out(state, ip: str, now_t: float) -> float:
+    """Lock this source out with exponential backoff per repeated wave of failures; returns the wait in seconds."""
+    strike = state.auth_strikes.get(ip, 0) + 1
+    state.auth_strikes[ip] = strike
+    wait_s = _AUTH_WINDOW_S * (2 ** min(_AUTH_MAX_BACKOFF_EXP, strike - 1))
+    state.auth_lockouts[ip] = now_t + wait_s
+    return wait_s
+
+
+def _too_many(wait_s: float) -> HTTPException:
+    retry_s = max(1, int(math.ceil(wait_s)))
+    return HTTPException(429, f"Too many failed operator key attempts from this source; retry in {retry_s} seconds.",
+                         headers={"Retry-After": str(retry_s)})
+
+
+def _authorise(key, request: Request):
     if not config.OPERATOR_KEY:
         raise HTTPException(403, "Operator writes are disabled: set OPERATOR_KEY on the server.")
-    failures = getattr(request.app.state, "auth_failures", None) if request is not None else None
-    lockouts = getattr(request.app.state, "auth_lockouts", None) if request is not None else None
-    strikes = getattr(request.app.state, "auth_strikes", None) if request is not None else None
+    state = request.app.state
     ip = _client_ip(request)
     now_t = time.monotonic()
 
-    if lockouts is not None:
-        until = lockouts.get(ip)
-        if until is not None:
-            if until > now_t:
-                retry_s = max(1, int(math.ceil(until - now_t)))
-                raise HTTPException(
-                    429,
-                    f"Too many failed operator key attempts from this source; retry in {retry_s} seconds.",
-                    headers={"Retry-After": str(retry_s)},
-                )
-            lockouts.pop(ip, None)
+    until = state.auth_lockouts.get(ip)
+    if until is not None:
+        if until > now_t:  # attempts during a lockout neither count nor extend it
+            raise _too_many(until - now_t)
+        del state.auth_lockouts[ip]
 
-    if failures is not None:
-        q = failures.setdefault(ip, deque())
-        _prune_window(q, now_t)
-        if len(q) >= _AUTH_MAX_FAILS:
-            strike = (strikes.get(ip, 0) + 1) if strikes is not None else 1
-            if strikes is not None:
-                strikes[ip] = strike
-            wait_s = _AUTH_WINDOW_S * (2 ** min(_AUTH_MAX_BACKOFF_EXP, strike - 1))
-            if lockouts is not None:
-                lockouts[ip] = now_t + wait_s
-            raise HTTPException(
-                429,
-                f"Too many failed operator key attempts from this source; retry in {int(wait_s)} seconds.",
-                headers={"Retry-After": str(int(wait_s))},
-            )
+    failures = state.auth_failures.setdefault(ip, deque())
+    _prune_window(failures, now_t)
+    if len(failures) >= _AUTH_MAX_FAILS:  # lockout expired inside the same failure window: escalate
+        raise _too_many(_lock_out(state, ip, now_t))
 
-    if not hmac.compare_digest(str(key or ""), config.OPERATOR_KEY):
-        if failures is not None:
-            q = failures.setdefault(ip, deque())
-            q.append(now_t)
-            if len(q) >= _AUTH_MAX_FAILS and lockouts is not None:
-                strike = (strikes.get(ip, 0) + 1) if strikes is not None else 1
-                if strikes is not None:
-                    strikes[ip] = strike
-                wait_s = _AUTH_WINDOW_S * (2 ** min(_AUTH_MAX_BACKOFF_EXP, strike - 1))
-                lockouts[ip] = now_t + wait_s
-            if len(failures) > 4096:
-                cutoff = now_t - _AUTH_WINDOW_S
-                for k in [k for k, dq in failures.items() if not dq or dq[-1] < cutoff]:
-                    failures.pop(k, None)
-                    if lockouts is not None and (lockouts.get(k, 0.0) <= now_t):
-                        lockouts.pop(k, None)
-                        if strikes is not None:
-                            strikes.pop(k, None)
-        raise HTTPException(401, "Wrong or missing operator key (header X-Operator-Key).")
+    if hmac.compare_digest(str(key or ""), config.OPERATOR_KEY):
+        for table in (state.auth_failures, state.auth_lockouts, state.auth_strikes):
+            table.pop(ip, None)
+        return
 
-    if failures is not None:
-        failures.pop(ip, None)
-    if lockouts is not None:
-        lockouts.pop(ip, None)
-    if strikes is not None:
-        strikes.pop(ip, None)
+    failures.append(now_t)
+    if len(failures) >= _AUTH_MAX_FAILS:
+        _lock_out(state, ip, now_t)
+    if len(state.auth_failures) > 4096:
+        cutoff = now_t - _AUTH_WINDOW_S
+        for k in [k for k, dq in state.auth_failures.items() if not dq or dq[-1] < cutoff]:
+            state.auth_failures.pop(k, None)
+            if state.auth_lockouts.get(k, 0.0) <= now_t:
+                state.auth_lockouts.pop(k, None)
+                state.auth_strikes.pop(k, None)
+    raise HTTPException(401, "Wrong or missing operator key (header X-Operator-Key).")
 
 
 @app.get("/", include_in_schema=False)
@@ -222,6 +202,8 @@ async def health(request: Request):
 
 @app.get("/v1/network")
 async def get_network(request: Request, region: str = "burgas_south", if_none_match: Optional[str] = Header(None)):
+    if region not in network.NETWORKS:
+        raise HTTPException(404, f"Unknown region '{region}'.")
     cache = request.app.state.networks
     if region not in cache:
         locks = request.app.state.network_locks
@@ -324,6 +306,8 @@ async def stream(request: Request):
                     event, data_json = await asyncio.wait_for(queue.get(), HEARTBEAT_S)
                     yield f"event: {event}\ndata: {data_json}\n\n"
                 except asyncio.TimeoutError:
+                    if queue not in e.bus.queues:  # dropped as a slow client: end so the browser reconnects
+                        break
                     yield f": heartbeat {int(time.time())}\n\n"
         finally:
             e.bus.unsubscribe(queue)
@@ -362,7 +346,8 @@ async def post_report(
         )
     except ValueError as err:
         raise HTTPException(422, str(err))
-    return {"accepted": row, "situation_version": _engine(request).version}
+    # persisted=false: the database is down, so this action lives in memory only until restart
+    return {"accepted": row, "persisted": request.app.state.store.ok, "situation_version": _engine(request).version}
 
 
 class Scenario(BaseModel):
@@ -377,6 +362,7 @@ class Scenario(BaseModel):
 @app.post("/v1/scenario")
 async def post_scenario(request: Request, body: Scenario):
     """What-if: model closing these crossings. Does not change the live situation."""
+    _check_compute_rate_limit(request)
     try:
         res = await asyncio.to_thread(network.scenario, body.crossings, body.hours, body.threshold, body.journeys,
                                       body.occupancy, body.value_of_time, request.app.state.net)
@@ -419,7 +405,8 @@ class RepairComparisonRequest(BaseModel):
     stock_depletion_multiplier: float = 1.0
 
 
-def _build_map_overlay(base_net: network.Network, net: network.Network, fp, res: dict, crossings: list[str] | None) -> dict:
+def _build_map_overlay(base_net: network.Network, net: network.Network, region: str, fp, res: dict,
+                       crossings: list[str] | None) -> dict:
     closed_edge_shapes = []
     for ref in fp.closed_edges:
         e = net.edges[ref.edge_index]
@@ -450,7 +437,8 @@ def _build_map_overlay(base_net: network.Network, net: network.Network, fp, res:
             })
 
     interim_route = None
-    if fp.hazard == "flood" and crossings:
+    # The S1 case study: where Ahtopol (cut off by the Tsarevo bridges) can still reach care
+    if fp.hazard == "flood" and crossings and region.startswith("burgas_south"):
         mins, target_name, coords = net.trace_tier1_polyline("Ahtopol", fp.closed_edge_indices())
         if coords:
             interim_route = {
@@ -506,7 +494,7 @@ def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: s
                                event_id: str | None, hours: float | None, buffer_m: float | None):
     net = base_net if region == "burgas_south" else network.load_region(region)
     if crossings:
-        mapped = base_net.map_crossings_by_way(net, crossings)
+        mapped = network.region_crossings(base_net, region, net, crossings)
         eff_hours = hours if hours is not None else 24.0
         fp = flood_adapter.from_closures(net, mapped, event_id=",".join(crossings), duration_hours=eff_hours)
         return net, fp, mapped
@@ -554,7 +542,7 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
         traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
         value_of_time=body.value_of_time,
     )
-    res["map_overlay"] = _build_map_overlay(base_net, net, fp, res, body.crossings)
+    res["map_overlay"] = _build_map_overlay(base_net, net, body.region, fp, res, body.crossings)
     with _COST_SCENARIO_LOCK:
         _cache_scenario_result(cache_key, res)
     return dict(res)
@@ -579,8 +567,9 @@ async def get_hazards(request: Request, status: Optional[str] = None):
 async def get_hazard_footprint(request: Request, event_id: str, region: str = "burgas_south",
                                buffer_m: Optional[float] = Query(None, ge=0, le=5000)):
     """Return the HazardFootprint for an incident or replay event."""
+    _check_compute_rate_limit(request)
     try:
-        net = request.app.state.net if region == "burgas_south" else network.load_region(region)
+        net = await asyncio.to_thread(network.load_region, region)
         return await asyncio.to_thread(agent_tools.get_footprint, event_id, engine=_engine(request),
                                        net=net, buffer_m=buffer_m)
     except ValueError as err:
@@ -632,8 +621,8 @@ async def post_analyst_explain(request: Request, body: CostScenario):
     _check_compute_rate_limit(request)
     try:
         base_net = request.app.state.net
-        net = base_net if body.region == "burgas_south" else network.load_region(body.region)
-        mapped = base_net.map_crossings_by_way(net, body.crossings) if body.crossings else None
+        net = await asyncio.to_thread(network.load_region, body.region)
+        mapped = network.region_crossings(base_net, body.region, net, body.crossings)
         return await asyncio.to_thread(
             analyst.explain_scenario,
             net=net,
@@ -654,6 +643,7 @@ async def post_analyst_explain(request: Request, body: CostScenario):
 @app.get("/v1/galileo/cap/{crossing}")
 async def get_galileo_cap(request: Request, crossing: str):
     """Mock CAP 1.2 alert payload demonstrating the Galileo EWSS output channel (prototype only)."""
+    _check_compute_rate_limit(request)
     net = request.app.state.net
     if crossing not in net.crossings:
         raise HTTPException(404, f"Unknown crossing: {crossing}")

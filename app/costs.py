@@ -795,7 +795,7 @@ def compare_repair_options(
         bypass_available = corridor["bypass_available"]
         case_study_meta = corridor["case_study"]
         if detour_min_a is None:
-            data_gaps.append(f"Crossing {crossing_a} is severed (no alternate route in extract); Road A detour EUR excluded.")
+            data_gaps.append(f"Crossing {crossing_a} is severed (no alternate route in extract); Road A detour cost is unknown, not zero.")
         if not bypass_available:
             data_gaps.append(f"No 4x4 interim bypass track extract evaluated for region '{region or 'burgas_south'}'; Option 3 omitted.")
     else:
@@ -849,7 +849,7 @@ def compare_repair_options(
     c1_a_ph_day = (
         _round_half_up(journeys_a * occupancy * (detour_min_a / 60.0))
         if (journeys_a is not None and occupancy is not None and detour_min_a is not None)
-        else (0 if detour_min_a is None else None)
+        else None
     )
     c1_a_eur_day = _round_half_up(c1_a_ph_day * value_of_time_eur) if (c1_a_ph_day is not None and value_of_time_eur is not None) else None
     c3_b_ph_day = (scaled_pop_b * 24) if scaled_pop_b is not None else None
@@ -866,7 +866,7 @@ def compare_repair_options(
         if (c1_b_bypass_ph_day is not None and value_of_time_eur is not None)
         else None
     )
-    veh_km_a_day = (journeys_a * detour_km_a) if (journeys_a is not None and detour_km_a is not None) else (0.0 if detour_km_a is None else None)
+    veh_km_a_day = (journeys_a * detour_km_a) if (journeys_a is not None and detour_km_a is not None) else None
     veh_km_bypass_day = (_BYPASS_B_DAILY_VEHICLES * (journeys_a / 2500.0) * _BYPASS_B_DETOUR_KM) if (bypass_available and journeys_a is not None) else (0.0 if not bypass_available else None)
 
     def _calc(a_days: float | None, cut_days: float | None, byp_days: float | None) -> dict[str, Any]:
@@ -907,7 +907,8 @@ def compare_repair_options(
     o1 = _calc(repair_days_a, horizon_days, 0.0 if repair_days_a is not None else None)
     o2 = _calc(horizon_days, repair_days_b, 0.0 if horizon_days is not None else None)
     opt3_a_days = (bypass_days_b + repair_days_a) if (bypass_days_b is not None and repair_days_a is not None) else None
-    opt3_bypass_days = (horizon_days - bypass_days_b) if (horizon_days is not None and bypass_days_b is not None) else None
+    # one crew: bypass B, then repair A, then repair B; the bypass carries B's traffic until B is repaired
+    opt3_bypass_days = horizon_days
     o3 = _calc(opt3_a_days, bypass_days_b, opt3_bypass_days)
 
     saved_iso_opt2 = _sub(o0["c3_ph"], o2["c3_ph"])

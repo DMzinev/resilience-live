@@ -28,7 +28,10 @@ services:
       DATABASE_URL: postgresql+asyncpg://resilience:${POSTGRES_PASSWORD}@db:5432/resilience
       OPERATOR_KEY: ${OPERATOR_KEY:?Set strong OPERATOR_KEY}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,::1}
+      # a host reverse proxy reaches the container from the Docker bridge (172.16.0.0/12); without these
+      # X-Forwarded-For is ignored and every client shares one IP for rate limits and lockouts
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,172.16.0.0/12}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,::1,172.16.0.0/12}
       TILE_URL: ${TILE_URL:-https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png}
       TILE_ATTRIBUTION: ${TILE_ATTRIBUTION:-© OpenStreetMap contributors}
       FLOOD_EXTENT_URL: ${FLOOD_EXTENT_URL:-}

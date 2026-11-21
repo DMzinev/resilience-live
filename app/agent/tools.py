@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+from collections import OrderedDict
 from typing import Any
 
 from .. import assumptions, config, costs, network
@@ -15,7 +16,8 @@ from ..hazard_adapters.base import HazardFootprint
 
 REPLAY_DIR = config.ROOT / "data" / "replay"
 _SAFE_EVENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_REPLAY_FIRE_CACHE: dict[tuple[int, int, int, str | None, str, float | None], HazardFootprint] = {}
+_REPLAY_FIRE_CACHE: OrderedDict[tuple, HazardFootprint] = OrderedDict()
+_REPLAY_FIRE_CACHE_MAX = 16  # keyed on a client-supplied buffer_m, so it must stay bounded
 _REPLAY_FIRE_LOCK = threading.Lock()
 
 
@@ -33,10 +35,13 @@ def load_replay_fire(net, event_id: str, buffer_m: float | None = None) -> Hazar
     with _REPLAY_FIRE_LOCK:
         cached = _REPLAY_FIRE_CACHE.get(key)
         if cached is not None:
+            _REPLAY_FIRE_CACHE.move_to_end(key)
             return cached
         payload = json.loads(path.read_text(encoding="utf-8"))
         fp = fire.from_replay(net, payload, buffer_m=eff_buf)
         _REPLAY_FIRE_CACHE[key] = fp
+        while len(_REPLAY_FIRE_CACHE) > _REPLAY_FIRE_CACHE_MAX:
+            _REPLAY_FIRE_CACHE.popitem(last=False)
         return fp
 
 

@@ -87,6 +87,7 @@ def test_store_marks_unavailable_on_db_error_and_truncates_large_raw(tmp_path, m
         await s._run(broken)
         assert s.ok is False
         assert "RuntimeError" in (s.error or "")
+        assert "connection lost" not in s.error  # the public snapshot must not carry DB messages
 
         reconnected = await s.reconnect()
         assert reconnected is True

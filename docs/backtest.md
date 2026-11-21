@@ -13,8 +13,8 @@ All P10–P90 bands are **assumption-sensitivity ranges** from seeded Monte Carl
 | Network bound | Ahtopol → Tier 1 (before → after) | Rezovo → Tier 1 (after) | Isolated settlements (standard vehicles vs bound) | C1 OD (β=0.05; band 0.02–0.10) | C1 proxy (Base) | C3 isolation 48 h scenario (Base / P50, P10–P90) |
 |---|---|---|---|---|---|---|
 | Upper bound (`unclassified`+, standard vehicles & buses) | 15.4 min (РСПБЗН Царево) → Cut off (no path) | Cut off (no path) | 2,485: Rezovo, Sinemorets, Varvara, Brodilovo, Ahtopol | 4,927 (4,070–6,769) | 14,200 | 119,280 / 120,113 (90,220–152,148) |
-| Passability-weighted (`unclassified`+ & `track` @ 10 km/h, 4x4 only) | 15.4 min (РСПБЗН Царево) → 33.6 min (РСПБЗН Царево) | 54.0 min | 0 in bound (C2 T1 lost=1,829; 2,485 remain isolated for standard buses/sedans) | 4,422 (4,589–4,095) | 5,512 | 0 / 0 (0–0) |
-| Lower bound (all drivable roads incl. `residential`/`service`/`track`) | 17.2 min (РСПБЗН Царево) → 19.1 min (РСПБЗН Царево) | 37.5 min | 0 in bound (C2 T1 lost=0; 2,485 remain isolated for standard buses/sedans) | 3,166 (3,254–2,868) | 4,538 | 0 / 0 (0–0) |
+| Passability-weighted (`unclassified`+ & `track` @ 10 km/h, 4x4 only) | 15.4 min (РСПБЗН Царево) → 33.6 min (РСПБЗН Царево) | 54.0 min | 0 in bound (C2 T1 lost=1,829; 2,485 remain isolated for standard buses/sedans) | 4,422 (4,095–4,589) | 5,512 | 0 / 0 (0–0) |
+| Lower bound (all drivable roads incl. `residential`/`service`/`track`) | 17.2 min (РСПБЗН Царево) → 19.1 min (РСПБЗН Царево) | 37.5 min | 0 in bound (C2 T1 lost=0; 2,485 remain isolated for standard buses/sedans) | 3,166 (2,868–3,254) | 4,538 | 0 / 0 (0–0) |
 
 > **C1 OD validation boundary:** Modelled; validated for internal consistency only; external validation requires AADT counts or mobile/ANPR OD from API Bulgaria / municipal sources (data gap). Gravity decay `β = 0.05 /min` (band `0.02–0.10`) is **Assumed**; through-traffic is not modelled (data gap).
 
@@ -69,21 +69,21 @@ All P10–P90 bands are **assumption-sensitivity ranges** from seeded Monte Carl
 
 | Parameter | Value | Lower-cost code | Opt 1 (EUR) | Opt 2 (EUR) | Opt 3 (EUR) |
 |---|---:|---|---:|---:|---:|
-| `journeys_a` | 1000 | `bypass_b_then_a` | 1,051,083 | 1,170,220 | 427,295 |
-| `journeys_a` | 2500 | `bypass_b_then_a` | 1,352,903 | 2,075,680 | 926,692 |
-| `journeys_a` | 5000 | `bypass_b_then_a` | 1,855,937 | 3,584,780 | 1,758,954 |
-| `journeys_a` | 6000 | `first_a` | 2,057,150 | 4,188,419 | 2,091,818 |
-| `occupancy` | 1.1 | `bypass_b_then_a` | 1,281,916 | 1,862,718 | 795,242 |
-| `occupancy` | 1.5 | `bypass_b_then_a` | 1,352,903 | 2,075,680 | 926,692 |
-| `occupancy` | 2 | `bypass_b_then_a` | 1,441,666 | 2,341,968 | 1,091,042 |
-| `daily_isolation_eur_per_person` | 0 | `first_a` | 681,953 | 1,628,380 | 852,142 |
-| `daily_isolation_eur_per_person` | 8.5 | `first_a` | 872,060 | 1,755,118 | 873,265 |
-| `daily_isolation_eur_per_person` | 15 | `bypass_b_then_a` | 1,017,428 | 1,852,030 | 889,417 |
-| `daily_isolation_eur_per_person` | 30 | `bypass_b_then_a` | 1,352,903 | 2,075,680 | 926,692 |
-| `daily_isolation_eur_per_person` | 60 | `bypass_b_then_a` | 2,023,853 | 2,522,980 | 1,001,242 |
-| `value_of_time_eur` | 6 | `bypass_b_then_a` | 1,214,453 | 1,660,330 | 670,280 |
-| `value_of_time_eur` | 12.5 | `bypass_b_then_a` | 1,352,903 | 2,075,680 | 926,692 |
-| `value_of_time_eur` | 25 | `bypass_b_then_a` | 1,619,153 | 2,874,430 | 1,419,792 |
+| `journeys_a` | 1000 | `bypass_b_then_a` | 1,051,083 | 1,170,220 | 435,367 |
+| `journeys_a` | 2500 | `bypass_b_then_a` | 1,352,903 | 2,075,680 | 946,886 |
+| `journeys_a` | 5000 | `bypass_b_then_a` | 1,855,937 | 3,584,780 | 1,799,341 |
+| `journeys_a` | 6000 | `first_a` | 2,057,150 | 4,188,419 | 2,140,279 |
+| `occupancy` | 1.1 | `bypass_b_then_a` | 1,281,916 | 1,862,718 | 810,836 |
+| `occupancy` | 1.5 | `bypass_b_then_a` | 1,352,903 | 2,075,680 | 946,886 |
+| `occupancy` | 2 | `bypass_b_then_a` | 1,441,666 | 2,341,968 | 1,116,986 |
+| `daily_isolation_eur_per_person` | 0 | `first_a` | 681,953 | 1,628,380 | 872,336 |
+| `daily_isolation_eur_per_person` | 8.5 | `first_a` | 872,060 | 1,755,118 | 893,459 |
+| `daily_isolation_eur_per_person` | 15 | `bypass_b_then_a` | 1,017,428 | 1,852,030 | 909,611 |
+| `daily_isolation_eur_per_person` | 30 | `bypass_b_then_a` | 1,352,903 | 2,075,680 | 946,886 |
+| `daily_isolation_eur_per_person` | 60 | `bypass_b_then_a` | 2,023,853 | 2,522,980 | 1,021,436 |
+| `value_of_time_eur` | 6 | `bypass_b_then_a` | 1,214,453 | 1,660,330 | 681,497 |
+| `value_of_time_eur` | 12.5 | `bypass_b_then_a` | 1,352,903 | 2,075,680 | 946,886 |
+| `value_of_time_eur` | 25 | `bypass_b_then_a` | 1,619,153 | 2,874,430 | 1,457,248 |
 
 ### S1 `costs.evaluate()` 48 h Standard-Vehicle Bound (one assumption varied at a time)
 

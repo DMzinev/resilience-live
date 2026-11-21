@@ -45,7 +45,8 @@ def active_evidence(signals, crossing, now, reopened_at=None):
         frm = _t(s.get("valid_from"))
         if frm and frm > now:
             continue
-        if reopened_at and s.get("confidence") != "operator" and _t(s["observed_at"]) <= reopened_at:
+        observed = _t(s.get("observed_at"))
+        if reopened_at and s.get("confidence") != "operator" and observed and observed <= reopened_at:
             continue
         out.append(s)
     return out

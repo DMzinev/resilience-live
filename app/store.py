@@ -108,9 +108,10 @@ class Store:
             check = await self.verify_audit_chain()
             self.audit_ok = bool(check.get("ok", True))
         except Exception as e:  # keep serving from memory
-            self.ok, self.error = False, f"{type(e).__name__}: {str(e)[:160]}"
+            # only the exception type is published in the snapshot; the message can name the host or user
+            self.ok, self.error = False, type(e).__name__
             self._last_retry = time.monotonic()
-            log.error("database unavailable: %s", self.error)
+            log.error("database unavailable: %s: %s", self.error, str(e)[:300])
 
     async def reconnect(self, min_interval_s: float = 0.0) -> bool:
         if self.ok:
@@ -133,8 +134,8 @@ class Store:
         except Exception as e:
             self.ok = False
             self._last_retry = time.monotonic()
-            self.error = f"{type(e).__name__}: {str(e)[:160]}"
-            log.error("database operation failed: %s", self.error)
+            self.error = type(e).__name__
+            log.error("database operation failed: %s: %s", self.error, str(e)[:300])
             return None
 
     async def save_raw(self, source, url, text):

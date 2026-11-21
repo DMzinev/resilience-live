@@ -336,7 +336,10 @@ class Network:
             c["id"] for c in target_net.data["crossings"]
             if any(target_net.edges[ei]["way"] in target_ways for ei in c["edges"])
         ]
-        return mapped or crossing_ids
+        if not mapped:
+            raise ValueError(f"Crossings {', '.join(crossing_ids)} have no counterpart in this region.")
+        return mapped
+
 
     def trace_tier1_polyline(self, place_name: str, closed: frozenset[int]) -> tuple[float | None, str | None, list[list[float]]]:
         """Trace A* shortest-path road coordinates from a place to nearest Tier 1 emergency facility."""
@@ -360,9 +363,20 @@ class Network:
         return round(res["minutes"], 1), t1[res["target"]], coords
 
 
-@lru_cache(maxsize=8)
+def region_crossings(base_net: Network, region: str, net: Network, crossing_ids: list[str] | None) -> list[str] | None:
+    """Crossing IDs restart at X001 in every extract: map burgas_south IDs only onto its own variants."""
+    if not crossing_ids or not region.startswith("burgas_south"):
+        return crossing_ids
+    return base_net.map_crossings_by_way(net, crossing_ids)
+
+
 def load(path=DATA):
-    return Network(json.loads(Path(path).read_text(encoding="utf-8")))
+    return _load(Path(path).resolve())
+
+
+@lru_cache(maxsize=8)
+def _load(path: Path) -> Network:
+    return Network(json.loads(path.read_text(encoding="utf-8")))
 
 
 def load_region(region_key: str = "burgas_south") -> Network:

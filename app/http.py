@@ -89,7 +89,8 @@ async def get(http, url, conditional=False, attempts=3, params=None):
                     return text
         except httpx.HTTPError as e:
             error = FeedError(f"{type(e).__name__} for {url}")
-        await asyncio.sleep((2 ** attempt) + random.random())
+        if attempt + 1 < attempts:
+            await asyncio.sleep((2 ** attempt) + random.random())
     raise error
 
 

@@ -234,9 +234,9 @@ def test_opportunity_cost_and_delay_comparison():
     assert opts[2]["opportunity_cost"]["sacrificed_detour_person_hours"] == 42600
     assert opts[3]["hospital_cut_days"] == 1
     assert opts[3]["avoided_c3_pct"] == 89
-    assert opts[3]["total_indirect_eur"] == 567650
-    assert opts[3]["saved_vs_opt1_eur"] == 369550
-    assert opts[3]["saved_vs_opt2_eur"] == 678400
+    assert opts[3]["total_indirect_eur"] == 584913
+    assert opts[3]["saved_vs_opt1_eur"] == 352287
+    assert opts[3]["saved_vs_opt2_eur"] == 661137
 
     delay = base["cost_of_delay"]
     assert delay["road_a_24h"]["detour_person_hours"] == 7100
@@ -256,11 +256,11 @@ def test_opportunity_cost_and_delay_comparison():
     assert "brilliance_summary" not in base
     assert opts[1]["science_indirect_breakdown"]["astar_extra_vehicle_km"] == 797250
     assert opts[2]["science_indirect_breakdown"]["astar_extra_vehicle_km"] == 2391750
-    assert opts[3]["science_indirect_breakdown"]["astar_extra_vehicle_km"] == 1141959
+    assert opts[3]["science_indirect_breakdown"]["astar_extra_vehicle_km"] == 1151829
     assert opts[1]["science_indirect_breakdown"]["comprehensive_indirect_eur"] == 1352903
     assert opts[2]["science_indirect_breakdown"]["comprehensive_indirect_eur"] == 2075680
-    assert opts[3]["science_indirect_breakdown"]["comprehensive_indirect_eur"] == 926692
-    assert opts[3]["co2_saved_vs_opt2_tonnes"] == 212.47
+    assert opts[3]["science_indirect_breakdown"]["comprehensive_indirect_eur"] == 946886
+    assert opts[3]["co2_saved_vs_opt2_tonnes"] == 210.79
 
 
 def test_t1_conditional_verdict_and_no_hardcoded_recommendation():
@@ -276,7 +276,7 @@ def test_t1_conditional_verdict_and_no_hardcoded_recommendation():
     assert "Lower modelled cost under these assumptions" in default_opts[3]["verdict_en"]
     assert "Recommended" not in str(default)
     sw = default["comparison"].get("switching_isolation_eur_per_person_day_opt1_vs_opt3")
-    assert sw is not None and 8.0 < sw < 9.5
+    assert sw is not None and 9.0 < sw < 10.0
 
     iso0 = costs.compare_repair_options(daily_isolation_eur_per_person=0)
     opts0 = {o["option"]: o for o in iso0["options"]}

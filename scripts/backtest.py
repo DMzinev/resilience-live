@@ -1,7 +1,7 @@
 """Backtest, 3-bound S1 road-completeness comparison, and S2 validation pack (WP6).
 
 Usage:
-    py -3 scripts/backtest.py
+    python scripts/backtest.py
 Writes docs/backtest.md.
 """
 from __future__ import annotations
@@ -219,7 +219,9 @@ def run_backtest() -> str:
         band = od.get("beta_band") or {}
         b_lo = band.get(0.02)
         b_hi = band.get(0.10)
-        od_str = f"{c1['person_hours']:,} ({b_lo:,}–{b_hi:,})" if (b_lo is not None and b_hi is not None) else f"{c1['person_hours']:,}"
+        # C1 is not monotonic in beta on every bound, so print the band as min-max, not in beta order
+        od_str = (f"{c1['person_hours']:,} ({min(b_lo, b_hi):,}–{max(b_lo, b_hi):,})"
+                  if (b_lo is not None and b_hi is not None) else f"{c1['person_hours']:,}")
         proxy_str = f"{c1.get('proxy_person_hours', c1['person_hours']):,}"
         after_str = f"{aa} min ({ta})" if aa is not None else "Cut off (no path)"
         rez_str = f"{ra} min" if ra is not None else "Cut off (no path)"
