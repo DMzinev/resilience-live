@@ -1,22 +1,6 @@
-import importlib
 from datetime import datetime, timedelta, timezone
 
-import pytest
-from fastapi.testclient import TestClient
-
-KEY = "test-key"
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("POLLING", "0")
-    monkeypatch.setenv("OPERATOR_KEY", KEY)
-    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 't.db'}")
-    from app import config, main
-    importlib.reload(config)
-    importlib.reload(main)
-    with TestClient(main.app) as c:
-        yield c
+from conftest import OPERATOR_KEY as KEY
 
 
 def post(c, body, key=KEY):

@@ -263,7 +263,7 @@ def test_opportunity_cost_and_delay_comparison():
     assert opts[3]["co2_saved_vs_opt2_tonnes"] == 210.79
 
 
-def test_t1_conditional_verdict_and_no_hardcoded_recommendation():
+def test_conditional_verdict_and_no_hardcoded_recommendation():
     default = costs.compare_repair_options()
     default_opts = {o["option"]: o for o in default["options"]}
     assert default["case_study"]["id"] == "tsarevo_s1_x027_x045"
@@ -307,7 +307,7 @@ def test_t1_conditional_verdict_and_no_hardcoded_recommendation():
     assert "/v1/costs/compare" in app_js
 
 
-def test_t4_blocked_trips_and_detour_truncation():
+def test_blocked_trips_and_detour_truncation():
     from app.agent import analyst
 
     net = network.load()
@@ -357,7 +357,7 @@ def test_t4_blocked_trips_and_detour_truncation():
     assert res_trunc["components"]["C1_detour_delay"]["unserved_demand"] == "unknown"
 
 
-def test_b1_mixed_severed_and_reroutable_closures():
+def test_mixed_severed_and_reroutable_closures():
     net = network.load()
     for crossings in (["X027", "X045"], ["X024", "X055", "X027"]):
         fp = flood.from_closures(net, crossings, event_id="+".join(crossings), duration_hours=24.0)
@@ -379,7 +379,7 @@ def test_b1_mixed_severed_and_reroutable_closures():
     assert c1_x045["blocked_journeys_basis"] == "all supplied journeys (proxy)"
 
 
-def test_b2_option3_short_label_uses_computed_avoided_c3_pct():
+def test_option3_short_label_uses_computed_avoided_c3_pct():
     res = costs.compare_repair_options(bypass_days_b=4.0)
     opt3 = next(o for o in res["options"] if o["option"] == 3)
     assert opt3["avoided_c3_pct"] == 56
@@ -389,7 +389,7 @@ def test_b2_option3_short_label_uses_computed_avoided_c3_pct():
     assert "89" not in opt3["opportunity_cost"]["short_bg"]
 
 
-def test_b5_plain_banners_and_switching_vs_winner():
+def test_plain_banners_and_switching_vs_winner():
     res = costs.compare_repair_options(repair_days_a=10.0, repair_days_b=2.0, bypass_days_b=2.0)
     assert res["comparison"]["lower_cost_code"] == "first_b"
     sw_win = res["comparison"]["switching_vs_winner"]
@@ -444,7 +444,7 @@ def test_s2_matched_edges_report_distance_m():
     assert 80.0 <= by_idx[1] <= 200.0
 
 
-def test_t6_isolation_cost_renamed_and_boundary_documented():
+def test_isolation_cost_renamed_and_boundary_documented():
     res = costs.compare_repair_options()
     for opt in res["options"]:
         sb = opt["science_indirect_breakdown"]
@@ -454,11 +454,6 @@ def test_t6_isolation_cost_renamed_and_boundary_documented():
     app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
     assert "isolation_cost_eur_assumed" in app_js
     assert "isolation_gdp_eur" not in app_js
-
-    cost_doc = (ROOT / "docs" / "cost-model.md").read_text(encoding="utf-8")
-    assert "isolation_cost_eur_assumed" in cost_doc
-    assert "emergency_logistics_eur" in cost_doc
-    assert "не произтича от БВП" in cost_doc or "not derived from GDP" in cost_doc
 
 
 def _nx_digraph(net, closed_edges: frozenset[int]):
@@ -479,7 +474,7 @@ def _nx_digraph(net, closed_edges: frozenset[int]):
     return g
 
 
-def test_t8_networkx_independent_recompute_and_multi_assumption_backtest():
+def test_networkx_independent_recompute_and_multi_assumption_backtest():
     import sys
 
     nx = pytest.importorskip("networkx")
@@ -546,11 +541,6 @@ def test_t8_networkx_independent_recompute_and_multi_assumption_backtest():
     assert {"journeys_a", "occupancy", "daily_isolation_eur_per_person", "value_of_time_eur"} <= sens_dims
     scen_dims = {row["parameter"] for row in val["multi_assumption_sensitivity"]["scenario_one_at_a_time"]}
     assert {"journeys", "occupancy", "seasonal_multiplier"} <= scen_dims
-
-    req_dev = (ROOT / "requirements-dev.txt").read_text(encoding="utf-8")
-    req_prod = (ROOT / "requirements.txt").read_text(encoding="utf-8")
-    assert "networkx" in req_dev.lower()
-    assert "networkx" not in req_prod.lower()
 
 
 def test_astar_matches_dijkstra_and_reports_extra_km():

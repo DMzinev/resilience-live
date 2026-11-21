@@ -6,22 +6,10 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app import costs, galileo, network
 from app.agent import tools
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("POLLING", "0")
-    monkeypatch.setenv("OPERATOR_KEY", "k")
-    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'r.db'}")
-    from app import config, main
-    importlib.reload(config)
-    importlib.reload(main)
-    with TestClient(main.app) as c:
-        yield c
+from conftest import OPERATOR_KEY
 
 
 def test_burgas_crossing_ids_are_not_reused_in_other_regions():
@@ -95,10 +83,10 @@ def test_cap_mock_is_not_labelled_as_observed():
 
 
 def test_report_says_whether_it_was_persisted(client):
-    r = client.post("/v1/reports", json={"crossing": "X045", "action": "report"}, headers={"X-Operator-Key": "k"})
+    r = client.post("/v1/reports", json={"crossing": "X045", "action": "report"}, headers={"X-Operator-Key": OPERATOR_KEY})
     assert r.status_code == 200 and r.json()["persisted"] is True
     client.app.state.store.ok = False  # database down: the action only lives in memory
-    r = client.post("/v1/reports", json={"crossing": "X045", "action": "clear"}, headers={"X-Operator-Key": "k"})
+    r = client.post("/v1/reports", json={"crossing": "X045", "action": "clear"}, headers={"X-Operator-Key": OPERATOR_KEY})
     assert r.status_code == 200 and r.json()["persisted"] is False
 
 

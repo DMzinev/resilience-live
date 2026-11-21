@@ -3,7 +3,6 @@
 The offline script unit tests need numpy / scipy / shapely (scripts/requirements-gabrovo.txt); without
 them those script-math tests are skipped, while the bundled data & /v1/priority API tests always run.
 """
-import importlib
 import json
 import sys
 from pathlib import Path
@@ -194,18 +193,6 @@ def test_priority_file_is_consistent_and_honestly_labelled():
     assert d["curve"][0]["harm"] == 1.0 and d["curve"][-1]["harm"] == 0.0
     assert abs(sum(d["weights"].values()) - 1.0) < 1e-6
     assert d["limitations"] and d["assumptions"]["provenance"].startswith("team_assumption")
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("POLLING", "0")
-    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 't.db'}")
-    from fastapi.testclient import TestClient
-    from app import config, main
-    importlib.reload(config)
-    importlib.reload(main)
-    with TestClient(main.app) as c:
-        yield c
 
 
 def test_priority_endpoint_validates_the_region(client):

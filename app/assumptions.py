@@ -1,7 +1,8 @@
-"""Central registry of all assumed modelling constants and parameters.
+"""Registry of the assumed modelling constants, returned by `assumptions_report()` and GET /v1/assumptions.
 
-Every assumption used by hazard adapters, service-tier thresholds, demand scaling,
-and Monte Carlo uncertainty lives here and is exposed via `assumptions_report()`.
+Covers service tiers, hazard buffers, demand and traffic defaults, Monte Carlo bands and economic values.
+Search and engine limits (detour search pairs, OD place cap, Tsarevo case-study values in costs.py) live
+next to the code that uses them.
 """
 from __future__ import annotations
 

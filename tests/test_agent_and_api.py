@@ -1,27 +1,13 @@
 """Tests for WP5 (AI Analyst Agent + 10 core + 10 held-out adversarial guardrails) and v1 API."""
 from __future__ import annotations
 
-import importlib
 import time
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 
 from app import network
 from app.agent import analyst, tools, validator
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("POLLING", "0")
-    monkeypatch.setenv("OPERATOR_KEY", "test-key")
-    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 't2.db'}")
-    from app import config, main
-    importlib.reload(config)
-    importlib.reload(main)
-    with TestClient(main.app) as c:
-        yield c
 
 
 def _grounded_fixture():
@@ -48,7 +34,7 @@ def _grounded_fixture():
     return good, tool_outputs
 
 
-def test_10_core_adversarial_validator_cases():
+def test_core_adversarial_validator_cases():
     good, tool_outputs = _grounded_fixture()
     assert validator.validate_response(good, tool_outputs)
 
@@ -98,7 +84,7 @@ def test_10_core_adversarial_validator_cases():
         validator.validate_response(dict(good, headline=bad_hl), tool_outputs)
 
 
-def test_10_held_out_adversarial_validator_cases():
+def test_held_out_adversarial_validator_cases():
     """Item (9): Distinct held-out adversarial phrasings written independently of the core checks."""
     good, tool_outputs = _grounded_fixture()
     c1 = tool_outputs["scenario"]["components"]["C1_detour_delay"]
@@ -294,7 +280,7 @@ def test_opportunity_cost_and_delay_comparison(client):
     assert client.get("/v1/eu/space-resilience").status_code == 404
 
 
-def test_t1_compare_endpoint_conditional_verdict_and_missing_input(client):
+def test_compare_endpoint_conditional_verdict_and_missing_input(client):
     r_iso0 = client.post("/v1/costs/compare", json={
         "journeys_a": 2500,
         "occupancy": 1.5,

@@ -1,4 +1,4 @@
-"""Signal contract and fusion rules F1-F5. All rules are labelled assumptions (see README, 'Assumptions').
+"""Signal contract and fusion rules F1-F6 (F7, chronic restrictions, is applied in sources/datex.py).
 
 A signal is one piece of evidence from one source about zero or more crossings:
   id, source, kind, confidence, crossings, observed_at, valid_from, valid_until, ref, note

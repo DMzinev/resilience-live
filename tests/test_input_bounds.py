@@ -1,4 +1,4 @@
-"""Regression tests for Phase A stability, security, and performance hardening."""
+"""Bounds on untrusted input: HTTP bodies, XML, GeoJSON, raw payload storage, CORS/CSP headers."""
 from __future__ import annotations
 
 import asyncio

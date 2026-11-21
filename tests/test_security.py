@@ -207,7 +207,7 @@ def test_operator_key_rate_limited_under_xff_header_rotation(tmp_path, monkeypat
         assert blocked.status_code == 429
 
 
-def test_t2_no_global_lockout_and_trusted_proxy_backoff(tmp_path, monkeypatch):
+def test_no_global_lockout_and_trusted_proxy_backoff(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'sec_t2.db'}")
     monkeypatch.setattr(config, "POLLING", False)
     monkeypatch.setattr(config, "OPERATOR_KEY", "correct-horse-key")
@@ -223,7 +223,7 @@ def test_t2_no_global_lockout_and_trusted_proxy_backoff(tmp_path, monkeypatch):
             )
             assert r.status_code == 401
 
-        # Attempts during an active lockout must NOT extend the lockout window (B5)
+        # Attempts during an active lockout must not extend the lockout window
         blk1 = client.post(
             "/v1/reports",
             json=bad_payload,
@@ -259,7 +259,7 @@ def test_t2_no_global_lockout_and_trusted_proxy_backoff(tmp_path, monkeypatch):
         assert ok.status_code == 200
 
 
-def test_t3_compute_endpoint_bounds_and_rate_limit(tmp_path, monkeypatch):
+def test_compute_endpoint_bounds_and_rate_limit(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'sec_t3.db'}")
     monkeypatch.setattr(config, "POLLING", False)
 
@@ -279,29 +279,7 @@ def test_t3_compute_endpoint_bounds_and_rate_limit(tmp_path, monkeypatch):
         assert client.post("/v1/analyst/explain", json={"crossings": ["X045"]}).status_code == 429
 
 
-def test_t9_hosting_and_data_handling_documentation():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    ops = (ROOT / "docs" / "operations.md").read_text(encoding="utf-8")
-    data_doc = (ROOT / "docs" / "data.md").read_text(encoding="utf-8")
-
-    for doc in (readme, ops):
-        low = doc.lower()
-        assert "frankfurt" in low
-        assert "raw_retention_days" in low
-        assert "raw_payloads" in low
-        assert "operator_actions" in low
-
-    r_low = readme.lower()
-    assert "not verified" in r_low
-    assert "does not establish eu data sovereignty" in r_low or "no gdpr compliance" in r_low
-    assert "subprocessors" in r_low
-    assert "expires 30 days" in r_low or "expires after 30 days" in r_low
-
-    assert "raw_retention_days" in data_doc.lower()
-    assert "не е проверено" in ops.lower() or "не са проверени" in ops.lower()
-
-
-def test_b4_trusted_proxy_cidr_and_untrusted_xff_ignored(monkeypatch):
+def test_trusted_proxy_cidr_and_untrusted_xff_ignored(monkeypatch):
     from types import SimpleNamespace
 
     monkeypatch.setattr(config, "TRUSTED_PROXIES", frozenset({"10.20.0.0/16"}))

@@ -1,4 +1,4 @@
-"""Phase C tests: EU data sovereignty (no external CDN, configurable EU tiles, EU LLM, tamper-evident audit chain, multi-feed flood extent, EU container files)."""
+"""Self-hosting: vendored Leaflet, configurable tiles, optional EU LLM endpoint, operator audit chain, multi-feed flood extent, container files."""
 from __future__ import annotations
 
 import asyncio

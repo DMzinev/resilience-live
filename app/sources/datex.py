@@ -1,8 +1,8 @@
 """Bulgarian Road Infrastructure Agency national access point: DATEX II 2.3 SituationPublication.
 
 One file per day and category, regenerated about every 10-15 minutes during the day (measured 5 Nov 2026).
-Record locations are points; the hazard is only in Bulgarian free text, so a wording gate (M2) separates
-damage from planned works (assumption F6).
+Record locations are points; the hazard is only in Bulgarian free text, so a wording gate (HAZARD_WORDS)
+separates damage from planned works. Matching follows README rules M1/M2.
 """
 import re
 import xml.etree.ElementTree as ET

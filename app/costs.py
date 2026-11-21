@@ -589,11 +589,16 @@ def evaluate(
     }
 
 
+# Tsarevo S1 case study (Road A = X027 on II-99, Road B = X045 on III-9901): values frozen from graph runs on
+# burgas_south / burgas_south_4x4_tracks. Pass region + crossing_a + crossing_b to compute them from a graph instead.
 _ROAD_A_DETOUR_MIN = 113.6
 _ROAD_A_DETOUR_KM = 106.3
-_BYPASS_B_BASE_PH_DAY = 1381.0
+_BYPASS_B_DETOUR_MIN = 21.1
 _BYPASS_B_DETOUR_KM = 7.54
+_BYPASS_B_BASE_PH_DAY = 1381.0  # measured at the reference traffic and occupancy below
 _BYPASS_B_DAILY_VEHICLES = 1309.0
+_REFERENCE_JOURNEYS_A = 2500.0
+_REFERENCE_OCCUPANCY = 1.5
 _BASE_ISOLATED_POP_B = 2485
 _COMPARE_SETTLEMENTS = (
     {"id": "ahtopol", "name": "Ahtopol", "name_bg": "Ахтопол", "pop": 1419, "base_min": 16.8, "bypass_min": 35.1, "lat": 42.09959, "lon": 27.94341, "dir": "right"},
@@ -768,9 +773,9 @@ def compare_repair_options(
 ) -> dict[str, Any]:
     """Compare Road A vs Road B repair sequences with conditional objective ranking.
 
-    Supports both the Tsarevo (X027/X045) reference fixture (default when region/crossings omitted)
-    and dynamic graph computation across any bundled region network, plus opt-in Phase 3 stock-depletion
-    (`праг на запасите`) scaling.
+    Without region/crossings it uses the frozen Tsarevo case study (X027/X045); with them it computes
+    detour and isolation from that region's graph. Optional stock depletion raises the isolation cost
+    after a threshold number of days.
     """
     _validate_compare_args(
         journeys_a, occupancy, seasonal_multiplier, value_of_time_eur,
@@ -815,7 +820,7 @@ def compare_repair_options(
                 "road_a_detour_min": _ROAD_A_DETOUR_MIN,
                 "road_a_detour_km": _ROAD_A_DETOUR_KM,
                 "bypass_b_base_person_hours_per_day": _BYPASS_B_BASE_PH_DAY,
-                "bypass_b_detour_min": 21.1,
+                "bypass_b_detour_min": _BYPASS_B_DETOUR_MIN,
                 "bypass_b_detour_km": _BYPASS_B_DETOUR_KM,
                 "bypass_b_reference_daily_vehicles": _BYPASS_B_DAILY_VEHICLES,
                 "base_isolated_population_b": _BASE_ISOLATED_POP_B,
@@ -857,7 +862,7 @@ def compare_repair_options(
         scaled_pop_b is not None and daily_isolation_eur_per_person is not None
     ) else None
     c1_b_bypass_ph_day = (
-        _round_half_up(_BYPASS_B_BASE_PH_DAY * (journeys_a / 2500.0) * (occupancy / 1.5))
+        _round_half_up(_BYPASS_B_BASE_PH_DAY * (journeys_a / _REFERENCE_JOURNEYS_A) * (occupancy / _REFERENCE_OCCUPANCY))
         if (bypass_available and journeys_a is not None and occupancy is not None)
         else (0 if not bypass_available else None)
     )
@@ -867,7 +872,7 @@ def compare_repair_options(
         else None
     )
     veh_km_a_day = (journeys_a * detour_km_a) if (journeys_a is not None and detour_km_a is not None) else None
-    veh_km_bypass_day = (_BYPASS_B_DAILY_VEHICLES * (journeys_a / 2500.0) * _BYPASS_B_DETOUR_KM) if (bypass_available and journeys_a is not None) else (0.0 if not bypass_available else None)
+    veh_km_bypass_day = (_BYPASS_B_DAILY_VEHICLES * (journeys_a / _REFERENCE_JOURNEYS_A) * _BYPASS_B_DETOUR_KM) if (bypass_available and journeys_a is not None) else (0.0 if not bypass_available else None)
 
     def _calc(a_days: float | None, cut_days: float | None, byp_days: float | None) -> dict[str, Any]:
         c1_ph = (
@@ -1363,7 +1368,7 @@ def compare_repair_options(
             "heuristic": "admissible geodesic distance / v_max",
             "road_a_detour_min": detour_min_a,
             "road_a_extra_km": detour_km_a,
-            "road_b_bypass_detour_min": 21.1 if bypass_available else None,
+            "road_b_bypass_detour_min": _BYPASS_B_DETOUR_MIN if bypass_available else None,
             "road_b_bypass_extra_km": _BYPASS_B_DETOUR_KM if bypass_available else None,
         },
         "cost_of_delay": {
