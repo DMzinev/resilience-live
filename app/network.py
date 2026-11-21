@@ -170,24 +170,6 @@ class Network:
                     heapq.heappush(queue, (nd + self._heuristic_cost(v, target_coords, rate), nd, v))
         return None
 
-    def gc_route(
-        self,
-        start: int,
-        targets: set[int] | frozenset[int],
-        closed: frozenset[int] = frozenset(),
-        *,
-        vot_eur_per_h: float = 12.5,
-        voc_eur_per_km: float = 0.28,
-    ) -> dict | None:
-        """A* shortest route minimizing Generalized Travel Cost GC = VOT*(min/60) + VOC*km."""
-        return self.astar_route(
-            start,
-            targets,
-            closed,
-            weight_min=float(vot_eur_per_h) / 60.0,
-            weight_km=float(voc_eur_per_km),
-        )
-
     def closed_edges(self, ids):
         unknown = [x for x in ids if x not in self.crossings]
         if unknown or not ids:

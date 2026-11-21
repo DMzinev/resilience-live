@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response, Streami
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import assumptions, config, costs, galileo, model_proof, network, sequencing
+from . import assumptions, config, costs, galileo, network, sequencing
 from .agent import analyst, tools as agent_tools
 from .engine import Engine
 from .hazard_adapters import flood as flood_adapter
@@ -684,17 +684,6 @@ async def post_cost_sequence(request: Request, body: SequenceRequest):
         return await asyncio.to_thread(_compute_sequence_and_voi, request.app.state.net, body)
     except ValueError as err:
         raise HTTPException(422, str(err))
-
-
-@app.get("/v1/costs/proof")
-async def get_cost_model_proof(request: Request, region: str = "burgas_south"):
-    """Execute self-verifying mathematical proofs of A* optimality/admissibility and cost-model identities."""
-    _check_compute_rate_limit(request)
-    try:
-        net = request.app.state.net if region == "burgas_south" else network.load_region(region)
-        return await asyncio.to_thread(model_proof.run_proofs, net)
-    except ValueError as err:
-        raise HTTPException(404, str(err))
 
 
 @app.get("/v1/eu/space-resilience")
