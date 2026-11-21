@@ -52,7 +52,7 @@ let NET = null, SNAP = null, markers = {}, networkLayer = null, settlementLayer 
 const NET_CACHE = {};
 const SCEN_CACHE = {};
 const COMPARE_CACHE = {};
-let netReqSeq = 0, scenReqSeq = 0, compareReqSeq = 0;
+let netReqSeq = 0, scenReqSeq = 0, compareReqSeq = 0, repairPlanSeq = 0, voiReqSeq = 0;
 let ACTIVE_MODE = "live"; // "live" | "s1" | "s2" | "repair" | "custom"
 let ACTIVE_REGION = "burgas_south";
 let DRAWER_OPEN = false;
@@ -78,6 +78,16 @@ let SCEN_STATE = {
   repairHospFirst: false,
   repairSearch: "",
   repairOnlyHosp: false,
+  repairCrews: 1,
+  repairBudgetM: "",
+  repairPlan: null,
+  repairPlanLoading: false,
+  repairPlanError: null,
+  voiResult: null,
+  voiLoading: false,
+  voiError: null,
+  uploadLoading: false,
+  uploadError: null,
   compare: null,
   compareLoading: false,
   compareError: null,
@@ -226,6 +236,8 @@ function computeS1Economics() {
       bypassSetupEur: sb.bypass_setup_eur ?? 0,
       compEur: sb.comprehensive_indirect_eur,
       uncertaintyRange: sb.uncertainty_range_eur || null,
+      mc: o.monte_carlo || null,
+      winProb: o.win_probability ?? null,
       transportOnlyEur: o.transport_only_eur ?? null,
       compSavedVsNoAction: o.comprehensive_saved_vs_no_action_eur ?? null,
       hospBreached: Boolean(o.hospital_constraint_breached),
@@ -388,6 +400,8 @@ function activateTab(tabName) {
   if (pane) pane.classList.add("on");
   if (tabName === "repair" && !REPAIR && !repairLoading) {
     loadRepair(false);
+  } else if (tabName === "analyst" && !$("#analyst")?.innerHTML.trim()) {
+    renderAnalystTab();
   }
 }
 
@@ -551,6 +565,13 @@ const ACTIONS = {
   option: (d) => focusSlide4Option(Number(d.opt)),
   settlement: (d) => focusSettlement(Number(d.lat), Number(d.lon)),
   repair: (d) => repairFocus(d.id),
+  focusCrossing: (d) => {
+    const c = NET?.crossings?.find((x) => x.id === d.id);
+    if (c) {
+      map.setView([c.lat, c.lon], 13);
+      openCrossing(c.id);
+    }
+  },
 };
 
 function applyS1Preset(name) {
@@ -753,6 +774,16 @@ function paintScenarioOverlay() {
     }).addTo(scenarioLayer);
     const b = geo.getBounds();
     if (b.isValid()) bounds.push(b);
+  }
+
+  if (ov.flood_geojson) {
+    const fgeo = L.geoJSON(ov.flood_geojson, {
+      interactive: false,
+      pointToLayer: (_, ll) => L.circleMarker(ll, { radius: 6, color: C.hospital, fillColor: C.hospital, fillOpacity: 0.7 }),
+      style: { color: C.hospital, weight: 2, fillColor: C.hospital, fillOpacity: 0.28 },
+    }).addTo(scenarioLayer);
+    const fb = fgeo.getBounds();
+    if (fb.isValid()) bounds.push(fb);
   }
 
   (ov.closed_edges || []).forEach((ce) => {
@@ -1066,7 +1097,9 @@ function slide4SpreadsheetHtml() {
             <div class="opt-metric">
               <small>${tr("Моделиран пълен разход", "Total modelled cost")}</small>
               <b>${o.compEur == null ? tr("Неизвестно", "Unknown") : fmtEur(o.compEur)}</b>
-              ${o.uncertaintyRange ? `<div class="sub-range">${tr("Диапазон:", "Range:")} ${fmtShortEur(o.uncertaintyRange.low)} – ${fmtShortEur(o.uncertaintyRange.high)}</div>` : ""}
+              ${o.mc
+                ? `<div class="sub-range">MC P10–90: ${fmtShortEur(o.mc.p10_eur)} – ${fmtShortEur(o.mc.p90_eur)}${o.winProb != null ? ` · <b>${Math.round(o.winProb * 100)}%</b> ${tr("най-нисък", "lowest")}` : ""}</div>`
+                : (o.uncertaintyRange ? `<div class="sub-range">${tr("Диапазон:", "Range:")} ${fmtShortEur(o.uncertaintyRange.low)} – ${fmtShortEur(o.uncertaintyRange.high)}</div>` : "")}
               <small>${tr("Обходи C1:", "Detour C1:")} ${o.c1Ph == null ? tr("неизв.", "Unknown") : `${fmt(o.c1Ph)} ${tr("ч.ч.", "p-h")}`}</small>
             </div>
           </div>
@@ -1286,7 +1319,12 @@ function scenarioBarHtml() {
         "Поток на живо за Южно Бургаско (АПИ, Copernicus, GloFAS, Meteoalarm). Кликнете върху мост на картата за 24 ч оценка.",
         "Live monitoring for Burgas South (Road Agency, Copernicus, GloFAS, Meteoalarm). Click any crossing on the map for a 24 h impact estimate."
       )
-    : ACTIVE_MODE === "s2"
+    : ACTIVE_MODE === "custom"
+      ? tr(
+          "Потребителска симулация (единичен мост или качен GeoJSON полигон): прекъсвания C1–C5 и обходи.",
+          "Custom hazard simulation (single crossing or uploaded GeoJSON polygon): C1–C5 impact & detours."
+        )
+      : ACTIVE_MODE === "s2"
       ? tr(
           "Сценарий горски пожар (Copernicus EMSR738): влияние върху обекти и обходни маршрути.",
           "Wildfire scenario (Copernicus EMSR738): affected facilities and detour routes."
@@ -1392,9 +1430,9 @@ function bindScenarioControls() {
 }
 
 function costCardsHtml(cost, brief, compact = true) {
-  if (SCEN_STATE.loading) return `<div class="card muted">${tr("Изчисляване на сценария…", "Computing scenario…")}</div>`;
+  if (SCEN_STATE.loading || SCEN_STATE.uploadLoading) return `<div class="card muted">${tr("Изчисляване на сценария…", "Computing scenario…")}</div>`;
   if (SCEN_STATE.error) return `<div class="card">Error: ${esc(SCEN_STATE.error)}</div>`;
-  if (!cost || !brief) return "";
+  if (!cost) return "";
   const comp = cost.components;
   const c1 = comp.C1_detour_delay, c2 = comp.C2_access_loss, c3 = comp.C3_isolation, c4 = comp.C4_service_outage, c5 = comp.C5_displacement;
   const tiers = Object.values(c2.tiers || {});
@@ -1462,12 +1500,12 @@ function costCardsHtml(cost, brief, compact = true) {
     </div>
     ${unservedBadgeHtml}${odLineHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(ov.interim_route.label)}</div>` : ""}
-    <div class="card">
+    ${brief ? `<div class="card">
       <b>${tr("Обяснима обосновка", "Deterministic Briefing")}</b>
       <span class="pill st-${brief.confidence === "high" ? "reopened" : brief.confidence === "medium" ? "suspected" : "reported"}">${esc(brief.confidence)}</span>
       <p style="margin:8px 0">${esc(brief.narrative)}</p>
       ${(brief.priority_actions || []).map((a) => `<div class="act high"><b>${esc(a.action)}</b><br><span class="muted">${esc(a.reason)} (${esc((a.evidence_ids || []).join(", "))})</span></div>`).join("")}
-    </div>
+    </div>` : ""}
     <div class="table-wrap">
       <table><tr><th>${tr("Ниво", "Tier")}</th><th>${tr("Праг", "Threshold")}</th><th>${tr("Над прага", "Lose access")}</th><th>${tr("Изолирани", "Isolated")}</th></tr>
         ${tiers.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.threshold_min} min</td><td>${t.people_losing_access == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_losing_access)}</td><td>${t.people_isolated == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_isolated)}</td></tr>`).join("")}
@@ -1552,12 +1590,52 @@ function renderSituation() {
             <button type="button" id="openS1FromLive" class="primary-btn">${tr("Отвори Царево (А/Б)", "Open Tsarevo (A/B)")}</button>
             <button type="button" id="openGabrovoFromLive" class="ghost">${tr("Отвори Габрово (NACH)", "Open Gabrovo (NACH)")}</button>
           </div>
-        </div>`}`;
+        </div>`}
+    <div class="card">
+      <div class="top">
+        <b>${tr("Теренна проверка с най-висока стойност (VOI / EVPI)", "Field scout inspection priority (VOI / EVPI)")}</b>
+        <button type="button" id="runLiveVoi" class="ghost" ${SCEN_STATE.voiLoading ? "disabled" : ""}>${SCEN_STATE.voiLoading ? tr("Изчисляване…", "Ranking…") : tr("Провери на терен първо (VOI)", "Field scout priority (VOI)")}</button>
+      </div>
+      <div class="muted" style="font-size:11.5px;margin-top:4px">
+        ${tr("Подрежда несигурните мостове по очаквана спестена вреда при проверка (до 20 кандидата, първо болничните коридори).", "Ranks uncertain crossings by expected harm reduced from inspection (up to 20 candidates, hospital corridors first).")}
+      </div>
+      ${SCEN_STATE.voiError ? `<div class="callout warn" style="margin-top:8px;margin-bottom:0">${esc(SCEN_STATE.voiError)}</div>` : ""}
+      ${SCEN_STATE.voiResult?.recommendations?.length ? `
+        <div class="table-wrap" style="margin-top:8px;margin-bottom:0">
+          <table class="sheet-table">
+            <tr><th>#</th><th>${tr("Мост", "Crossing")}</th><th class="num">EVPI €</th><th class="num">${tr("Риск", "At risk")}</th></tr>
+            ${SCEN_STATE.voiResult.recommendations.map((r, idx) => `
+              <tr class="opt-row" data-action="focusCrossing" data-id="${esc(r.id)}" tabindex="0">
+                <td><b>${idx + 1}</b></td>
+                <td>${esc(r.name)}${r.hospital_priority ? ` <span class="badge-hosp">${tr("Болница", "Hospital")}</span>` : ""}</td>
+                <td class="num">${fmt(r.evpi_eur)} €</td>
+                <td class="num">${fmt((r.population_disconnected || 0) + (r.population_losing_access || 0))}</td>
+              </tr>`).join("")}
+          </table>
+        </div>` : ""}
+    </div>`;
   bindScenarioControls();
   sitEl.scrollTop = prevScroll;
   $("#liveToSources")?.addEventListener("click", () => activateTab("sources"));
   $("#openS1FromLive")?.addEventListener("click", () => selectMode("s1"));
   $("#openGabrovoFromLive")?.addEventListener("click", () => selectMode("repair_jump"));
+  $("#runLiveVoi")?.addEventListener("click", async () => {
+    const mySeq = ++voiReqSeq;
+    SCEN_STATE.voiLoading = true;
+    SCEN_STATE.voiError = null;
+    renderSituation();
+    try {
+      const res = await postJson("/v1/voi/rank", { region: "burgas_south", hours: 24, hospitals_first: true, top_n: 5 });
+      if (mySeq === voiReqSeq) SCEN_STATE.voiResult = res;
+    } catch (err) {
+      if (mySeq === voiReqSeq) SCEN_STATE.voiError = err.message;
+    } finally {
+      if (mySeq === voiReqSeq) {
+        SCEN_STATE.voiLoading = false;
+        renderSituation();
+      }
+    }
+  });
   tick();
 }
 
@@ -1608,6 +1686,7 @@ function dynCompareHtml() {
   const opts = (d.options || []).filter((o) => o.option === 1 || o.option === 2);
   const comp = d.comparison || {};
   const cs = d.case_study?.frozen_inputs || {};
+  const ji = d.joint_closure_interaction || cs.joint_closure_interaction || null;
   return `<div class="card">
     <div class="top">
       <b>${esc(d.case_study?.name || tr("Сравнение на два моста", "Two-bridge comparison"))}</b>
@@ -1615,7 +1694,7 @@ function dynCompareHtml() {
     </div>
     <div class="muted" style="font-size:11.5px;margin-top:4px">
       ${tr("Обход по Път А:", "Road A detour:")} <b>${cs.road_a_detour_min == null ? tr("прекъснат", "severed") : `+${cs.road_a_detour_min} ${tr("мин", "min")}`}</b> ·
-      ${tr("Изолирани при Б:", "Isolated on B:")} <b>${fmt(cs.base_isolated_population_b || 0)}</b>
+      ${tr("Изолирани при Б:", "Isolated on B:")} <b>${fmt(cs.base_isolated_population_b || 0)}</b>${ji ? ` · ${tr("Заедно А+Б изол.:", "Joint A+B isolated:")} <b>${fmt(ji.isolated_pop_joint_ab)}</b>${ji.synergy_extra_isolated_pop > 0 ? ` (+${fmt(ji.synergy_extra_isolated_pop)} ${tr("синергия", "synergy")})` : ""}` : ""}
     </div>
     ${(d.data_gaps || []).length ? `<div class="econ-note" style="color:var(--reported)">${d.data_gaps.map(esc).join(" ")}</div>` : ""}
     ${opts.map((o) => {
@@ -1659,11 +1738,18 @@ function renderAnalystTab() {
         <label>${tr("Тест на единичен мост:", "Single crossing test:")} <select id="anCustomCross">${makeOpts(prevCid)}</select></label>
         <button class="ghost" id="anCustomRun">${tr("24 ч тест", "Simulate 24 h")}</button>
       </div>
-      <div class="form-row" style="margin-top:4px;padding-top:8px;border-top:1px solid var(--line);margin-bottom:0">
+      <div class="form-row" style="margin-top:4px;padding-top:8px;border-top:1px solid var(--line)">
         <label>${tr("Сравни два моста — А:", "Compare bridges — A:")} <select id="anCmpA">${makeOpts(prevA)}</select></label>
         <label>${tr("Б:", "B:")} <select id="anCmpB">${makeOpts(prevB)}</select></label>
         <button class="ghost" id="anCmpRun">${tr("Сравни А/Б", "Compare A/B")}</button>
       </div>
+      <div class="form-row" style="margin-top:4px;padding-top:8px;border-top:1px solid var(--line);margin-bottom:0">
+        <label style="flex:1">${tr("Качи GeoJSON наводнение (Copernicus / CEMS):", "Upload flood GeoJSON (Copernicus / CEMS):")}
+          <input type="file" id="floodFileInput" accept=".geojson,.json,application/geo+json,application/json">
+        </label>
+        <button type="button" class="ghost" id="floodSampleBtn" ${SCEN_STATE.uploadLoading ? "disabled" : ""}>${SCEN_STATE.uploadLoading ? tr("Анализ…", "Analysing…") : tr("Пробен полигон (Царево)", "Sample polygon (Tsarevo)")}</button>
+      </div>
+      ${SCEN_STATE.uploadError ? `<div class="callout warn" style="margin-top:8px;margin-bottom:0">${esc(SCEN_STATE.uploadError)}</div>` : ""}
     </div>
     ${dynCompareHtml()}
     <div id="anOut">${SCEN_STATE.loading || SCEN_STATE.error || SCEN_STATE.cost ? costCardsHtml(SCEN_STATE.cost, SCEN_STATE.brief, false) : `<p class="muted">${tr("Изберете сценарий, единичен мост или двойка мостове горе за подробен отчет.", "Choose a preset scenario, single crossing, or bridge pair above for a detailed briefing.")}</p>`}</div>`;
@@ -1705,6 +1791,59 @@ function renderAnalystTab() {
       renderAnalystTab();
     }
   });
+  async function runFloodUpload(geojson, eventId = "uploaded-flood") {
+    const mySeq = ++scenReqSeq;
+    clearRepair();
+    ACTIVE_MODE = "custom";
+    SCEN_STATE.uploadLoading = true;
+    SCEN_STATE.uploadError = null;
+    SCEN_STATE.error = null;
+    renderAnalystTab();
+    try {
+      const res = await postJson("/v1/hazards/upload", {
+        geojson,
+        region: "burgas_south",
+        event_id: eventId,
+        hours: 24,
+        traffic_mode: "road_class_default",
+        seasonal_multiplier: 1.0,
+      });
+      if (mySeq !== scenReqSeq) return;
+      if (ACTIVE_REGION !== "burgas_south") await loadNetwork("burgas_south", false);
+      if (mySeq !== scenReqSeq) return;
+      SCEN_STATE.cost = res;
+      SCEN_STATE.brief = null;
+    } catch (err) {
+      if (mySeq === scenReqSeq) SCEN_STATE.uploadError = err.message;
+    } finally {
+      if (mySeq === scenReqSeq) {
+        SCEN_STATE.uploadLoading = false;
+        paintScenarioOverlay();
+        updateLegend();
+        renderSituation();
+        renderAnalystTab();
+      }
+    }
+  }
+  $("#floodSampleBtn")?.addEventListener("click", () => {
+    const lat = S1_BRIDGES.B.lat, lon = S1_BRIDGES.B.lon, dLat = 0.006, dLon = 0.008;
+    const ring = [[lon - dLon, lat - dLat], [lon + dLon, lat - dLat], [lon + dLon, lat + dLat], [lon - dLon, lat + dLat], [lon - dLon, lat - dLat]];
+    runFloodUpload({
+      type: "FeatureCollection",
+      features: [{ type: "Feature", properties: { name: "Tsarevo sample polygon" }, geometry: { type: "Polygon", coordinates: [ring] } }],
+    }, "sample-tsarevo-flood");
+  });
+  $("#floodFileInput")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      await runFloodUpload(parsed, file.name.slice(0, 60));
+    } catch (err) {
+      SCEN_STATE.uploadError = err.message;
+      renderAnalystTab();
+    }
+  });
 }
 
 function renderFeeds() {
@@ -1714,8 +1853,9 @@ function renderFeeds() {
 
 function render() {
   syncOperatorUi();
+  renderAnalystTab();
   if (!SNAP) return;
-  renderSituation(); renderAnalystTab(); renderFeeds();
+  renderSituation(); renderFeeds();
 }
 
 // A new snapshot only changes live panels; scenario and analyst inputs are left alone so typing is not lost
@@ -1766,7 +1906,10 @@ const stepColor = (n) => (n <= 10 ? C.confirmed : n <= 30 ? C.reported : C.suspe
 
 function clearRepair() {
   repairReqSeq++;
+  repairPlanSeq++;
   repairLoading = false;
+  SCEN_STATE.repairPlan = null;
+  SCEN_STATE.repairPlanLoading = false;
   [repairLayer, nachLayer].forEach((l) => l && l.remove());
   repairLayer = nachLayer = null;
   if (REPAIR) { REPAIR = null; renderRepairTab(); }
@@ -1783,6 +1926,12 @@ function computeWeightedSequence() {
   if (!REPAIR) return { rows: [], wNorm: base };
   const sum = (WEIGHTS.b + WEIGHTS.c + WEIGHTS.a) || 1;
   const wb = WEIGHTS.b / sum, wc = WEIGHTS.c / sum, wa = WEIGHTS.a / sum;
+  if (SCEN_STATE.repairPlan?.sequence) {
+    return {
+      rows: SCEN_STATE.repairPlan.sequence.map((r) => ({ ...r, sens: r.sensitivity || null })),
+      wNorm: SCEN_STATE.repairPlan.weights || { b: wb, c: wc, a: wa },
+    };
+  }
   const unitMap = {};
   REPAIR.units.forEach((u) => { unitMap[u.id] = u; });
   const hospCut = (r) => (unitMap[r.unit]?.share_c || 0) > 0.005 || (r.gain_c || 0) > 0.002;
@@ -1814,6 +1963,36 @@ function computeWeightedSequence() {
   return { rows: scored, wNorm: atServerWeights ? base : { b: wb, c: wc, a: wa } };
 }
 
+async function fetchRepairPlan() {
+  if (!REPAIR) return;
+  const mySeq = ++repairPlanSeq;
+  SCEN_STATE.repairPlanLoading = true;
+  SCEN_STATE.repairPlanError = null;
+  const rawB = String(SCEN_STATE.repairBudgetM ?? "").trim();
+  const budgetEur = rawB === "" ? null : Math.max(0, Number(rawB) * 1e6);
+  try {
+    const res = await postJson("/v1/repair/plan", {
+      region: REPAIR_REGION,
+      crews: Math.min(10, Math.max(1, Number(SCEN_STATE.repairCrews || 1))),
+      budget_eur: budgetEur !== null && Number.isFinite(budgetEur) ? budgetEur : null,
+      hospitals_first: Boolean(SCEN_STATE.repairHospFirst),
+      weight_b: Number(WEIGHTS.b),
+      weight_c: Number(WEIGHTS.c),
+      weight_a: Number(WEIGHTS.a),
+    });
+    if (mySeq !== repairPlanSeq) return;
+    SCEN_STATE.repairPlan = res;
+    paintRepair(false);
+  } catch (err) {
+    if (mySeq === repairPlanSeq) SCEN_STATE.repairPlanError = err.message;
+  } finally {
+    if (mySeq === repairPlanSeq) {
+      SCEN_STATE.repairPlanLoading = false;
+      renderRepairTab();
+    }
+  }
+}
+
 async function loadRepair(force = false) {
   const mySeq = ++repairReqSeq;
   scenReqSeq++;
@@ -1840,6 +2019,7 @@ async function loadRepair(force = false) {
     updateLegend();
     renderSituation();
     renderAnalystTab();
+    fetchRepairPlan();
   } catch (err) {
     if (mySeq === repairReqSeq) repairError = err.message;
   } finally {
@@ -1873,13 +2053,16 @@ function paintRepair(fit = false) {
     style: (f) => ({ color: DEPTH_COLORS[f.properties.depth_class] || C["accent-bright"], weight: 0, fillColor: DEPTH_COLORS[f.properties.depth_class] || C["accent-bright"], fillOpacity: 0.32 }),
   }).addTo(repairLayer);
 
+  const hasPlan = Boolean(SCEN_STATE.repairPlan?.sequence);
   REPAIR.units.forEach((u) => {
-    const st = stepByUnit[u.id] || u.greedy_step;
-    const col = stepColor(st);
-    L.polyline(u.shape, { interactive: false, color: C.bg, weight: 8, opacity: 0.65 }).addTo(repairLayer);
-    L.polyline(u.shape, { color: col, weight: 5, opacity: 0.95 })
+    const st = stepByUnit[u.id];
+    const funded = !hasPlan || st != null;
+    const rankNum = st ?? u.greedy_step;
+    const col = funded ? stepColor(rankNum) : C.off;
+    L.polyline(u.shape, { interactive: false, color: C.bg, weight: 8, opacity: funded ? 0.65 : 0.25 }).addTo(repairLayer);
+    L.polyline(u.shape, { color: col, weight: funded ? 5 : 3, opacity: funded ? 0.95 : 0.45 })
       .bindTooltip(
-        `<b>#${st} ${esc(u.name)}</b><br>${fmt(u.cost_eur)} € · ${u.time_days} ${tr("д", "d")} · B ${(u.share_b * 100).toFixed(0)}% / C ${(u.share_c * 100).toFixed(0)}% / A ${(u.share_a * 100).toFixed(0)}%`,
+        `<b>${funded ? `#${rankNum}` : tr("Отложен", "Deferred")} ${esc(u.name)}</b><br>${fmt(u.cost_eur)} € · ${u.time_days} ${tr("д", "d")} · B ${(u.share_b * 100).toFixed(0)}% / C ${(u.share_c * 100).toFixed(0)}% / A ${(u.share_a * 100).toFixed(0)}%`,
         { sticky: false }
       )
       .on("mouseover", function () { this.setStyle({ weight: 8, opacity: 1 }); this.bringToFront(); })
@@ -1932,19 +2115,25 @@ function renderRepairRows() {
     return true;
   });
   const rows = repairAll ? filtered : filtered.slice(0, 15);
+  const pt = SCEN_STATE.repairPlan?.totals;
+  const deferNote = pt && pt.deferred_count > 0
+    ? `<div class="callout warn" style="margin:4px 0 8px">${tr("Извън бюджета (отложени):", "Deferred beyond budget:")} <b>${fmt(pt.deferred_count)}</b> (${fmt(pt.deferred_cost_eur)} €)</div>`
+    : "";
   wrap.innerHTML = filtered.length ? `
+    ${deferNote}
     <div class="table-wrap">
       <table class="sheet-table"><tr><th>#</th><th>${tr("Участък", "Section")}</th><th class="num">${tr("Ремонт €", "Cost €")}</th><th class="num">${tr("Дни", "Days")}</th></tr>
         ${rows.map((r) => {
           const deltaStr = r.rank_delta > 0 ? ` <span style="color:${C.ok}">+${r.rank_delta}</span>` : r.rank_delta < 0 ? ` <span style="color:${C.reported}">${r.rank_delta}</span>` : "";
           const hospBadge = r.hosp_cut ? ` <span class="badge-hosp">${tr("Болница", "Hospital")}</span>` : "";
+          const crewBadge = r.crew ? ` <span class="label">${tr("Е", "C")}${Number(r.crew)}</span>` : "";
           const sensLine = r.sens ? `<div class="sub-range">P10–90: ${r.sens.rank_p10}–${r.sens.rank_p90}</div>` : "";
-          return `<tr class="opt-row" data-action="repair" data-id="${esc(r.unit)}" tabindex="0"><td><span class="dot" style="background:${stepColor(r.step)}"></span><b>${r.step}</b>${deltaStr}${sensLine}</td><td>${esc(r.name)}${hospBadge}</td>
+          return `<tr class="opt-row" data-action="repair" data-id="${esc(r.unit)}" tabindex="0"><td><span class="dot" style="background:${stepColor(r.step)}"></span><b>${r.step}</b>${deltaStr}${sensLine}</td><td>${esc(r.name)}${hospBadge}${crewBadge}</td>
           <td class="num">${fmt(r.cost_eur)}</td><td class="num">${r.start_day}–${r.end_day}</td></tr>`;
         }).join("")}</table>
     </div>
     ${filtered.length > 15 ? `<div class="ops" style="margin-top:8px"><button id="repairMore" class="ghost">${repairAll ? tr("Топ 15", "Top 15") : `${tr("Всички", "All")} ${filtered.length}`}</button></div>` : ""}`
-    : `<p class="muted">${tr("Няма съвпадащи участъци.", "No matching sections.")}</p>`;
+    : `${deferNote}<p class="muted">${tr("Няма съвпадащи участъци.", "No matching sections.")}</p>`;
   $("#repairMore")?.addEventListener("click", () => { repairAll = !repairAll; renderRepairRows(); });
 }
 
@@ -1965,6 +2154,7 @@ function renderRepairTab() {
   }
   const { wNorm } = computeWeightedSequence();
   const t = REPAIR.totals;
+  const pt = SCEN_STATE.repairPlan?.totals;
   const shown = nachLayer && map.hasLayer(nachLayer);
   const wPreset = SCEN_STATE.repairHospFirst ? "hosp"
     : (Math.abs(wNorm.b - 0.4) < 0.03 && Math.abs(wNorm.c - 0.4) < 0.03) ? "bal"
@@ -1972,14 +2162,31 @@ function renderRepairTab() {
   box.innerHTML = `
     ${repairNoticeHtml()}
     <div class="kpis">
-      <div class="kpi"><b>${fmt(t.repair_sections)}</b><small>${t.closed_km} km</small></div>
-      <div class="kpi"><b>${(t.cost_eur / 1e6).toFixed(1)} M €</b><small>${tr("ремонт", "cost")}</small></div>
-      <div class="kpi"><b>${fmt(t.people_without_life_critical_access_at_start)}</b><small>${tr("без болница", "cut off")}</small></div>
+      ${pt ? `
+        <div class="kpi"><b>${fmt(pt.funded_units)}/${fmt(pt.total_units)}</b><small>${pt.deferred_count > 0 ? tr("в бюджета", "funded") : `${t.closed_km} km`}</small></div>
+        <div class="kpi"><b>${(pt.total_funded_cost_eur / 1e6).toFixed(1)} M €</b><small>${tr(`за ${pt.finish_day}д (${SCEN_STATE.repairCrews}×)`, `in ${pt.finish_day}d (${SCEN_STATE.repairCrews}×)`)}</small></div>
+        <div class="kpi"><b>${pt.days_to_restore_all_hospitals == null ? `${pt.hospital_share_restored_pct}%` : `${pt.days_to_restore_all_hospitals} ${tr("д", "d")}`}</b><small>${pt.days_to_restore_all_hospitals == null ? tr("болничен дял", "hospital share") : tr("до болници", "all hospitals")}</small></div>
+      ` : `
+        <div class="kpi"><b>${fmt(t.repair_sections)}</b><small>${t.closed_km} km</small></div>
+        <div class="kpi"><b>${(t.cost_eur / 1e6).toFixed(1)} M €</b><small>${tr("ремонт", "cost")}</small></div>
+        <div class="kpi"><b>${fmt(t.people_without_life_critical_access_at_start)}</b><small>${tr("без болница", "cut off")}</small></div>
+      `}
     </div>
     <div class="presets" aria-label="${tr("Приоритетни профили", "Priority profiles")}">
       <button type="button" class="chip ${wPreset === "bal" ? "active" : ""}" id="wPreBal">${tr("Баланс 40/40/20", "Balanced 40/40/20")}</button>
       <button type="button" class="chip ${wPreset === "hosp" ? "active" : ""}" id="wPreHosp">${tr("Болници първо", "Hospitals first")}</button>
       <button type="button" class="chip ${wPreset === "nach" ? "active" : ""}" id="wPreNach">${tr("Свързаност NACH", "NACH connectivity")}</button>
+    </div>
+    <div class="form-row" style="margin:4px 0">
+      <label>${tr("Екипи", "Crews")}
+        <select id="repairCrews">
+          ${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${Number(SCEN_STATE.repairCrews) === n ? "selected" : ""}>${n}</option>`).join("")}
+        </select>
+      </label>
+      <label>${tr("Бюджет (M €)", "Budget (M €)")}
+        <input type="number" id="repairBudgetM" min="0" max="50" step="0.5" value="${esc(SCEN_STATE.repairBudgetM)}" placeholder="∞" style="width:74px">
+      </label>
+      ${pt ? `<span class="muted" style="font-size:11.5px">${tr("Финиш:", "Finish:")} <b>${pt.finish_day} ${tr("д", "d")}</b> (${pt.speedup_vs_single_crew}×)</span>` : ""}
     </div>
     <div class="search-row">
       <input type="search" id="repairSearch" value="${esc(SCEN_STATE.repairSearch)}" placeholder="${tr("Търси път или №…", "Filter road or rank…")}" aria-label="${tr("Филтър по участък", "Filter sections")}">
@@ -1994,6 +2201,7 @@ function renderRepairTab() {
       <button type="button" class="link-btn" data-action="fitall">${tr("Цялата област", "Fit all 187")}</button>
       <button type="button" class="link-btn" id="repairReload">${tr("Презареди", "Reload")}</button>
     </div>
+    ${SCEN_STATE.repairPlanError ? `<div class="callout warn" style="margin-bottom:8px">${esc(SCEN_STATE.repairPlanError)}</div>` : ""}
     <div id="repairRowsWrap"></div>
     <details class="drawer" id="repairWeightsDrawer" ${REPAIR_WEIGHTS_OPEN ? "open" : ""}>
       <summary>${tr("Тегла (w1, w2, w3), крива и формула P_s", "Custom weights (w1, w2, w3), curve & P_s formula")} <span>▾</span></summary>
@@ -2002,7 +2210,7 @@ function renderRepairTab() {
         <div class="w-row"><label for="wSliderC">w2 C (${tr("Болница", "Hospital")})</label><input id="wSliderC" type="range" min="0" max="1" step="0.05" value="${WEIGHTS.c}"><span class="w-val" id="wValC">${(wNorm.c * 100).toFixed(0)}%</span></div>
         <div class="w-row"><label for="wSliderA">w3 A (NACH)</label><input id="wSliderA" type="range" min="0" max="1" step="0.05" value="${WEIGHTS.a}"><span class="w-val" id="wValA">${(wNorm.a * 100).toFixed(0)}%</span></div>
       </div>
-      <div style="margin-top:8px">${repairCurveSvg(REPAIR.curve)}</div>
+      <div style="margin-top:8px">${repairCurveSvg(SCEN_STATE.repairPlan?.harm_curve || REPAIR.curve)}</div>
       <p class="muted" style="font-size:11.5px;margin-top:6px">P_s = (w1·ΔL_s + w2·ΔA_s + w3·NACH_s) / (C_s·T_s)</p>
     </details>`;
   box.scrollTop = prevScroll;
@@ -2013,6 +2221,7 @@ function renderRepairTab() {
     SCEN_STATE.repairHospFirst = hospFirst;
     paintRepair();
     renderRepairTab();
+    fetchRepairPlan();
   };
   $("#wPreBal")?.addEventListener("click", () => applyProfile(serverWeights(), false));
   $("#wPreHosp")?.addEventListener("click", () => applyProfile(serverWeights(), true));
@@ -2027,15 +2236,17 @@ function renderRepairTab() {
     if ($("#wValC")) $("#wValC").textContent = `${((c / s) * 100).toFixed(0)}%`;
     if ($("#wValA")) $("#wValA").textContent = `${((a / s) * 100).toFixed(0)}%`;
   };
-  const onWeightChange = () => { previewWeights(); paintRepair(); renderRepairTab(); };
+  const onWeightChange = () => { previewWeights(); paintRepair(); renderRepairTab(); fetchRepairPlan(); };
   ["#wSliderB", "#wSliderC", "#wSliderA"].forEach((sel) => {
     $(sel)?.addEventListener("input", previewWeights);
     $(sel)?.addEventListener("change", onWeightChange);
   });
+  $("#repairCrews")?.addEventListener("change", (e) => { SCEN_STATE.repairCrews = Math.min(10, Math.max(1, Number(e.target.value || 1))); fetchRepairPlan(); });
+  $("#repairBudgetM")?.addEventListener("change", (e) => { SCEN_STATE.repairBudgetM = e.target.value; fetchRepairPlan(); });
   $("#repairSearch")?.addEventListener("input", (e) => { SCEN_STATE.repairSearch = e.target.value; renderRepairRows(); });
   $("#repairOnlyHosp")?.addEventListener("change", (e) => { SCEN_STATE.repairOnlyHosp = e.target.checked; renderRepairRows(); });
-  $("#repairHospFirst")?.addEventListener("change", (e) => { SCEN_STATE.repairHospFirst = e.target.checked; paintRepair(); renderRepairTab(); });
-  $("#repairReload")?.addEventListener("click", () => loadRepair(true));
+  $("#repairHospFirst")?.addEventListener("change", (e) => { SCEN_STATE.repairHospFirst = e.target.checked; paintRepair(); renderRepairTab(); fetchRepairPlan(); });
+  $("#repairReload")?.addEventListener("click", () => { SCEN_STATE.repairPlan = null; loadRepair(true); });
   $("#repairNach")?.addEventListener("change", (e) => { e.target.checked ? nachLayer.addTo(map) : nachLayer.remove(); });
 }
 
