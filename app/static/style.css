@@ -388,6 +388,14 @@ dialog.modal-card::backdrop { background:var(--scrim); }
 .w-lg { width:88px; }
 .w-full { width:100%; }
 .gap-list { margin:8px 0 0 16px; }
+.kpi-why { cursor:pointer; border-radius:4px; transition:background .12s; }
+.kpi-why:hover { background:var(--hover-row); }
+.kpi-why[aria-expanded="true"] { background:var(--active-row); }
+.why-hint { display:inline-block; margin-top:4px; font-size:11px; color:var(--accent-soft); text-decoration:underline; }
+.why-card { border-color:var(--accent-border); background:var(--surface); color:var(--text); }
+.why-dl { display:grid; grid-template-columns:132px minmax(0, 1fr); gap:4px 8px; margin:8px 0 0; font-size:12px; }
+.why-dl dt { color:var(--muted); font-weight:600; }
+.why-dl dd { margin:0; color:var(--text); overflow-wrap:anywhere; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

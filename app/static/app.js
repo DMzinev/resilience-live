@@ -60,6 +60,8 @@ let ACTIVE_REGION = "burgas_south";
 let DRAWER_OPEN = false;
 let ADV_DRAWER_OPEN = false;
 let SETTLE_DRAWER_OPEN = false;
+let DETAIL_DRAWER_OPEN = false;
+let WHY_KEY = null;
 let REPAIR_WEIGHTS_OPEN = false;
 let SELECTED_OPT = 1; // 1 = First Road A, 2 = First Road B, 3 = Temporary bypass B + A
 let WEIGHTS = { b: 0.4, c: 0.4, a: 0.2 };
@@ -645,7 +647,20 @@ const ACTIONS = {
   print: () => window.print(),
   preset: (d) => applyS1Preset(d.preset),
   fitall: () => fitRepairBounds(false),
-  option: (d) => focusSlide4Option(Number(d.opt)),
+  option: (d) => {
+    const optNum = Number(d.opt);
+    const key = `opt${optNum}`;
+    WHY_KEY = (SELECTED_OPT === optNum && WHY_KEY === key) ? null : key;
+    focusSlide4Option(optNum);
+  },
+  why: (d) => {
+    WHY_KEY = WHY_KEY === d.why ? null : d.why;
+    renderSituation();
+  },
+  whyClose: () => {
+    WHY_KEY = null;
+    renderSituation();
+  },
   settlement: (d) => focusSettlement(Number(d.lat), Number(d.lon)),
   repair: (d) => repairFocus(d.id),
   retryLive: () => retryLiveSituation(),
@@ -1345,9 +1360,11 @@ function slide4SpreadsheetHtml() {
                 ? `<div class="sub-range">MC P10–90: ${fmtShortEur(o.mc.p10_eur)} – ${fmtShortEur(o.mc.p90_eur)}${o.winProb != null ? ` · <b>${Math.round(o.winProb * 100)}%</b> ${tr("най-нисък", "lowest")}` : ""}</div>`
                 : (o.uncertaintyRange ? `<div class="sub-range">${tr("Диапазон:", "Range:")} ${fmtShortEur(o.uncertaintyRange.low)} – ${fmtShortEur(o.uncertaintyRange.high)}</div>` : "")}
               <small>${tr("Обходи C1:", "Detour C1:")} ${o.c1Ph == null ? (trafficUnknown ? tr("нужен трафик", "needs traffic") : tr("неизв.", "Unknown")) : `${fmt(o.c1Ph)} ${tr("ч.ч.", "p-h")}`}</small>
+              <span class="why-hint">${tr("Защо това число?", "Why this number?")}</span>
             </div>
           </div>
         </div>`).join("")}
+      ${WHY_KEY && /^opt[123]$/.test(WHY_KEY) ? whyCardHtml(WHY_KEY, SCEN_STATE.cost, econ) : ""}
       <div class="econ-note">
         ${activeOpt.compEur == null
           ? (trafficUnknown
@@ -1476,6 +1493,7 @@ async function selectMode(mode) {
   }
   clearRepair();
   ACTIVE_MODE = mode;
+  WHY_KEY = null;
   SCEN_STATE.error = null;
   if (mode === "live") {
     SCEN_STATE.loading = false;
@@ -1737,6 +1755,7 @@ function bindScenarioControls() {
   $("#scenarioDrawer")?.addEventListener("toggle", (e) => { DRAWER_OPEN = e.target.open; });
   $("#settleDrawer")?.addEventListener("toggle", (e) => { SETTLE_DRAWER_OPEN = e.target.open; });
   $("#advEconDrawer")?.addEventListener("toggle", (e) => { ADV_DRAWER_OPEN = e.target.open; });
+  $("#detailDrawer")?.addEventListener("toggle", (e) => { DETAIL_DRAWER_OPEN = e.target.open; });
   $("#s1Bound")?.addEventListener("change", (e) => { SCEN_STATE.s1Region = e.target.value; SELECTED_OPT = e.target.value === "burgas_south_4x4_tracks" ? 3 : 1; runSelectedScenario(); });
   $("#s1Dur")?.addEventListener("change", (e) => { SCEN_STATE.s1Hours = Number(e.target.value); runSelectedScenario(); });
   $("#s1Traff")?.addEventListener("change", (e) => { SCEN_STATE.s1Journeys = e.target.value; applyEconUi(); });
@@ -1763,6 +1782,142 @@ function bindScenarioControls() {
     SCEN_STATE.s2Season = Number.isFinite(num) ? Math.min(bSea.max, Math.max(bSea.min, num)) : 1;
     runSelectedScenario();
   });
+}
+
+function whyCardHtml(metricKey, cost, econ) {
+  if (!metricKey) return "";
+  const gapsList = [...new Set([
+    ...((econ && econ.dataGaps) || []),
+    ...((cost && cost.data_gaps) || []),
+  ])];
+  const gapsTxt = gapsList.length ? gapsList.join(" · ") : tr("Няма отбелязани за това изчисление", "None reported for this run");
+  const buildCard = (title, formula, quantities, rates, range) => `
+    <div class="card why-card" role="region" aria-label="${esc(title)}">
+      <div class="top">
+        <b>${tr("Защо това число", "Why this number")} — ${esc(title)}</b>
+        <button type="button" class="ghost" data-action="whyClose">${tr("Затвори", "Close")}</button>
+      </div>
+      <dl class="why-dl">
+        <dt>${tr("Формула", "Formula")}</dt><dd>${esc(formula)}</dd>
+        <dt>${tr("Величини", "Quantities")}</dt><dd>${esc(quantities)}</dd>
+        <dt>${tr("Ставки и източник", "Rates & owner")}</dt><dd>${esc(rates)}</dd>
+        <dt>${tr("Диапазон на метода", "Method range")}</dt><dd>${esc(range)}</dd>
+        <dt>${tr("Липсващи данни", "Data gaps")}</dt><dd>${esc(gapsTxt)}</dd>
+      </dl>
+    </div>`;
+
+  if (/^opt[123]$/.test(metricKey)) {
+    if (!econ || !econ.ready) return "";
+    const optNum = Number(metricKey.slice(3));
+    const o = (econ.options || []).find((x) => x.opt === optNum);
+    if (!o) return "";
+    const p = econ.params || {};
+    const comp = econ.comparison || {};
+    const optLabel = tr(o.name_bg, o.name_en);
+    const totalTxt = o.compEur == null ? tr("Нужни са данни за трафик / непълни данни", "Needs traffic data / incomplete") : fmtEur(o.compEur);
+    const qtyParts = o.compEur == null
+      ? `${totalTxt} · ${tr(o.days_bg, o.days_en)} · ${fmt(p.scaledPopB)} ${tr("жители", "residents")} · C3 ${fmt(o.c3Ph)} ${tr("чов.×ч", "p×h")}`
+      : `${totalTxt} = C1 ${fmtEur(o.c1Eur)} (${fmt(o.c1Ph)} ${tr("ч.ч.", "p-h")}) + ${tr("Изол.", "Iso")} ${fmtEur(o.isoEur)} (${fmt(o.c3Ph)} ${tr("ч.ч./х", "p×h")}) + ${tr("Гориво", "Fuel")} ${fmtEur(o.fuelVocEur)} (${fmt(o.extraVehKm)} ${tr("авт.-км", "veh-km")}) + CO₂ ${fmtEur(o.co2Eur)} (${o.co2Tonnes ?? "—"} t) + ${tr("Логистика", "Logistics")} ${fmtEur(o.logisticsEur)}${o.bypassSetupEur > 0 ? ` + ${tr("Обход", "Bypass")} ${fmtEur(o.bypassSetupEur)}` : ""}`;
+    const rates = tr(
+      `Трафик ${p.journeys ?? "неизв."} авт./д (потребител/образец), заетост ${p.occ}, VOT ${p.vot} €/ч (ЕС/ЕИБ-BG), изолация ${p.isoEurDayRate} €/д (условна), VOC ${p.vocEurKm} €/км, CO₂ ${p.co2GPerKm} г/км @ ${p.carbonEurTonne} €/т, логистика ${p.logEurPersonDay} €/д, сезон ×${p.season} (resilience-live API + потребител)`,
+      `AADT ${p.journeys ?? "unknown"} veh/d (user/case study), occ ${p.occ}, VOT ${p.vot} EUR/h (EC/EIB-BG), isolation ${p.isoEurDayRate} EUR/d (assumed placeholder), VOC ${p.vocEurKm} EUR/km, CO₂ ${p.co2GPerKm} g/km @ ${p.carbonEurTonne} EUR/t, logistics ${p.logEurPersonDay} EUR/d, season ×${p.season} (resilience-live API + user)`,
+    );
+    const rangeBase = o.mc
+      ? `MC P10–P90: ${fmtEur(o.mc.p10_eur)} – ${fmtEur(o.mc.p90_eur)}${o.winProb != null ? ` (${Math.round(o.winProb * 100)}% ${tr("най-нисък", "lowest")})` : ""}`
+      : (o.uncertaintyRange ? `P10–P90: ${fmtEur(o.uncertaintyRange.low)} – ${fmtEur(o.uncertaintyRange.high)}` : "—");
+    const trOnly = o.transportOnlyEur == null ? "—" : fmtEur(o.transportOnlyEur);
+    const range = `${rangeBase} · ${tr("Само транспорт (0 € изол.):", "Transport-only (0 EUR iso):")} ${trOnly} · ${tr(
+      "C1 тук използва макс. A* обход × трафик (различно от OD в сценария).",
+      "C1 here uses A* max-detour proxy × traffic (distinct from scenario OD).",
+    )}${comp.status ? ` [${comp.status}]` : ""}`;
+    return buildCard(
+      optLabel,
+      tr(
+        "C1 време (обход × трафик × VOT) + условна изолация (само за дни без връзка) + гориво/VOC + CO₂ + спешна логистика + временен обход; еднаквите постоянни ремонти са изключени.",
+        "C1 time (detour × traffic × VOT) + assumed isolation (cut-off days only) + fuel/VOC + CO₂ + emergency logistics + interim bypass; identical permanent repairs excluded.",
+      ),
+      qtyParts,
+      rates,
+      range,
+    );
+  }
+
+  if (!cost || !cost.components) return "";
+  const comp = cost.components;
+  const c1 = comp.C1_detour_delay || {};
+  const c2 = comp.C2_access_loss || {};
+  const c3 = comp.C3_isolation || {};
+  const c4 = comp.C4_service_outage || {};
+  const c5 = comp.C5_displacement || {};
+  const a = cost.assumptions || {};
+  const durH = a.duration_hours ?? "—";
+  const season = a.seasonal_multiplier ?? 1;
+  const draws = a.monte_carlo_draws ?? "—";
+  const owners = [...new Set((a.report || []).map((r) => r.owner).filter(Boolean))].join(", ") || "resilience-live API";
+
+  if (metricKey === "c1") {
+    const od = c1.od;
+    const isUnk = c1.status === "unknown_traffic" || (c1.person_hours == null && c1.status !== "severed_no_detour");
+    const isSev = c1.status === "severed_no_detour" || c1.unserved_demand === "total";
+    const qty = isUnk
+      ? tr(`Нужни са данни за трафик · заетост ${c1.occupancy ?? 1.5} · период ${durH} ч · обход ${c1.max_detour_min != null ? `+${c1.max_detour_min} мин` : "прекъснат"}`, `Needs traffic data · occupancy ${c1.occupancy ?? 1.5} · duration ${durH} h · detour ${c1.max_detour_min != null ? `+${c1.max_detour_min} min` : "severed"}`)
+      : isSev
+        ? tr(`0 ч.ч. обходи (няма отворен обход) · прекъснати пътувания/д: ${c1.blocked_journeys_per_day != null ? fmt(c1.blocked_journeys_per_day) : "неизв."} (отделно от C1)`, `0 detour p-h (no open detour) · missed trips/day: ${c1.blocked_journeys_per_day != null ? fmt(c1.blocked_journeys_per_day) : "unknown"} (separate from C1)`)
+        : od && c1.c1_method === "od_gravity"
+          ? tr(`${fmt(c1.person_hours)} ч.ч. · ${fmt(od.rerouted_trips_per_day)} пренасочени/д (ср. +${od.mean_detour_min} мин) · ${fmt(od.unserved_trips_per_day)} прекъснати/д · заетост ${c1.occupancy ?? 1.5} · ${durH} ч`, `${fmt(c1.person_hours)} p-h · ${fmt(od.rerouted_trips_per_day)} rerouted/day (avg +${od.mean_detour_min} min) · ${fmt(od.unserved_trips_per_day)} missed/day · occ ${c1.occupancy ?? 1.5} · ${durH} h`)
+          : tr(`${fmt(c1.person_hours)} ч.ч. · ${fmt(c1.daily_journeys)} авт./д × ${c1.occupancy ?? 1.5} зает. × +${c1.max_detour_min ?? 0} мин (${c1.max_detour_km ?? 0} км) × ${durH} ч`, `${fmt(c1.person_hours)} p-h · ${fmt(c1.daily_journeys)} veh/day × ${c1.occupancy ?? 1.5} occ × +${c1.max_detour_min ?? 0} min (${c1.max_detour_km ?? 0} km) × ${durH} h`);
+    const mr = c1.method_range_person_hours;
+    const rng = `${mr ? tr(`OD спрямо макс.-обход прокси: ${fmt(mr.low)}–${fmt(mr.high)} ч.ч.`, `OD vs max-detour proxy: ${fmt(mr.low)}–${fmt(mr.high)} p-h`) : tr("Единствен метод", "Single method")} · P10–P90: ${c1.p10 == null ? "—" : `${fmt(c1.p10)}–${fmt(c1.p90)}`} (${draws} MC)`;
+    return buildCard(
+      tr("C1 — Загуба от обходи (ч.ч.)", "C1 — Detour delay (p-h)"),
+      tr("∑ (пренасочени пътувания/д × доп. време × период/24 × заетост); прекъснатите пътувания не се вливат в C1.", "Sum(rerouted trips/day × extra travel time × hours/24 × occupancy); missed trips remain separate from C1."),
+      qty,
+      `${tr("Трафик", "Traffic")}: ${c1.traffic_input_source || c1.traffic_source || "unknown"} · ${tr("заетост", "occ")} ${c1.occupancy ?? 1.5} · ${durH} h · ${owners}`,
+      rng,
+    );
+  }
+  if (metricKey === "c2") {
+    const tierStr = Object.values(c2.tiers || {}).map((t) => `${t.label}: ${fmt(t.people_losing_access)}`).join(", ") || "—";
+    return buildCard(
+      tr("C2 — Достъп до болница (>30 мин)", "C2 — Access loss (>30 min)"),
+      tr("Брой жители в селища над прага за достъп по отворения OSM граф × сезонен множител.", "Sum of residents whose fastest open OSM route crosses access thresholds × seasonal multiplier."),
+      `T1 (>30m): ${fmt(c2.life_critical_people)} · ${tr("тегловно", "weighted")} ${fmt(c2.weighted_people)} (${tierStr})`,
+      `${tr("Сезон", "Season")} ×${season} · OSM + ${owners}`,
+      `P10–P90: ${fmt(c2.p10)}–${fmt(c2.p90)} (P50 ${fmt(c2.p50)}, ${draws} MC)`,
+    );
+  }
+  if (metricKey === "c3") {
+    const places = (c3.disconnected_settlements || []).join(", ") || "—";
+    const unkS = (c3.unknown_population_settlements || []).length ? ` · ${tr("без население:", "unknown pop:")} ${c3.unknown_population_settlements.join(", ")}` : "";
+    return buildCard(
+      tr("C3 — Експозиция на изолация", "C3 — Isolation exposure"),
+      tr("Изолирани жители × сезонен множител × часове прекъсване (календарна експозиция вкл. нощи; отделно от C1).", "Disconnected residents × seasonal multiplier × closure hours (wall-clock exposure incl. nights; separate from C1)."),
+      `${fmt(c3.people_isolated)} × ${durH} h = ${fmt(c3.person_hours)} ${tr("души × часове", "people × hours")} (${places}${unkS})`,
+      `${tr("Сезон", "Season")} ×${season} · ${durH} h · OSM + ${owners}`,
+      `${tr("База", "Base")} (${durH} h): ${fmt(c3.person_hours)} · P50 ${fmt(c3.p50)}, P10–P90 ${fmt(c3.p10)}–${fmt(c3.p90)} (${draws} MC)`,
+    );
+  }
+  if (metricKey === "c4") {
+    const facs = (c4.facilities || []).slice(0, 5).map((f) => f.name).filter(Boolean).join(", ") || "—";
+    return buildCard(
+      tr("C4 — Затворени обекти", "C4 — Service outage"),
+      tr("Затворени обществени/здравни обекти в обхвата × часове прекъсване.", "Closed public/health facilities in footprint × closure hours."),
+      `${fmt(c4.facilities_closed)} × ${durH} h = ${fmt(c4.service_hours)} ${tr("обекточаса", "service-h")} (${facs})`,
+      `${durH} h · OSM/CEMS + ${owners}`,
+      `P10–P90: ${fmt(c4.p10)}–${fmt(c4.p90)} (P50 ${fmt(c4.p50)}, ${draws} MC)`,
+    );
+  }
+  if (metricKey === "c5") {
+    const places = (c5.places || []).slice(0, 6).join(", ") || "—";
+    return buildCard(
+      tr("C5 — Жители в полигона (модел)", "C5 — Residents in footprint (modelled)"),
+      tr("Жители на селища вътре в CEMS/бедствения полигон × сезонен множител.", "Residents of settlements inside the CEMS/hazard polygon × seasonal multiplier."),
+      `${fmt(c5.places_affected)} ${tr("места", "places")}, ${fmt(c5.population_displaced)} ${tr("жители", "residents")} (${fmt(c5.person_days)} ${tr("човекодни", "person-days")}): ${places}`,
+      `${tr("Сезон", "Season")} ×${season} · CEMS + ${owners}`,
+      `P10–P90: ${fmt(c5.p10)}–${fmt(c5.p90)} (P50 ${fmt(c5.p50)}, ${draws} MC)`,
+    );
+  }
+  return "";
 }
 
 function costCardsHtml(cost, brief, compact = true) {
@@ -1833,26 +1988,29 @@ function costCardsHtml(cost, brief, compact = true) {
 
   const kpiStrip = `
     <div class="kpis">
-      <div class="kpi"><b>${esc(c1HeadlineText)}</b><small>${tr("C1 Обходи (ч.ч.)", "C1 Detour (p-h)")}</small></div>
-      <div class="kpi"><b>${fmt(c3.people_isolated)}</b><small>${tr("Изолирани в модела", "Isolated in bound")}</small></div>
+      <div class="kpi kpi-why" data-action="why" data-why="c1" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c1"}"><b>${esc(c1HeadlineText)}</b><small>${tr("C1 Обходи (ч.ч.)", "C1 Detour (p-h)")}</small><span class="why-hint">${tr("Защо?", "Why?")}</span></div>
+      <div class="kpi kpi-why" data-action="why" data-why="c3" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c3"}"><b>${fmt(c3.people_isolated)}</b><small>${tr("Изолирани в модела", "Isolated in bound")}</small><span class="why-hint">${tr("Защо?", "Why?")}</span></div>
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>${unservedBadgeHtml}${odLineHtml}${methodHtml}`;
 
   const detailBlocks = `
     <div class="kpis">
-      <div class="kpi wide">
+      <div class="kpi wide kpi-why" data-action="why" data-why="c1" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c1"}">
         <b>${isUnknownTraffic || isSeveredC1 ? esc(c1DetailText) : `${esc(c1DetailText)} ${tr("ч.ч.", "p-h")}`}</b>
         <small>${tr("Показател B / C1, диапазон P10–P90:", "Indicator B / C1, P10–P90:")} ${isSeveredC1 || isUnknownTraffic ? "—" : `${fmt(c1.p10)}–${fmt(c1.p90)}`} <span class="label">${esc(c1.label)}</span></small>
+        <span class="why-hint">${tr("Защо това число?", "Why this number?")}</span>
       </div>
-      <div class="kpi wide">
+      <div class="kpi wide kpi-why" data-action="why" data-why="c3" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c3"}">
         <b>${c3.person_hours == null ? esc(tr("Неизвестно", "Unknown")) : `${fmt(c3.person_hours)} ${tr("души × часове", "people × hours")}`}</b>
         <small>${tr("C3 базова оценка (не P50):", "C3 base estimate (not P50):")} ${fmt(c3.people_isolated)} ${tr("жители", "residents")} (${esc(c3.disconnected_settlements.join(", "))}). ${tr("Чувствителност към допусканията:", "Assumption sensitivity:")} P50 ${fmt(c3.p50)}, P10–P90 ${fmt(c3.p10)}–${fmt(c3.p90)}.</small>
+        <span class="why-hint">${tr("Защо това число?", "Why this number?")}</span>
       </div>
-      ${c4.facilities_closed ? `<div class="kpi wide"><b>${fmt(c4.service_hours)}</b><small>C4: ${fmt(c4.facilities_closed)} ${tr("обекта", "facilities")}</small></div>` : ""}
-      <div class="kpi"><b>${fmt(c2.life_critical_people)}</b><small>C2 T1 (&gt;30m)</small></div>
-      <div class="kpi"><b>${fmt(c5.population_displaced)}</b><small>${tr("C5 Жители в полигона (модел)", "C5 Residents in footprint (modelled)")}</small></div>
+      ${c4.facilities_closed ? `<div class="kpi wide kpi-why" data-action="why" data-why="c4" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c4"}"><b>${fmt(c4.service_hours)}</b><small>C4: ${fmt(c4.facilities_closed)} ${tr("обекта", "facilities")}</small><span class="why-hint">${tr("Защо това число?", "Why this number?")}</span></div>` : ""}
+      <div class="kpi kpi-why" data-action="why" data-why="c2" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c2"}"><b>${fmt(c2.life_critical_people)}</b><small>C2 T1 (&gt;30m)</small><span class="why-hint">${tr("Защо?", "Why?")}</span></div>
+      <div class="kpi kpi-why" data-action="why" data-why="c5" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c5"}"><b>${fmt(c5.population_displaced)}</b><small>${tr("C5 Жители в полигона (модел)", "C5 Residents in footprint (modelled)")}</small><span class="why-hint">${tr("Защо?", "Why?")}</span></div>
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>
+    ${/^c[1-5]$/.test(WHY_KEY || "") ? whyCardHtml(WHY_KEY, cost, null) : ""}
     ${unservedBadgeHtml}${odLineHtml}${methodHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(ov.interim_route.label)}</div>` : ""}
     ${brief ? `<div class="card">
@@ -1875,7 +2033,7 @@ function costCardsHtml(cost, brief, compact = true) {
   if (compact && ACTIVE_MODE === "s1") {
     return `${slide4SpreadsheetHtml()}
       ${staleBanner}
-      <details class="drawer">
+      <details class="drawer" id="detailDrawer" ${typeof DETAIL_DRAWER_OPEN !== "undefined" && DETAIL_DRAWER_OPEN ? "open" : ""}>
         <summary>${tr("Детайли на модела, нива C1–C5 и допускания", "Detailed metrics (C1–C5), tiers & assumptions")} <span>▾</span></summary>
         ${kpiStrip}${detailBlocks}
       </details>`;

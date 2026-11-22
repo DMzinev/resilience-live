@@ -32,7 +32,7 @@ async function main() {
     return source.slice(i, j);
   }
   const context = {
-    LANG: "en", ACTIVE_MODE: "s2", SELECTED_OPT: 1, ADV_DRAWER_OPEN: false, SETTLE_DRAWER_OPEN: false,
+    LANG: "en", ACTIVE_MODE: "s2", SELECTED_OPT: 1, ADV_DRAWER_OPEN: false, SETTLE_DRAWER_OPEN: false, DETAIL_DRAWER_OPEN: false, WHY_KEY: null,
     SCEN_STATE: { loading: false, error: null, compare: comparison, compareError: null, compareAt: "2026-11-22T09:00:00Z", costAt: "2026-11-22T09:00:00Z" },
     S1_PRESETS: {},
     S1_SETTLEMENTS: [],
@@ -61,6 +61,7 @@ async function main() {
     section("function staleBannerHtml(", "function slide4SpreadsheetHtml()") +
     section("function slide4SpreadsheetHtml()", "function focusSlide4Option(") +
     section("function s1HistoryHtml()", "function scenarioBarHtml()") +
+    section("function whyCardHtml(", "function costCardsHtml(") +
     section("function costCardsHtml(", "// ---------------------------------------------------------------- panels"),
     context,
   );
@@ -118,7 +119,25 @@ async function main() {
     assert(hist.includes("unknown") && hist.includes("bta.bg") && hist.includes("bnt.bg"), `${language}: missing S1 phase sources or unknown fields`);
     assert(!hist.includes("€"), `${language}: S1 history card must not display € historical loss`);
 
-    console.log(`PASS ${language}: cost-card, comparison, unknown-traffic, stale/retry & S1-phases renderers`);
+    // E1: Minimal "Why this number" breakdown (formula, quantities, rates & owner, method range, data gaps) for c1, c3 & opt1
+    const whyFields = language === "en"
+      ? ["Formula", "Quantities", "Rates & owner", "Method range", "Data gaps"]
+      : ["Формула", "Величини", "Ставки и източник", "Диапазон на метода", "Липсващи данни"];
+    context.SCEN_STATE.cost = cost;
+    for (const metricKey of ["c1", "c3"]) {
+      context.WHY_KEY = metricKey;
+      const cardsWithWhy = context.costCardsHtml(cost, cost.brief, false);
+      assert(cardsWithWhy.includes('class="card why-card"'), `${language}: missing why-card for ${metricKey}`);
+      for (const f of whyFields) assert(cardsWithWhy.includes(f), `${language}: ${metricKey} why-card missing field ${f}`);
+    }
+    context.ACTIVE_MODE = "s1";
+    context.WHY_KEY = "opt1";
+    const sheetWithWhy = context.slide4SpreadsheetHtml();
+    assert(sheetWithWhy.includes('class="card why-card"'), `${language}: missing why-card for opt1`);
+    for (const f of whyFields) assert(sheetWithWhy.includes(f), `${language}: opt1 why-card missing field ${f}`);
+    context.WHY_KEY = null;
+
+    console.log(`PASS ${language}: cost-card, comparison, unknown-traffic, stale/retry, S1-phases & E1-why renderers`);
   }
 }
 
