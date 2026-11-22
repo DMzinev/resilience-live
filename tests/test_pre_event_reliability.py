@@ -65,3 +65,99 @@ def test_b1_run_manifest_determinism_and_fields(client, monkeypatch):
     cmp_chg = client.post("/v1/costs/compare", json={"bypass_setup_eur": 12000})
     assert cmp_chg.status_code == 200
     assert cmp_chg.json()["run"]["run_id"] != cmp1.json()["run"]["run_id"]
+
+
+def test_c1_http_get_enforces_explicit_timeout():
+    import asyncio
+    from app import http as feeds
+
+    class HangingClient:
+        async def get(self, url, headers=None, params=None):
+            await asyncio.sleep(0.5)
+            return None
+
+    async def _run():
+        try:
+            await feeds.get(HangingClient(), "https://example.invalid/feed", attempts=1, timeout=0.05)
+        except feeds.FeedError as err:
+            return str(err)
+        raise AssertionError("Expected FeedError on timeout")
+
+    msg = asyncio.run(_run())
+    assert "TimeoutError" in msg
+
+
+def test_c1_all_sources_failing_degrades_gracefully_and_preserves_cost_anchors(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import config, http as feeds, main
+    from app.sources import SLUG
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'c1_degrade.db'}")
+    monkeypatch.setattr(config, "POLLING", False)
+    monkeypatch.setattr(config, "OPERATOR_KEY", "c1-test-key")
+
+    exc_cycle = [
+        TimeoutError("upstream timed out"),
+        RuntimeError("unexpected parser crash"),
+        feeds.FeedError("HTTP 503"),
+        ConnectionError("connection reset"),
+        TimeoutError(),
+    ]
+    for idx, mod in enumerate(SLUG.values()):
+        err = exc_cycle[idx % len(exc_cycle)]
+
+        async def _boom(client, net, t, store, _e=err):
+            raise _e
+
+        monkeypatch.setattr(mod, "poll", _boom)
+
+    with TestClient(main.app) as client:
+        for slug in SLUG:
+            res = client.post(f"/v1/admin/poll/{slug}", headers={"X-Operator-Key": "c1-test-key"})
+            assert res.status_code == 200
+            assert res.json()["status"] == "error"
+            assert res.json()["last_error"]
+
+        sit = client.get("/v1/situation")
+        assert sit.status_code == 200
+        srcs = sit.json()["sources"]
+        assert len(srcs) == len(SLUG)
+        for src in srcs:
+            assert src["status"] == "error"
+            assert "last_ok_at" in src
+            assert src["last_error"]
+
+        # Seed an old ok snapshot on one source -> status becomes "stale" with last_ok_at preserved
+        first_name = next(iter(SLUG.values())).NAME
+        second_slug = list(SLUG.keys())[1]
+        stale_ts = "2020-01-01T00:00:00+00:00"
+        eng = client.app.state.engine
+        eng.health[first_name].update(status="ok", last_ok=stale_ts, last_error=None)
+        client.post(f"/v1/admin/poll/{second_slug}", headers={"X-Operator-Key": "c1-test-key"})
+        sit_stale = client.get("/v1/situation").json()
+        first_view = next(s for s in sit_stale["sources"] if s["source"] == first_name)
+        assert first_view["status"] == "stale"
+        assert first_view["last_ok_at"] == stale_ts
+        assert first_view["expired"] is True
+
+        # Scenario & cost paths still return 200 with exact A1/S2 anchors
+        expected = [
+            (["X027"], 270, 0.0, 0),
+            (["X045"], 0, 42.44619147, 2485),
+            (["X027", "X045"], 235, 42.44619147, 2485),
+        ]
+        for cids, exp_c1, exp_missed, exp_iso in expected:
+            r = client.post("/v1/costs/scenario", json={
+                "region": "burgas_south_rezovo", "crossings": cids, "hours": 24, "journeys": 2500, "occupancy": 1.5,
+            })
+            assert r.status_code == 200
+            body = r.json()
+            assert body["components"]["C1_detour_delay"]["person_hours"] == exp_c1
+            assert body["components"]["C1_detour_delay"]["blocked_journeys_per_day"] == exp_missed
+            assert body["components"]["C3_isolation"]["people_isolated"] == exp_iso
+
+        r_s2 = client.post("/v1/costs/scenario", json={
+            "region": "emsr738", "event_id": "EMSR738", "traffic_mode": "road_class_default",
+        })
+        assert r_s2.status_code == 200
+        assert r_s2.json()["components"]["C3_isolation"]["people_isolated"] == 552

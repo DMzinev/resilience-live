@@ -108,7 +108,10 @@ class Engine:
             h["last_attempt"] = iso(t)
             before = (h["status"], self._signal_key(self.signals[name]))
             try:
-                signals, raws, warnings = await asyncio.wait_for(module.poll(client, self.net, t, self.store), MAX_POLL_S)
+                timeout_s = getattr(module, "TIMEOUT_S", MAX_POLL_S)
+                signals, raws, warnings = await asyncio.wait_for(
+                    module.poll(client, self.net, t, self.store), timeout_s
+                )
                 for url, text in raws:
                     await self.store.save_raw(name, url, text)
                 self.signals[name] = signals
@@ -122,7 +125,8 @@ class Engine:
                     cut = raw_msg[:360]
                     sep = max(cut.rfind("; "), cut.rfind(" "))
                     raw_msg = (cut[:sep] if sep > 120 else cut).rstrip() + "…"
-                h.update(status="error", last_error=f"{type(e).__name__}: {raw_msg}", failures=h["failures"] + 1)
+                msg = f"{type(e).__name__}: {raw_msg}" if raw_msg else type(e).__name__
+                h.update(status="error", last_error=msg, failures=h["failures"] + 1)
                 log.warning("%s failed: %s", name, h["last_error"])
             h["duration_ms"] = round((time.monotonic() - started) * 1000)
             if (h["status"], self._signal_key(self.signals[name])) != before:
@@ -316,8 +320,11 @@ class Engine:
         for m in self.sources:
             h = dict(self.health[m.NAME])
             last_ok = _t(h["last_ok"])
+            h["last_ok_at"] = h["last_ok"]
             h["age_s"] = round((t - last_ok).total_seconds()) if last_ok else None
             h["expired"] = bool(last_ok) and h["age_s"] > m.MAX_STALE_S
+            if h["status"] in ("ok", "degraded") and h["expired"]:
+                h["status"] = "stale"
             rows.append(h)
         return rows
 
