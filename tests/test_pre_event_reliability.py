@@ -283,3 +283,24 @@ def test_f1_s1_phases_sourced_schema_and_api(client):
     assert phases[1]["geometry"] == "unknown"
     assert phases[1]["exact_hours"] == "unknown"
     assert phases[1]["vehicle_restrictions"] == "unknown"
+
+
+def test_d2_strict_csp_offline_live_and_no_inline_styles():
+    from app import main
+
+    offline_csp = main._build_csp("")
+    assert "img-src 'self' data:;" in offline_csp
+    assert "openstreetmap" not in offline_csp
+    assert "'unsafe-inline'" not in offline_csp
+    for d in ("default-src 'self'", "script-src 'self'", "style-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"):
+        assert d in offline_csp
+
+    live_csp = main._build_csp("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png")
+    assert "img-src 'self' data: https://*.tile.openstreetmap.org;" in live_csp
+    assert "'unsafe-inline'" not in live_csp
+
+    for static_name in ("index.html", "app.js"):
+        src = (ROOT / "app" / "static" / static_name).read_text(encoding="utf-8")
+        assert "style=" not in src, f"Inline style= found in {static_name}"
+        assert "onclick=" not in src, f"Inline onclick= found in {static_name}"
+        assert "<style" not in src.lower(), f"Inline <style> tag found in {static_name}"

@@ -22,7 +22,17 @@ def test_security_headers_and_no_git_exposure(tmp_path, monkeypatch):
         for path in ("/", "/v1/situation", "/does-not-exist"):
             res = client.get(path)
             assert res.headers.get("x-frame-options") == "DENY"
-            assert res.headers.get("content-security-policy") == "frame-ancestors 'none'"
+            csp = res.headers.get("content-security-policy") or ""
+            for directive in (
+                "default-src 'self'",
+                "img-src 'self' data:",
+                "script-src 'self'",
+                "style-src 'self'",
+                "connect-src 'self'",
+                "frame-ancestors 'none'",
+            ):
+                assert directive in csp
+            assert "'unsafe-inline'" not in csp
             assert res.headers.get("x-content-type-options") == "nosniff"
             assert res.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
 

@@ -6,7 +6,7 @@
 <meta name="description" content="Decision-support console for municipal, national and EU civil protection quantifying indirect flood disruption and hospital access.">
 <title>Resilience Watch: Следващият час, оценка на непреките загуби</title>
 <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css?v=1.9.4-1" integrity="sha256-M3v8pcq9A7OYFbJwD+vis7ft9VkhxZzUn4jssyghIwM=">
-<link rel="stylesheet" href="/static/style.css?v=20">
+<link rel="stylesheet" href="/static/style.css?v=21">
 </head>
 <body>
 <header>
@@ -55,21 +55,21 @@
     <b id="opModalTitle">Операторски и инженерен режим / Operator mode</b>
     <button type="button" id="opModalClose" class="ghost">Затвори / Close</button>
   </div>
-  <p class="muted" style="margin:8px 0" id="opModalDesc">
+  <p class="muted my-8" id="opModalDesc">
     Стандартният изглед показва основните екрани за вземане на решения (Обстановка, Сравнение на варианти А/Б, Приоритет с NACH, Обосновка, Прекъсвания и Източници).
     Включете <b>Операторски режим</b> за достъп до одитния <b>Дневник</b>, симулация на единичен мост и ръчно потвърждаване от терен.
   </p>
-  <div class="form-row" style="margin-top:8px">
-    <label style="flex:1"><span id="opKeyLabel">Операторски ключ (X-Operator-Key за запис или празно за преглед на дневника):</span>
-      <input id="opKeyInput" type="password" autocomplete="current-password" placeholder="X-Operator-Key" style="width:100%;margin-top:4px">
+  <div class="form-row mt-8">
+    <label class="flex-1"><span id="opKeyLabel">Операторски ключ (X-Operator-Key за запис или празно за преглед на дневника):</span>
+      <input id="opKeyInput" type="password" autocomplete="current-password" placeholder="X-Operator-Key" class="w-full mt-4">
     </label>
   </div>
-  <div class="ops" style="margin-top:12px;justify-content:flex-end">
+  <div class="ops mt-12 ops-end">
     <button type="button" id="opLockBtn" class="ghost">Стандартен изглед / Standard view</button>
     <button type="button" id="opUnlockBtn" class="primary-btn">Включи операторски инструменти / Enable operator tools</button>
   </div>
 </dialog>
 <script src="/static/vendor/leaflet/leaflet.js?v=1.9.4" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="></script>
-<script src="/static/app.js?v=23"></script>
+<script src="/static/app.js?v=24"></script>
 </body>
 </html>

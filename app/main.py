@@ -10,6 +10,7 @@ import time
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from typing import Optional
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -84,11 +85,31 @@ _COMPUTE_WINDOW_S = 60.0
 _COMPUTE_MAX_REQUESTS = 30
 
 
+def _tile_img_origin(tile_url: str) -> str:
+    raw = (tile_url or "").strip()
+    if not raw:
+        return ""
+    parts = urlsplit(raw)
+    if parts.scheme in ("http", "https") and parts.netloc:
+        host = parts.netloc.rsplit("@", 1)[-1].replace("{s}", "*")
+        return f"{parts.scheme}://{host}"
+    return ""
+
+
+def _build_csp(tile_url: str | None = None) -> str:
+    origin = _tile_img_origin(config.TILE_URL if tile_url is None else tile_url)
+    img_src = f"'self' data: {origin}" if origin else "'self' data:"
+    return (
+        f"default-src 'self'; img-src {img_src}; script-src 'self'; "
+        "style-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+    )
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    response.headers.setdefault("Content-Security-Policy", _build_csp())
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     return response
