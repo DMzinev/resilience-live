@@ -107,33 +107,22 @@ def _validate_evaluate_args(
     crossing_traffic: dict[str, float] | None = None,
     net=None,
 ) -> None:
-    if not (assumptions.SEASONAL_MULTIPLIER_RANGE[0] <= seasonal_multiplier <= assumptions.SEASONAL_MULTIPLIER_RANGE[1]):
-        raise ValueError(
-            f"seasonal_multiplier must be between {assumptions.SEASONAL_MULTIPLIER_RANGE[0]} "
-            f"and {assumptions.SEASONAL_MULTIPLIER_RANGE[1]}"
-        )
-    if occupancy is not None and not (assumptions.OCCUPANCY_BOUNDS[0] <= occupancy <= assumptions.OCCUPANCY_BOUNDS[1]):
-        raise ValueError(f"occupancy must be between {assumptions.OCCUPANCY_BOUNDS[0]} and {assumptions.OCCUPANCY_BOUNDS[1]}")
-    if journeys is not None and not (0 <= journeys <= 200000):
-        raise ValueError("journeys must be between 0 and 200000")
+    assumptions.check_bound("seasonal_multiplier", seasonal_multiplier)
+    assumptions.check_bound("occupancy", occupancy)
+    assumptions.check_bound("journeys", journeys)
     if crossing_traffic is not None:
         if not isinstance(crossing_traffic, dict):
             raise ValueError("crossing_traffic must be a mapping of crossing_id -> veh/day")
+        j_bound = assumptions.INPUT_BOUNDS["journeys"]
         for cid, val in crossing_traffic.items():
             if net is not None and cid not in (getattr(net, "crossings", None) or {}):
                 raise ValueError(f"Unknown crossing id in crossing_traffic: {cid}")
-            if isinstance(val, bool):
-                raise ValueError(f"crossing_traffic[{cid!r}] must be a number between 0 and 200000")
             try:
-                num = float(val)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(f"crossing_traffic[{cid!r}] must be numeric") from exc
-            if not math.isfinite(num) or not (0 <= num <= 200000):
-                raise ValueError(f"crossing_traffic[{cid!r}] must be finite and between 0 and 200000")
-    if hours is not None and not (0 < hours <= 2160):
-        raise ValueError("hours must be between 0 and 2160")
-    if value_of_time is not None and not (0 <= value_of_time <= 200):
-        raise ValueError("value_of_time must be between 0 and 200")
+                assumptions.check_bound("journeys", val, max_override=j_bound["max"])
+            except ValueError as exc:
+                raise ValueError(str(exc).replace("journeys", f"crossing_traffic[{cid!r}]", 1)) from exc
+    assumptions.check_bound("hours", hours)
+    assumptions.check_bound("value_of_time", value_of_time)
     if traffic_mode not in ("user", "road_class_default"):
         raise ValueError("traffic_mode must be 'user' or 'road_class_default'")
 
@@ -861,37 +850,20 @@ def _validate_compare_args(
     carbon_eur_per_tonne: float | None,
     emergency_logistics_eur_per_person_day: float | None,
 ) -> None:
-    if seasonal_multiplier is not None and not (
-        assumptions.SEASONAL_MULTIPLIER_RANGE[0] <= seasonal_multiplier <= assumptions.SEASONAL_MULTIPLIER_RANGE[1]
-    ):
-        raise ValueError(
-            f"seasonal_multiplier must be between {assumptions.SEASONAL_MULTIPLIER_RANGE[0]} "
-            f"and {assumptions.SEASONAL_MULTIPLIER_RANGE[1]}"
-        )
-    if occupancy is not None and not (assumptions.OCCUPANCY_BOUNDS[0] <= occupancy <= assumptions.OCCUPANCY_BOUNDS[1]):
-        raise ValueError(f"occupancy must be between {assumptions.OCCUPANCY_BOUNDS[0]} and {assumptions.OCCUPANCY_BOUNDS[1]}")
-    if journeys_a is not None and not (0 <= journeys_a <= 200000):
-        raise ValueError("journeys_a must be between 0 and 200000")
-    if value_of_time_eur is not None and not (0 <= value_of_time_eur <= 200):
-        raise ValueError("value_of_time_eur must be between 0 and 200")
-    if daily_isolation_eur_per_person is not None and not (0 <= daily_isolation_eur_per_person <= 500):
-        raise ValueError("daily_isolation_eur_per_person must be between 0 and 500")
-    if repair_days_a is not None and not (0 < repair_days_a <= 90):
-        raise ValueError("repair_days_a must be between 0 and 90")
-    if repair_days_b is not None and not (0 < repair_days_b <= 90):
-        raise ValueError("repair_days_b must be between 0 and 90")
+    assumptions.check_bound("seasonal_multiplier", seasonal_multiplier)
+    assumptions.check_bound("occupancy", occupancy)
+    assumptions.check_bound("journeys_a", journeys_a)
+    assumptions.check_bound("value_of_time_eur", value_of_time_eur)
+    assumptions.check_bound("daily_isolation_eur_per_person", daily_isolation_eur_per_person)
+    assumptions.check_bound("repair_days_a", repair_days_a)
+    assumptions.check_bound("repair_days_b", repair_days_b)
     if bypass_days_b is not None:
-        max_byp = repair_days_b if repair_days_b is not None else 90.0
-        if not (0 < bypass_days_b <= max_byp):
-            raise ValueError("bypass_days_b must be positive and not exceed repair_days_b")
-    if voc_eur_per_km is not None and not (0 <= voc_eur_per_km <= 5.0):
-        raise ValueError("voc_eur_per_km must be between 0 and 5.0")
-    if co2_g_per_km is not None and not (0 <= co2_g_per_km <= 2000.0):
-        raise ValueError("co2_g_per_km must be between 0 and 2000.0")
-    if carbon_eur_per_tonne is not None and not (0 <= carbon_eur_per_tonne <= 1000.0):
-        raise ValueError("carbon_eur_per_tonne must be between 0 and 1000.0")
-    if emergency_logistics_eur_per_person_day is not None and not (0 <= emergency_logistics_eur_per_person_day <= 200.0):
-        raise ValueError("emergency_logistics_eur_per_person_day must be between 0 and 200")
+        max_byp = repair_days_b if repair_days_b is not None else assumptions.INPUT_BOUNDS["bypass_days_b"]["max"]
+        assumptions.check_bound("bypass_days_b", bypass_days_b, max_override=max_byp)
+    assumptions.check_bound("voc_eur_per_km", voc_eur_per_km)
+    assumptions.check_bound("co2_g_per_km", co2_g_per_km)
+    assumptions.check_bound("carbon_eur_per_tonne", carbon_eur_per_tonne)
+    assumptions.check_bound("emergency_logistics_eur_per_person_day", emergency_logistics_eur_per_person_day)
 
 
 def _effective_iso_days(cut_days: float | None, threshold_days: float | None, mult: float) -> float | None:
@@ -1099,14 +1071,10 @@ def compare_repair_options(
         daily_isolation_eur_per_person, repair_days_a, repair_days_b, bypass_days_b,
         voc_eur_per_km, co2_g_per_km, carbon_eur_per_tonne, emergency_logistics_eur_per_person_day,
     )
-    if stock_depletion_threshold_days is not None and not (0 < stock_depletion_threshold_days <= 90):
-        raise ValueError("stock_depletion_threshold_days must be between 0 and 90")
-    if not (1.0 <= stock_depletion_multiplier <= 5.0):
-        raise ValueError("stock_depletion_multiplier must be between 1.0 and 5.0")
-    if not (0.0 <= bypass_setup_eur <= 50_000_000.0):
-        raise ValueError("bypass_setup_eur must be between 0 and 50000000")
-    if not (0 <= mc_draws <= 2000):
-        raise ValueError("mc_draws must be between 0 and 2000")
+    assumptions.check_bound("stock_depletion_threshold_days", stock_depletion_threshold_days)
+    assumptions.check_bound("stock_depletion_multiplier", stock_depletion_multiplier)
+    assumptions.check_bound("bypass_setup_eur", bypass_setup_eur)
+    assumptions.check_bound("mc_draws", mc_draws)
 
     region_clean = region.strip() if isinstance(region, str) else None
     if region is not None and not region_clean:

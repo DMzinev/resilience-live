@@ -189,3 +189,68 @@ def test_a3_compare_guards_non_default_region_and_labels_fixture(client):
     dyn_body = dyn_res.json()
     assert dyn_body["case_study"]["dynamic_from_network"] is True
     assert "case-study fixture, not computed from your inputs" not in dyn_body["data_gaps"]
+
+
+def test_e2_assumptions_bounds_and_server_422_validation(client):
+    from app import assumptions
+
+    r_assump = client.get("/v1/assumptions")
+    assert r_assump.status_code == 200
+    bounds = r_assump.json()["bounds"]
+    assert bounds == assumptions.INPUT_BOUNDS
+    for key in (
+        "hours", "journeys", "journeys_a", "occupancy", "seasonal_multiplier",
+        "value_of_time", "value_of_time_eur", "daily_isolation_eur_per_person",
+        "repair_days_a", "repair_days_b", "bypass_days_b", "bypass_setup_eur",
+        "crews", "budget_eur",
+    ):
+        assert key in bounds and "min" in bounds[key] and "max" in bounds[key]
+
+    bad_scenarios = [
+        {"region": "burgas_south_rezovo", "crossings": ["X027"], "hours": 0},
+        {"region": "burgas_south_rezovo", "crossings": ["X027"], "hours": -5},
+        {"region": "burgas_south_rezovo", "crossings": ["X027"], "hours": 5000},
+        {"region": "burgas_south_rezovo", "crossings": ["X027"], "hours": 24, "seasonal_multiplier": 0.5},
+        {"region": "burgas_south_rezovo", "crossings": ["X027"], "hours": 24, "seasonal_multiplier": 6.0},
+        {"region": "burgas_south_rezovo", "crossings": ["X027"], "hours": 24, "journeys": -1},
+        {"region": "burgas_south_rezovo", "crossings": ["X027"], "hours": 24, "journeys": 500000},
+        {"region": "burgas_south_rezovo", "crossings": ["X027"], "hours": 24, "journeys": 1000, "occupancy": 0.5},
+        {"region": "burgas_south_rezovo", "crossings": ["X027"], "hours": 24, "journeys": 1000, "value_of_time": 999},
+    ]
+    for bad in bad_scenarios:
+        res = client.post("/v1/costs/scenario", json=bad)
+        assert res.status_code == 422, f"Expected 422 for scenario {bad}, got {res.status_code}"
+        assert res.json().get("detail")
+
+    bad_compares = [
+        {"journeys_a": -1},
+        {"journeys_a": 300000},
+        {"seasonal_multiplier": 8.0},
+        {"value_of_time_eur": 300},
+        {"daily_isolation_eur_per_person": 900},
+        {"repair_days_a": 0},
+        {"repair_days_b": 100},
+        {"repair_days_b": 3.0, "bypass_days_b": 5.0},
+        {"stock_depletion_multiplier": 0.5},
+        {"bypass_setup_eur": -100},
+    ]
+    for bad in bad_compares:
+        res = client.post("/v1/costs/compare", json=bad)
+        assert res.status_code == 422, f"Expected 422 for compare {bad}, got {res.status_code}"
+        assert res.json().get("detail")
+
+    # Unknown traffic never substitutes 0 EUR
+    r_unk_scen = client.post("/v1/costs/scenario", json={
+        "region": "burgas_south_rezovo", "crossings": ["X027"], "hours": 24, "journeys": None, "traffic_mode": "user",
+    })
+    assert r_unk_scen.status_code == 200
+    c1_unk = r_unk_scen.json()["components"]["C1_detour_delay"]
+    assert c1_unk["status"] == "unknown"
+    assert c1_unk["traffic_input_source"] == "unknown"
+    assert c1_unk["person_hours"] is None
+
+    r_unk_cmp = client.post("/v1/costs/compare", json={"journeys_a": None})
+    assert r_unk_cmp.status_code == 200
+    cmp_opts = r_unk_cmp.json()["options"]
+    assert all(o["c1_detour_eur"] is None for o in cmp_opts)
+    assert all(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] is None for o in cmp_opts)

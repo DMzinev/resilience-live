@@ -15,8 +15,12 @@ async function main() {
     return r.json();
   }
   const comparison = await post("/v1/costs/compare", {});
+  const unknownComparison = await post("/v1/costs/compare", { journeys_a: null });
   const cost = await post("/v1/costs/scenario", {
     region: "emsr738", event_id: "EMSR738", traffic_mode: "road_class_default", include_brief: true,
+  });
+  const unknownTrafficCost = await post("/v1/costs/scenario", {
+    region: "burgas_south_rezovo", crossings: ["X027"], hours: 24, journeys: null, traffic_mode: "user", include_brief: true,
   });
   const source = fs.readFileSync(path.join(__dirname, "..", "app", "static", "app.js"), "utf8");
   function section(start, end) {
@@ -26,13 +30,15 @@ async function main() {
   }
   const context = {
     LANG: "en", ACTIVE_MODE: "s2", SELECTED_OPT: 1, ADV_DRAWER_OPEN: false, SETTLE_DRAWER_OPEN: false,
-    SCEN_STATE: { loading: false, error: null, compare: comparison },
+    SCEN_STATE: { loading: false, error: null, compare: comparison, compareError: null, compareAt: "2026-11-22T09:00:00Z", costAt: "2026-11-22T09:00:00Z" },
     S1_PRESETS: {},
     S1_SETTLEMENTS: [],
     C: { ok: "#27b660", hospital: "#3872c8", reported: "#e5711c", confirmed: "#d43333", muted: "#8aa0b6", line: "#26364a" },
     fmt: n => n == null ? "–" : Math.round(n).toLocaleString(context.LANG === "bg" ? "bg-BG" : "en-GB"),
     esc: s => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"),
     tr: (bg, en) => context.LANG === "bg" ? bg : en,
+    local: iso => (iso ? new Date(iso).toISOString().slice(0, 16) : "–"),
+    ago: iso => (iso ? "5m ago" : "never"),
   };
   context.fmtEur = n => n == null ? context.tr("Неизвестно", "Unknown") : `${context.fmt(n)} €`;
   context.fmtShortEur = n => {
@@ -46,13 +52,17 @@ async function main() {
   vm.runInContext(
     section("function activeS1Preset()", "// Coordinates fallback") +
     section("function computeS1Economics()", "const map =") +
-    section("function delayCurveSvg(", "function slide4SpreadsheetHtml()") +
+    section("function staleBannerHtml(", "function slide4SpreadsheetHtml()") +
     section("function slide4SpreadsheetHtml()", "function focusSlide4Option(") +
     section("function costCardsHtml(", "// ---------------------------------------------------------------- panels"),
     context,
   );
   for (const language of ["en", "bg"]) {
     context.LANG = language;
+    context.ACTIVE_MODE = "s2";
+    context.SCEN_STATE.compare = comparison;
+    context.SCEN_STATE.compareError = null;
+    context.SCEN_STATE.error = null;
     const cards = context.costCardsHtml(cost, cost.brief, false);
     assert(cards.includes("552") && cards.includes("C3"), `${language}: missing S2 cards`);
     assert(cards.includes(language === "en" ? "people × hours" : "души × часове"), "Missing C3 units");
@@ -72,7 +82,30 @@ async function main() {
       assert(card, `Missing option ${option.option}`);
       assert(card.includes(expected), `${language}: card ${option.option} price differs from objective`);
     }
-    console.log(`PASS ${language}: actual cost-card and comparison renderers`);
+
+    // E2: Unknown traffic shows explicit prompt, never 0 EUR
+    const needsLabel = language === "en" ? "Needs traffic data" : "Нужни са данни за трафик";
+    const unkCards = context.costCardsHtml(unknownTrafficCost, unknownTrafficCost.brief, false);
+    assert(unkCards.includes(needsLabel), `${language}: missing unknown traffic label in scenario cards`);
+    assert(!unkCards.includes("0 €"), `${language}: scenario cards rendered 0 € for unknown traffic`);
+    context.SCEN_STATE.compare = unknownComparison;
+    const unkSheet = context.slide4SpreadsheetHtml();
+    assert(unkSheet.includes(needsLabel), `${language}: missing unknown traffic label in comparison sheet`);
+
+    // E3: Forced 500 shows stale banner with timestamp + Retry, never stale comparison numbers as current
+    const staleWord = language === "en" ? "Stale" : "Остарели данни";
+    const retryWord = language === "en" ? "Retry" : "Опитай отново";
+    context.SCEN_STATE.error = "HTTP 500";
+    const staleCards = context.costCardsHtml(cost, cost.brief, false);
+    assert(staleCards.includes(staleWord) && staleCards.includes("HTTP 500") && staleCards.includes('data-action="retryScenario"') && staleCards.includes(retryWord), `${language}: missing stale/retry banner on costCardsHtml`);
+    context.SCEN_STATE.compareError = "HTTP 500";
+    const staleSheet = context.slide4SpreadsheetHtml();
+    assert(staleSheet.includes(staleWord) && staleSheet.includes("HTTP 500") && staleSheet.includes('data-action="retryCompare"') && !staleSheet.includes("opt-card"), `${language}: stale comparison numbers rendered as current on error`);
+    context.SCEN_STATE.error = null;
+    context.SCEN_STATE.compareError = null;
+    context.SCEN_STATE.compare = comparison;
+
+    console.log(`PASS ${language}: cost-card, comparison, unknown-traffic & stale/retry renderers`);
   }
 }
 

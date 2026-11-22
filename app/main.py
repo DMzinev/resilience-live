@@ -632,9 +632,10 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
 
 @app.get("/v1/assumptions")
 async def get_assumptions():
-    """Return every assumed modelling constant with owner and provenance."""
+    """Return every assumed modelling constant with owner, provenance, and input validation bounds."""
     return {
         "assumptions": assumptions.assumptions_report(),
+        "bounds": assumptions.INPUT_BOUNDS,
         "attribution": [assumptions.CEMS_ATTRIBUTION, assumptions.OSM_ATTRIBUTION],
     }
 

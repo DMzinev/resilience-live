@@ -6,6 +6,7 @@ next to the code that uses them.
 """
 from __future__ import annotations
 
+import math
 from typing import Any
 
 # ---------------------------------------------------------------------------
@@ -77,6 +78,48 @@ DEFAULT_VEHICLE_OPERATING_COST_EUR_KM = 0.28
 DEFAULT_CO2_G_PER_VEH_KM = 170.0
 DEFAULT_CARBON_PRICE_EUR_PER_TONNE = 100.0
 DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY = 8.0
+
+INPUT_BOUNDS: dict[str, dict[str, Any]] = {
+    "hours": {"min": 0.0, "exclusive_min": True, "max": 2160.0, "unit": "hours"},
+    "journeys": {"min": 0.0, "max": 200000.0, "unit": "vehicles/day"},
+    "journeys_a": {"min": 0.0, "max": 200000.0, "unit": "vehicles/day"},
+    "occupancy": {"min": OCCUPANCY_BOUNDS[0], "max": OCCUPANCY_BOUNDS[1], "unit": "people/vehicle"},
+    "seasonal_multiplier": {"min": SEASONAL_MULTIPLIER_RANGE[0], "max": SEASONAL_MULTIPLIER_RANGE[1], "unit": "multiplier"},
+    "value_of_time": {"min": 0.0, "max": 200.0, "unit": "EUR/person-hour"},
+    "value_of_time_eur": {"min": 0.0, "max": 200.0, "unit": "EUR/person-hour"},
+    "daily_isolation_eur_per_person": {"min": 0.0, "max": 500.0, "unit": "EUR/person-day"},
+    "repair_days_a": {"min": 0.0, "exclusive_min": True, "max": 90.0, "unit": "days"},
+    "repair_days_b": {"min": 0.0, "exclusive_min": True, "max": 90.0, "unit": "days"},
+    "bypass_days_b": {"min": 0.0, "exclusive_min": True, "max": 90.0, "unit": "days"},
+    "voc_eur_per_km": {"min": 0.0, "max": 5.0, "unit": "EUR/km"},
+    "co2_g_per_km": {"min": 0.0, "max": 2000.0, "unit": "g/km"},
+    "carbon_eur_per_tonne": {"min": 0.0, "max": 1000.0, "unit": "EUR/tonne"},
+    "emergency_logistics_eur_per_person_day": {"min": 0.0, "max": 200.0, "unit": "EUR/person-day"},
+    "stock_depletion_threshold_days": {"min": 0.0, "exclusive_min": True, "max": 90.0, "unit": "days"},
+    "stock_depletion_multiplier": {"min": 1.0, "max": 5.0, "unit": "multiplier"},
+    "bypass_setup_eur": {"min": 0.0, "max": 50_000_000.0, "unit": "EUR"},
+    "mc_draws": {"min": 0, "max": 2000, "unit": "draws"},
+    "buffer_m": {"min": 0.0, "max": 5000.0, "unit": "metres"},
+    "crews": {"min": 1, "max": 10, "unit": "crews"},
+    "budget_eur": {"min": 0.0, "max": 500_000_000.0, "unit": "EUR"},
+}
+
+
+def check_bound(name: str, value: float | int | None, *, max_override: float | None = None) -> None:
+    """Validate one numeric input against INPUT_BOUNDS, raising ValueError with clear range."""
+    if value is None:
+        return
+    spec = INPUT_BOUNDS[name]
+    lo = spec["min"]
+    hi = max_override if max_override is not None else spec["max"]
+    exclusive_min = bool(spec.get("exclusive_min"))
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise ValueError(f"{name} must be a finite number between {lo} and {hi}")
+    num = float(value)
+    too_low = (num <= lo) if exclusive_min else (num < lo)
+    if too_low or num > hi:
+        bracket = f"({lo}, {hi}]" if exclusive_min else f"[{lo}, {hi}]"
+        raise ValueError(f"{name} must be within {bracket} ({spec['unit']})")
 
 # Assumed daily vehicles by OSM road class (used ONLY when traffic_mode='road_class_default')
 ROAD_CLASS_DEFAULT_TRAFFIC: dict[str, int] = {
