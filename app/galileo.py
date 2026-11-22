@@ -13,7 +13,15 @@ import html
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from . import config
 from .geo import iso
+
+def space_feed_summary() -> str:
+    """Report Copernicus/GFM feed support strictly from live configuration."""
+    if config.FLOOD_EXTENT_URL.strip():
+        return "Copernicus CEMS/EFFIS products + configured GFM Sentinel-1 flood extent"
+    return "Copernicus CEMS/EFFIS products (+ GFM Sentinel-1 when FLOOD_EXTENT_URL is configured)"
+
 
 CAP_XML_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
 <alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
@@ -90,5 +98,6 @@ def mock_cap_alert(
         "headline": headline,
         "description": description,
         "area": {"desc": crossing_name, "lat": round(lat, 5), "lon": round(lon, 5), "radius_km": radius_km},
+        "space_feed": space_feed_summary(),
         "cap_xml": xml_text,
     }

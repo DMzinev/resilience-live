@@ -72,7 +72,7 @@ def _network_payload(net):
 
 
 app = FastAPI(title="Resilience Watch Live API", version="0.1.0", lifespan=lifespan,
-              description="Real-time indirect-cost model for infrastructure failure (Burgas south pilot). "
+              description="Live-feed indirect-cost model for infrastructure failure (Burgas south pilot). "
                           "Every number is labelled Observed, Modelled or Assumed.")
 app.add_middleware(CORSMiddleware, allow_origins=config.ALLOWED_ORIGINS, allow_methods=["GET", "POST"],
                    allow_headers=["Content-Type", "X-Operator-Key", "X-Operator-Actor"])
