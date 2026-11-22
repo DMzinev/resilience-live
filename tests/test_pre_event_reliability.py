@@ -254,3 +254,32 @@ def test_e2_assumptions_bounds_and_server_422_validation(client):
     cmp_opts = r_unk_cmp.json()["options"]
     assert all(o["c1_detour_eur"] is None for o in cmp_opts)
     assert all(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] is None for o in cmp_opts)
+
+
+def test_f1_s1_phases_sourced_schema_and_api(client):
+    import json
+    import re
+    from datetime import datetime
+
+    phases_path = ROOT / "data" / "scenarios" / "s1_phases.json"
+    assert phases_path.is_file()
+    raw = phases_path.read_text(encoding="utf-8")
+    assert "€" not in raw and not re.search(r"\bEUR\b", raw)
+    disk_data = json.loads(raw)
+
+    res = client.get("/v1/scenarios/s1/phases")
+    assert res.status_code == 200
+    api_data = res.json()
+    assert api_data == disk_data
+    assert api_data["historical_loss_eur"] is None
+
+    phases = api_data["phases"]
+    assert [p["date_range"] for p in phases] == ["2023-09-05..2023-09-07", "2023-09-07..2023-09-27", "2023-09-27.."]
+    assert [p["status"] for p in phases] == ["assumed", "established", "announced"]
+    for p in phases:
+        assert p["source_url"].startswith("https://")
+        assert datetime.fromisoformat(p["retrieved_at"]).tzinfo is not None
+        assert p["status"] in {"established", "announced", "assumed"}
+    assert phases[1]["geometry"] == "unknown"
+    assert phases[1]["exact_hours"] == "unknown"
+    assert phases[1]["vehicle_restrictions"] == "unknown"

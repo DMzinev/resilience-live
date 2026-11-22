@@ -49,6 +49,7 @@ let LANG = sessionStorage.getItem("rw_lang") || "bg"; // "bg" | "en"
 const tr = (bg, en) => (LANG === "bg" ? bg : en);
 
 let NET = null, SNAP = null, SNAP_STALE = false, SNAP_ERROR = null, SNAP_FETCHED_AT = null;
+let S1_PHASES = null, S1_PHASES_ERROR = null;
 let markers = {}, networkLayer = null, settlementLayer = null, scenarioLayer = null, s1VisualLayer = null;
 const NET_CACHE = {};
 const SCEN_CACHE = {};
@@ -159,6 +160,16 @@ const S1_BRIDGES = {
   A: { id: "X027", lat: 42.22516, lon: 27.77685, bg: "Път А: II-99 Китен", en: "Road A: II-99 Kiten" },
   B: { id: "X045", lat: 42.15725, lon: 27.85759, bg: "Път Б: III-9901 Царево", en: "Road B: III-9901 Tsarevo" },
 };
+
+async function fetchS1Phases() {
+  S1_PHASES_ERROR = null;
+  try {
+    S1_PHASES = await getJson("/v1/scenarios/s1/phases");
+  } catch (err) {
+    S1_PHASES_ERROR = err.message;
+  }
+  if (ACTIVE_MODE === "s1") renderSituation();
+}
 
 async function fetchAssumptionsBounds() {
   try {
@@ -637,6 +648,7 @@ const ACTIONS = {
   repair: (d) => repairFocus(d.id),
   retryLive: () => retryLiveSituation(),
   retryCompare: () => fetchS1Compare(),
+  retryS1Phases: () => fetchS1Phases(),
   retryScenario: () => runSelectedScenario(),
   retryRepair: () => loadRepair(true),
   retryRepairPlan: () => fetchRepairPlan(),
@@ -1556,6 +1568,43 @@ async function runSelectedScenario(seqOverride) {
   }
 }
 
+function s1HistoryHtml() {
+  if (S1_PHASES_ERROR) return staleBannerHtml(null, S1_PHASES_ERROR, "retryS1Phases");
+  if (!S1_PHASES || !Array.isArray(S1_PHASES.phases)) {
+    return `<div class="card muted" role="status">${tr("Зареждане на историческите фази за S1…", "Loading S1 historical phases…")}</div>`;
+  }
+  const statusPillCls = { established: "st-reopened", announced: "st-suspected", assumed: "st-reported" };
+  const statusText = {
+    established: tr("установено (established)", "established"),
+    announced: tr("обявено (announced)", "announced"),
+    assumed: tr("допускане (assumed)", "assumed"),
+  };
+  const phasesHtml = S1_PHASES.phases.map((p) => {
+    const href = safeUrl(p.source_url);
+    const srcLabel = tr(p.source_label_bg || p.source_label_en || "Източник", p.source_label_en || p.source_label_bg || "Source");
+    const retrievedDate = String(p.retrieved_at || "").slice(0, 10);
+    const unkFields = [
+      p.geometry === "unknown" ? tr("геометрия: unknown", "geometry: unknown") : "",
+      p.exact_hours === "unknown" ? tr("точни часове: unknown", "exact hours: unknown") : "",
+      p.vehicle_restrictions === "unknown" ? tr("ограничения МПС: unknown", "vehicle restrictions: unknown") : "",
+    ].filter(Boolean);
+    return `<div class="econ-item">
+      <div class="top">
+        <b>${esc(tr(p.window_bg, p.window_en))} · ${esc(tr(p.label_bg, p.label_en))}</b>
+        <span class="pill ${statusPillCls[p.status] || "st-normal"}">${esc(statusText[p.status] || p.status)}</span>
+      </div>
+      <div class="econ-note">${esc(tr(p.summary_bg, p.summary_en))}</div>
+      ${unkFields.length ? `<div class="muted">${esc(unkFields.join(" · "))}</div>` : ""}
+      <div class="muted">${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(srcLabel)}</a>` : esc(srcLabel)}${retrievedDate ? ` · ${tr("извлечено", "retrieved")} ${esc(retrievedDate)}` : ""}</div>
+    </div>`;
+  }).join("");
+  return `<div class="card">
+    <b>${esc(tr(S1_PHASES.title_bg, S1_PHASES.title_en))}</b>
+    ${phasesHtml}
+    <p class="econ-note">${esc(tr(S1_PHASES.caveat_bg, S1_PHASES.caveat_en))}</p>
+  </div>`;
+}
+
 function scenarioBarHtml() {
   const showEconInputs = ACTIVE_MODE === "s1";
   const econ = computeS1Economics();
@@ -1591,17 +1640,7 @@ function scenarioBarHtml() {
         );
   return `
     <p class="lead-line">${leadText}</p>
-    ${ACTIVE_MODE === "s1" ? `<div class="card">
-      <b>${tr("S1: История и сценарий са различни", "S1: Historical evidence is not a closure simulation")}</b>
-      <p class="econ-note">${tr(
-        "5–7 септ. 2023: първоначално прекъсване; пълното затваряне на X027 е допускане (архивът описва ограничение над 12 t). 7–27 септ.: междинен маршрут през Царево; точните часове и ограничения не са установени. От 27 септ.: обявено отваряне на временния брод за всички МПС.",
-        "5–7 Sept 2023: initial disruption; fully closing X027 is an assumption (the archive records a >12 t restriction). 7–27 Sept: interim routing through Tsarevo; exact availability and vehicle restrictions are unresolved. From 27 Sept: temporary ford announced to open to all vehicles."
-      )}</p>
-      <p class="econ-note">${tr(
-        "БТА/АПИ потвърждава предходен транзит през Царево. 22 дни пълна изолация не са доказани. 4x4 пътищата в модела не са потвърденото историческо трасе. Населението зависи от избраната мрежа (основната не включва Резово).",
-        "BTA/RIA confirms prior transit through Tsarevo. Twenty-two days of complete isolation are not established. Modelled 4x4 tracks are not the confirmed historical route. Population depends on the selected network (the base extract excludes Rezovo)."
-      )} <a href="https://www.bta.bg/bg/news/bulgaria/oficial-messages/529197-api-izgraden-e-obhoden-pat-pri-razrusheniya-ot-navodneniyata-most-na-pat-iii-99" target="_blank" rel="noopener noreferrer">${tr("БТА/АПИ, 26.09.2023", "BTA/RIA, 26 Sept 2023")}</a></p>
-    </div>` : ""}
+    ${ACTIVE_MODE === "s1" ? s1HistoryHtml() : ""}
     <div class="seg" role="tablist" aria-label="${tr("Режим на обстановка", "Situation mode")}">
       <button type="button" id="modeLive" class="${ACTIVE_MODE === "live" ? "active" : ""}">${tr("На живо", "Live")}</button>
       <button type="button" id="modeS1" class="${ACTIVE_MODE === "s1" ? "active" : ""}">${tr("Царево (А/Б)", "Tsarevo (A/B)")}</button>
@@ -2716,6 +2755,7 @@ renderRepairTab();
 renderFeeds();
 renderAnalystTab();
 fetchAssumptionsBounds();
+fetchS1Phases();
 fetchS1Compare();
 connect();
 if (START_TAB === "repair") {

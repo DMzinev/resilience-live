@@ -16,6 +16,9 @@ async function main() {
   }
   const comparison = await post("/v1/costs/compare", {});
   const unknownComparison = await post("/v1/costs/compare", { journeys_a: null });
+  const phasesResp = await fetch(base + "/v1/scenarios/s1/phases", { signal: AbortSignal.timeout(15000) });
+  assert.equal(phasesResp.status, 200, "Failed to fetch /v1/scenarios/s1/phases");
+  const s1Phases = await phasesResp.json();
   const cost = await post("/v1/costs/scenario", {
     region: "emsr738", event_id: "EMSR738", traffic_mode: "road_class_default", include_brief: true,
   });
@@ -33,7 +36,10 @@ async function main() {
     SCEN_STATE: { loading: false, error: null, compare: comparison, compareError: null, compareAt: "2026-11-22T09:00:00Z", costAt: "2026-11-22T09:00:00Z" },
     S1_PRESETS: {},
     S1_SETTLEMENTS: [],
+    S1_PHASES: s1Phases,
+    S1_PHASES_ERROR: null,
     C: { ok: "#27b660", hospital: "#3872c8", reported: "#e5711c", confirmed: "#d43333", muted: "#8aa0b6", line: "#26364a" },
+    safeUrl: v => (/^https?:\/\//i.test(String(v ?? "").trim()) ? String(v).trim() : ""),
     fmt: n => n == null ? "–" : Math.round(n).toLocaleString(context.LANG === "bg" ? "bg-BG" : "en-GB"),
     esc: s => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"),
     tr: (bg, en) => context.LANG === "bg" ? bg : en,
@@ -54,6 +60,7 @@ async function main() {
     section("function computeS1Economics()", "const map =") +
     section("function staleBannerHtml(", "function slide4SpreadsheetHtml()") +
     section("function slide4SpreadsheetHtml()", "function focusSlide4Option(") +
+    section("function s1HistoryHtml()", "function scenarioBarHtml()") +
     section("function costCardsHtml(", "// ---------------------------------------------------------------- panels"),
     context,
   );
@@ -105,7 +112,13 @@ async function main() {
     context.SCEN_STATE.compareError = null;
     context.SCEN_STATE.compare = comparison;
 
-    console.log(`PASS ${language}: cost-card, comparison, unknown-traffic & stale/retry renderers`);
+    // F1: Sourced S1 history phases card in BG/EN with explicit statuses, unknown fields, and zero EUR loss figures
+    const hist = context.s1HistoryHtml();
+    assert(hist.includes("assumed") && hist.includes("established") && hist.includes("announced"), `${language}: missing S1 phase status pills`);
+    assert(hist.includes("unknown") && hist.includes("bta.bg") && hist.includes("bnt.bg"), `${language}: missing S1 phase sources or unknown fields`);
+    assert(!hist.includes("€"), `${language}: S1 history card must not display € historical loss`);
+
+    console.log(`PASS ${language}: cost-card, comparison, unknown-traffic, stale/retry & S1-phases renderers`);
   }
 }
 

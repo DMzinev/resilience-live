@@ -238,6 +238,15 @@ async def get_priority(region: str = "gabrovo"):
     return FileResponse(path, media_type="application/json", headers={"Cache-Control": "public, max-age=300"})
 
 
+@app.get("/v1/scenarios/s1/phases")
+async def get_s1_phases():
+    """Sourced historical phases for Tsarevo (S1) with primary source links and explicit unknown fields."""
+    path = config.ROOT / "data" / "scenarios" / "s1_phases.json"
+    if not path.is_file():
+        raise HTTPException(404, "Missing data/scenarios/s1_phases.json.")
+    return FileResponse(path, media_type="application/json", headers={"Cache-Control": "public, max-age=300"})
+
+
 @app.get("/v1/situation")
 async def get_situation(request: Request):
     return _engine(request).snapshot
