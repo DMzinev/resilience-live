@@ -161,3 +161,31 @@ def test_c1_all_sources_failing_degrades_gracefully_and_preserves_cost_anchors(t
         })
         assert r_s2.status_code == 200
         assert r_s2.json()["components"]["C3_isolation"]["people_isolated"] == 552
+
+
+def test_a3_compare_guards_non_default_region_and_labels_fixture(client):
+    for bad_body in (
+        {"region": "gabrovo"},
+        {"region": "emsr738", "crossing_a": "X059"},
+        {"region": "burgas_south"},
+        {"region": ""},
+    ):
+        res = client.post("/v1/costs/compare", json=bad_body)
+        assert res.status_code == 422, f"Expected 422 for {bad_body}, got {res.status_code}"
+        detail = res.json()["detail"].lower()
+        assert "crossing_a" in detail and "crossing_b" in detail
+
+    default_res = client.post("/v1/costs/compare", json={})
+    assert default_res.status_code == 200
+    default_body = default_res.json()
+    assert default_body["case_study"]["is_fixture"] is True
+    assert default_body["case_study"]["dynamic_from_network"] is False
+    assert "case-study fixture, not computed from your inputs" in default_body["data_gaps"]
+
+    dyn_res = client.post("/v1/costs/compare", json={
+        "region": "burgas_south", "crossing_a": "X027", "crossing_b": "X045",
+    })
+    assert dyn_res.status_code == 200
+    dyn_body = dyn_res.json()
+    assert dyn_body["case_study"]["dynamic_from_network"] is True
+    assert "case-study fixture, not computed from your inputs" not in dyn_body["data_gaps"]

@@ -1191,7 +1191,10 @@ function slide4SpreadsheetHtml() {
   return `
     <div class="card s1-compare-card${SCEN_STATE.compareLoading ? " is-updating" : ""}">
       <div class="top">
-        <b>${tr("Царево · Два прекъснати пътя и един ремонтен екип", "Tsarevo · Two cut roads, one repair crew")}</b>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <b>${tr("Царево · Два прекъснати пътя и един ремонтен екип", "Tsarevo · Two cut roads, one repair crew")}</b>
+          ${econ.caseStudy && econ.caseStudy.dynamic_from_network === false ? `<span class="pill st-suspected">${tr("Казус-образец (фиксирани данни)", "Case-study fixture")}</span>` : ""}
+        </div>
         <div style="display:flex;gap:6px">
           <button type="button" class="ghost" data-action="copyLink" title="${tr("Копирай споделяем линк към сценария", "Copy shareable scenario link")}">${tr("Копирай линк", "Copy link")}</button>
           <button type="button" class="ghost" data-action="csv" title="${tr("Изтегли всички 3 таблици в CSV", "Export all 3 tables to CSV")}">CSV</button>

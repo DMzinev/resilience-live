@@ -58,6 +58,7 @@ async function main() {
     assert(cards.includes(language === "en" ? "people × hours" : "души × часове"), "Missing C3 units");
     assert(cards.includes(language === "en" ? "Method range:" : "Разлика между методите:"), "Missing method range");
     const sheet = context.slide4SpreadsheetHtml();
+    assert(sheet.includes(language === "en" ? "Case-study fixture" : "Казус-образец (фиксирани данни)"), `${language}: missing fixture badge`);
     const baselineMatch = sheet.match(/<div class="baseline-row">([\s\S]*?)<\/div>/);
     const optCards = sheet.split('<div class="opt-card ').slice(1);
     for (const option of comparison.options) {

@@ -1108,13 +1108,21 @@ def compare_repair_options(
     if not (0 <= mc_draws <= 2000):
         raise ValueError("mc_draws must be between 0 and 2000")
 
-    dynamic_mode = any(x is not None for x in (region, crossing_a, crossing_b))
+    region_clean = region.strip() if isinstance(region, str) else None
+    if region is not None and not region_clean:
+        raise ValueError("region must not be blank; provide a valid region with crossing_a and crossing_b, or omit all three for the default Tsarevo case study.")
+    dynamic_mode = any(x is not None for x in (region_clean, crossing_a, crossing_b))
     data_gaps: list[str] = []
     joint_interaction: dict[str, Any] | None = None
     if dynamic_mode:
+        if region_clean and (not crossing_a or not crossing_b):
+            raise ValueError(
+                f"Region '{region_clean}' requires both crossing_a and crossing_b; "
+                "cannot fall back to the frozen Tsarevo case-study fixture."
+            )
         if not crossing_a or not crossing_b:
             raise ValueError("Provide both crossing_a and crossing_b for dynamic regional A/B comparison.")
-        corridor = _dynamic_corridor_inputs(region or "burgas_south", crossing_a, crossing_b)
+        corridor = _dynamic_corridor_inputs(region_clean or "burgas_south", crossing_a, crossing_b)
         detour_min_a = corridor["detour_min_a"]
         detour_km_a = corridor["detour_km_a"]
         base_iso_pop_b = corridor["base_iso_pop_b"]
@@ -1130,16 +1138,18 @@ def compare_repair_options(
         if detour_min_a is None:
             data_gaps.append(f"Crossing {crossing_a} is severed (no alternate route in extract); Road A detour cost is unknown, not zero.")
         if not bypass_available:
-            data_gaps.append(f"No 4x4 interim bypass track extract evaluated for region '{region or 'burgas_south'}'; Option 3 omitted.")
+            data_gaps.append(f"No 4x4 interim bypass track extract evaluated for region '{region_clean or 'burgas_south'}'; Option 3 omitted.")
     else:
         detour_min_a = _ROAD_A_DETOUR_MIN
         detour_km_a = _ROAD_A_DETOUR_KM
         base_iso_pop_b = _BASE_ISOLATED_POP_B
         settlements_src = _COMPARE_SETTLEMENTS
         bypass_available = True
+        data_gaps.append("case-study fixture, not computed from your inputs")
         case_study_meta = {
             "id": "tsarevo_s1_x027_x045",
             "name": "Tsarevo, X027 & X045",
+            "is_fixture": True,
             "dynamic_from_network": False,
             "scope_note": "Case-study inputs frozen from burgas_south_rezovo and burgas_south_4x4_tracks graph runs; supply region + crossing_a + crossing_b to compute dynamically.",
             "frozen_inputs": {
