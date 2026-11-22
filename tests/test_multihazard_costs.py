@@ -376,8 +376,14 @@ def test_mixed_severed_and_reroutable_closures():
     res_x045 = costs.evaluate(net, fp_x045, hours=24.0, journeys=2500, occupancy=1.5, draws=0)
     c1_x045 = res_x045["components"]["C1_detour_delay"]
     assert c1_x045["unserved_demand"] == "total"
-    assert c1_x045["blocked_journeys_per_day"] == 2500
+    assert 0 < c1_x045["blocked_journeys_per_day"] < 2500
     assert "not observed" in c1_x045["blocked_journeys_basis"]
+
+    res_x045_ct = costs.evaluate(net, fp_x045, hours=24.0, crossing_traffic={"X045": 2500}, occupancy=1.5, draws=0)
+    c1_x045_ct = res_x045_ct["components"]["C1_detour_delay"]
+    assert c1_x045_ct["unserved_demand"] == "total"
+    assert abs(c1_x045_ct["blocked_journeys_per_day"] - 2500.0) < 1e-6
+    assert c1_x045_ct["traffic_input_source"] == "crossing_traffic"
 
 
 def test_option3_short_label_uses_computed_avoided_c3_pct():

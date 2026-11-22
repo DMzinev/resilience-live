@@ -17,33 +17,37 @@
 
 ```
 w_ij = pop_i × pop_j × exp(-β × t0_ij)        (i ≠ j, β = 0.05 /min, Assumed)
-k    = journeys / Σ_{affected} w_ij
-C1   = Σ_{rerouted} (k × w_ij × occupancy × ΔT_ij / 60) × (hours / 24)
-unserved_trips_per_day = Σ_{unserved} (k × w_ij)
+Базов поток f_ij без затваряния (изчислява се веднъж, не се пренормира при затваряне):
+  - при crossing_traffic[c]: k_c = traffic[c] / Σ_{c ∈ path0(i,j)} w_ij; f_ij = avg_{c ∈ path0(i,j) ∩ dom}(k_c) × w_ij
+  - при скаларен journeys: k = journeys / Σ_{all (i,j)} w_ij; f_ij = k × w_ij
+C1   = Σ_{rerouted} (f_ij × occupancy × ΔT_ij / 60) × (hours / 24)
+unserved_trips_per_day = Σ_{unserved} f_ij
 ```
 
 - **Чувствителност по β (Assumed band):** докладва се диапазон при `β = 0.02 /min` и `β = 0.10 /min` (`od.beta_band`). Параметърът `β` е **допускане на екипа (`Assumed`)**, не е калибриран с емпирични преброявания.
 - **Транзитен трафик (`through-traffic not modelled`):** матрицата обхваща само пътувания между населени места вътре в извлечението; външният транзитен трафик не е моделиран и се добавя в `data_gaps`.
 - **Необслужени пътувания (`unserved_trips_per_day`):** никога не се монетизират или добавят тихо към C1. При смесено затваряне (`unserved_demand = "partial"`) те попълват `blocked_journeys_per_day`. Допълнителният `unserved_person_hours_equiv` (480 мин наказание) е отделен еквивалент.
-- **Прокси за обратна съвместимост (`proxy_person_hours`):** старата оценка `пътувания × (часове / 24) × запълване × макс_обиколка_мин / 60` се запазва в `proxy_person_hours` за сравнение. Когато маршрутът е напълно прекъснат (`severed_no_detour`), `C1 = 0` означава, че не се извършват обходи — пътуванията са блокирани (`blocked_journeys_per_day`), а не без загуби. Търсенето на обходи спира след 40 уникални двойки възли и добавя `detour_search_truncated_at_40_pairs` в `data_gaps`.
+- **Прокси за обратна съвместимост (`worst_detour_proxy (sensitivity)`):** старата оценка `пътувания × (часове / 24) × запълване × макс_обиколка_мин / 60` се запазва в `proxy_person_hours` като горна граница на чувствителност. Когато маршрутът е напълно прекъснат (`severed_no_detour`), `C1 = 0` означава, че не се извършват обходи — пътуванията са блокирани (`blocked_journeys_per_day`), а не без загуби. Търсенето на обходи спира след 40 уникални двойки възли и добавя `detour_search_truncated_at_40_pairs` в `data_gaps`.
 
 Нужни са данни за трафик от оператора; при липса резултатът е „нужни са данни за трафик“ (`null`), а не измислена стойност. Има резервни стойности по клас път, означени като допускания.
 
-### Method sensitivity and fixed-demand limitation
+### Method sensitivity and fixed-demand baseline assignment (A1)
 
 `components.C1_detour_delay.method_range_person_hours` exposes the minimum and
-maximum across the base OD result, its beta variants and `proxy_person_hours`.
-This is a method-sensitivity envelope, not a confidence interval or proof that
-either method is accurate. Missing duration leaves the range unknown.
+maximum across the base OD result, its beta variants and `proxy_person_hours`
+(`worst_detour_proxy (sensitivity)`). This is a method-sensitivity envelope,
+not a confidence interval or proof that either method is accurate. Missing
+duration leaves the range unknown.
 
-The current normalization `k = journeys / sum(affected weights)` changes with
-each closure set. Consequently the same supplied aggregate can produce fewer
-allocated missed trips when another crossing closes. Do not compare these as
-fixed-demand losses or treat OD shares as observed traffic. A next revision must
-anchor per-crossing operator totals to a fixed baseline assignment, accounting
-for journeys crossing more than one crossing before comparing closures.
-Missed trips have an unvalued loss; excluding them from C1 does not make them
-zero-cost. See the [stabilization runbook](stabilization-runbook.md).
+Baseline OD flows $f_{ij}$ are anchored **once** on the no-closure graph from
+either per-crossing `crossing_traffic` (which takes precedence) or scalar
+`journeys` over all network OD paths (`W_base`), never renormalized per closure
+set. Closures only partition fixed flows into `unaffected`, `reroutable` (time
+delay enters C1), and `severed` (missed trips, reported separately and never
+valued into C1), counting multi-crossing paths at most once and reporting
+per-crossing assignment residuals under `crossing_traffic`. Unsupplied crossing
+traffic remains `unknown` and produces no EUR valuation. Missed trips remain
+an unvalued loss; excluding them from C1 does not make them zero-cost.
 
 The S1 repair ledger remains a separate hypothetical worst-detour reference
 model. Its visible table, banner and verdict now use the same comprehensive

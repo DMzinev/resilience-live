@@ -67,6 +67,8 @@ def _validate_evaluate_args(
     hours: float | None,
     value_of_time: float | None,
     traffic_mode: str,
+    crossing_traffic: dict[str, float] | None = None,
+    net=None,
 ) -> None:
     if not (assumptions.SEASONAL_MULTIPLIER_RANGE[0] <= seasonal_multiplier <= assumptions.SEASONAL_MULTIPLIER_RANGE[1]):
         raise ValueError(
@@ -77,6 +79,20 @@ def _validate_evaluate_args(
         raise ValueError(f"occupancy must be between {assumptions.OCCUPANCY_BOUNDS[0]} and {assumptions.OCCUPANCY_BOUNDS[1]}")
     if journeys is not None and not (0 <= journeys <= 200000):
         raise ValueError("journeys must be between 0 and 200000")
+    if crossing_traffic is not None:
+        if not isinstance(crossing_traffic, dict):
+            raise ValueError("crossing_traffic must be a mapping of crossing_id -> veh/day")
+        for cid, val in crossing_traffic.items():
+            if net is not None and cid not in (getattr(net, "crossings", None) or {}):
+                raise ValueError(f"Unknown crossing id in crossing_traffic: {cid}")
+            if isinstance(val, bool):
+                raise ValueError(f"crossing_traffic[{cid!r}] must be a number between 0 and 200000")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"crossing_traffic[{cid!r}] must be numeric") from exc
+            if not math.isfinite(num) or not (0 <= num <= 200000):
+                raise ValueError(f"crossing_traffic[{cid!r}] must be finite and between 0 and 200000")
     if hours is not None and not (0 < hours <= 2160):
         raise ValueError("hours must be between 0 and 2160")
     if value_of_time is not None and not (0 <= value_of_time <= 200):
@@ -221,6 +237,7 @@ def evaluate(
     closed_edges: frozenset[int] | None = None,
     hours: float | None = None,
     journeys: float | None = None,
+    crossing_traffic: dict[str, float] | None = None,
     occupancy: float | None = None,
     traffic_mode: str = "user",
     seasonal_multiplier: float = assumptions.SEASONAL_MULTIPLIER_DEFAULT,
@@ -230,7 +247,13 @@ def evaluate(
     seed: int = assumptions.MONTE_CARLO_SEED,
 ) -> dict[str, Any]:
     """Compute C1-C6 indirect costs and seeded Monte Carlo P10/P50/P90 ranges."""
-    _validate_evaluate_args(seasonal_multiplier, occupancy, journeys, hours, value_of_time, traffic_mode)
+    _validate_evaluate_args(
+        seasonal_multiplier, occupancy, journeys, hours, value_of_time, traffic_mode,
+        crossing_traffic=crossing_traffic, net=net,
+    )
+    norm_ct: dict[str, float] | None = (
+        {str(k): float(v) for k, v in crossing_traffic.items()} if crossing_traffic else None
+    )
 
     if footprint is None:
         footprint = HazardFootprint(
@@ -253,15 +276,42 @@ def evaluate(
     if dur_hours is None:
         data_gaps.append("Duration is unknown; time-integrated C1, C3, C4, and C5 cannot be computed.")
 
-    traffic_source = "user"
-    eff_journeys = journeys
-    eff_occupancy = occupancy
-    if eff_journeys is None and traffic_mode == "road_class_default" and edge_set:
-        eff_journeys = float(_default_traffic_for_edges(net, edge_set))
+    closed_cids = sorted({
+        cid
+        for cid, c in (getattr(net, "crossings", None) or {}).items()
+        if edge_set & set(c.get("edges") or ())
+    })
+
+    traffic_input_source = "unknown"
+    traffic_source = "unknown"
+    eff_journeys: float | None = None
+    proxy_journeys: float | None = None
+    if norm_ct:
+        traffic_input_source = "crossing_traffic"
+        traffic_source = "crossing_traffic"
+        if not edge_set:
+            proxy_journeys = sum(norm_ct.values())
+        else:
+            known_closed_vols = [norm_ct[cid] for cid in closed_cids if cid in norm_ct]
+            if closed_cids and len(known_closed_vols) == len(closed_cids):
+                proxy_journeys = sum(known_closed_vols)
+            elif not closed_cids:
+                proxy_journeys = sum(norm_ct.values())
+    elif journeys is not None:
+        traffic_input_source = "journeys"
+        traffic_source = "user"
+        eff_journeys = float(journeys)
+        proxy_journeys = float(journeys)
+    elif traffic_mode == "road_class_default" and edge_set:
+        traffic_input_source = "road_class_default"
         traffic_source = "road_class_default"
-    if eff_journeys is not None and eff_occupancy is None:
+        eff_journeys = float(_default_traffic_for_edges(net, edge_set))
+        proxy_journeys = eff_journeys
+
+    eff_occupancy = occupancy
+    if traffic_input_source != "unknown" and eff_occupancy is None:
         eff_occupancy = assumptions.DEFAULT_OCCUPANCY
-    if eff_journeys is None and edge_set:
+    if traffic_input_source == "unknown" and edge_set:
         data_gaps.append("Daily traffic volume (journeys/day) not supplied; detour delay C1 is unknown.")
 
     detour_info = net.detour_metrics(edge_set)
@@ -283,13 +333,16 @@ def evaluate(
     proxy_ph: float | None = None
     c1_status = "unknown"
     if not edge_set:
-        proxy_ph, c1_status = 0.0, "modelled"
-    elif eff_journeys is not None and eff_occupancy is not None and dur_hours is not None:
+        if traffic_input_source != "unknown" and dur_hours is not None:
+            proxy_ph, c1_status = 0.0, "modelled"
+    elif proxy_journeys is not None and eff_occupancy is not None and dur_hours is not None:
         if max_detour is not None:
-            proxy_ph = round(eff_journeys * (dur_hours / 24.0) * eff_occupancy * max_detour / 60.0)
+            proxy_ph = round(proxy_journeys * (dur_hours / 24.0) * eff_occupancy * max_detour / 60.0)
             c1_status = "assumed_fallback" if traffic_source == "road_class_default" else "modelled"
         else:
             proxy_ph, c1_status = 0.0, "severed_no_detour"
+    elif norm_ct and any(cid not in norm_ct for cid in closed_cids):
+        c1_status = "unknown"
 
     pop_places = [p for p in (net.data.get("places") or []) if (p.get("population") or 0) > 0]
     od_res: dict[str, Any] | None = None
@@ -301,36 +354,60 @@ def evaluate(
             net,
             edge_set,
             journeys=eff_journeys,
+            crossing_traffic=norm_ct,
             occupancy=eff_occupancy if eff_occupancy is not None else assumptions.DEFAULT_OCCUPANCY,
             hours=dur_hours if dur_hours is not None else 24.0,
         )
+        od_res["traffic_input_source"] = traffic_input_source
         c1_method = "od_gravity"
         data_gaps.append("through-traffic not modelled")
         data_gaps.append(
-            "OD shares are assumed, not observed. Supplied traffic is reallocated over affected pairs "
-            "for each closure set; missed-trip totals are not comparable across different closure sets "
-            "without fixed per-crossing traffic assignments."
+            "OD shares are assumed, not observed (fixed no-closure baseline gravity assignment; "
+            "external validation requires observed AADT or OD counts)."
+        )
+
+    unk_crossings: list[str] = list((od_res or {}).get("unknown_traffic_crossings") or [])
+    if not unk_crossings and norm_ct and closed_cids:
+        unk_crossings = [cid for cid in closed_cids if cid not in norm_ct]
+        if od_res is not None:
+            od_res["unknown_traffic_crossings"] = unk_crossings
+    if unk_crossings:
+        data_gaps.append(
+            f"Unknown traffic volume for closed crossing(s): {', '.join(unk_crossings)}; "
+            "unanchored flows excluded and not valued in EUR."
         )
 
     c1_ph: float | None = proxy_ph
     if c1_method == "od_gravity" and od_res is not None:
-        if dur_hours is None or eff_journeys is None:
+        if dur_hours is None or traffic_input_source == "unknown":
             c1_ph = None
         else:
             c1_ph = float(od_res["c1_person_hours"]) if od_res["c1_person_hours"] is not None else None
+    if unk_crossings and c1_ph is None:
+        c1_status = "unknown"
+    elif not edge_set and traffic_input_source != "unknown" and dur_hours is not None:
+        c1_ph = 0.0
+        c1_status = "modelled"
 
     blocked_journeys_per_day: float | None = None
     blocked_journeys_basis: str | None = None
     unserved_demand = "unknown"
     sev_edges = int(detour_info.get("severed_edges") or 0)
     rer_edges = int(detour_info.get("reroutable_edges") or 0)
-    if (
+    if not edge_set:
+        unserved_demand = "none"
+        blocked_journeys_per_day = 0.0 if traffic_input_source != "unknown" else None
+    elif (
         od_res is not None and od_res["affected_pairs"] > 0
         and (od_res["unserved_pairs"] > 0 or sev_edges == 0)
         and not detour_info.get("truncated")
     ):
         blocked_journeys_per_day = od_res["unserved_trips_per_day"]
-        blocked_journeys_basis = "Assumed OD share of supplied affected traffic (not observed)"
+        blocked_journeys_basis = (
+            "Fixed baseline OD assignment anchored to per-crossing traffic (OD shares assumed, not observed)"
+            if traffic_input_source == "crossing_traffic"
+            else "Fixed no-closure baseline OD share of supplied traffic (not observed)"
+        )
         if od_res["unserved_pairs"] == 0:
             unserved_demand = "none"
         elif od_res["unserved_pairs"] == od_res["affected_pairs"]:
@@ -343,24 +420,21 @@ def evaluate(
         unserved_demand = "unknown"
         blocked_journeys_per_day = None
         data_gaps.append("unserved_demand_unknown_due_to_detour_truncation")
-    elif not edge_set:
-        unserved_demand = "none"
-        blocked_journeys_per_day = 0.0 if eff_journeys is not None else None
     elif sev_edges == 0:
         unserved_demand = "none"
-        blocked_journeys_per_day = 0.0 if eff_journeys is not None else None
+        blocked_journeys_per_day = 0.0 if traffic_input_source != "unknown" else None
     elif rer_edges == 0 and sev_edges > 0:
         unserved_demand = "total"
-        blocked_journeys_per_day = eff_journeys
-        if eff_journeys is not None:
+        blocked_journeys_per_day = proxy_journeys
+        if proxy_journeys is not None:
             blocked_journeys_basis = "all supplied journeys (proxy)"
     else:
         unserved_demand = "partial"
         if (
             c1_method == "od_gravity"
             and od_res is not None
-            and eff_journeys is not None
-            and (od_res["unserved_trips_per_day"] or 0.0) > 0.0
+            and od_res.get("unserved_trips_per_day") is not None
+            and od_res["unserved_trips_per_day"] > 0.0
         ):
             blocked_journeys_per_day = od_res["unserved_trips_per_day"]
             blocked_journeys_basis = f"OD gravity model (beta={od_res['beta']} assumed)"
@@ -370,7 +444,7 @@ def evaluate(
             data_gaps.append("Mixed severed and reroutable closures: share of journeys crossing the severed link not modelled.")
 
     c1_proxy_note = (
-        "Origin-destination (OD) gravity model (beta assumed, place-to-place trips only; through-traffic not modelled)."
+        "Origin-destination (OD) gravity model (fixed no-closure baseline assignment; place-to-place trips only; through-traffic not modelled)."
         if c1_method == "od_gravity"
         else "Worst-detour proxy: applies the maximum detour across evaluated closed edges to all supplied traffic, "
              "not the baseline Section 4.2 origin-destination sum."
@@ -393,8 +467,11 @@ def evaluate(
         if dur_hours is not None else []
     ) if v is not None]
     method_range = {
-        "low": min(method_values), "high": max(method_values),
-        "basis": "Method sensitivity: gravity beta band and worst-detour proxy; not a confidence interval",
+        "low": min(method_values),
+        "high": max(method_values),
+        "proxy_method": "worst_detour_proxy (sensitivity)",
+        "upper_bound_sensitivity_person_hours": round(proxy_ph) if proxy_ph is not None else None,
+        "basis": "Method sensitivity: gravity beta band and worst_detour_proxy (sensitivity) upper bound; not a confidence interval",
     } if method_values else None
 
     t1 = tier_results["life_critical"]
@@ -415,16 +492,17 @@ def evaluate(
 
     mc_journeys = (
         od_res["rerouted_trips_per_day"]
-        if (c1_method == "od_gravity" and od_res is not None and eff_journeys is not None)
-        else eff_journeys
+        if (c1_method == "od_gravity" and od_res is not None and od_res.get("rerouted_trips_per_day") is not None)
+        else proxy_journeys
     )
     mc_detour = (
         od_res["mean_detour_min"]
         if (c1_method == "od_gravity" and od_res is not None)
         else max_detour
     )
+    mc_draws_active = 0 if (unk_crossings and c1_ph is None) else draws
     c1_samples, c2_samples, c3_pop_samples, c3_ph_samples, c4_samples, c5_samples = _run_monte_carlo_draws(
-        random.Random(seed), draws, dur_hours, p10_h, p90_h, c3_people, t1_place_times,
+        random.Random(seed), mc_draws_active, dur_hours, p10_h, p90_h, c3_people, t1_place_times,
         t1_thresh, c4_count, displaced_pop, edge_set, mc_journeys, eff_occupancy, mc_detour,
     )
 
@@ -447,7 +525,7 @@ def evaluate(
 
     # C6 optional EUR valuation (applied to C1 active detour person-hours only, never C3 wall-clock exposure)
     c6 = None
-    if value_of_time is not None and c1_range["p50"] is not None:
+    if value_of_time is not None and c1_range["p50"] is not None and not unk_crossings:
         c6 = {
             "value_of_time_eur_per_hour": value_of_time,
             "eur_p10": round(c1_range["p10"] * value_of_time),
@@ -497,6 +575,7 @@ def evaluate(
                 "unit": "person-hours (active detour travel time)",
                 "status": c1_status,
                 "c1_method": c1_method,
+                "traffic_input_source": traffic_input_source,
                 "blocked_journeys_per_day": blocked_journeys_per_day,
                 "blocked_journeys_basis": blocked_journeys_basis,
                 "unserved_demand": unserved_demand,
@@ -524,6 +603,7 @@ def evaluate(
             "C1_detour_delay": {
                 "person_hours": round(c1_ph) if c1_ph is not None else None,
                 "proxy_person_hours": round(proxy_ph) if proxy_ph is not None else None,
+                "proxy_method": "worst_detour_proxy (sensitivity)",
                 "method_range_person_hours": method_range,
                 "c1_method": c1_method,
                 "od": od_res,
@@ -538,8 +618,10 @@ def evaluate(
                 "corridor_bypasses": detour_info.get("corridor_bypasses", 0),
                 "evaluated_edge_pairs": detour_info.get("evaluated_edge_pairs"),
                 "truncated": bool(detour_info.get("truncated")),
-                "traffic_source": traffic_source if eff_journeys is not None else "unknown",
+                "traffic_source": traffic_source,
+                "traffic_input_source": traffic_input_source,
                 "daily_journeys": eff_journeys,
+                "crossing_traffic": norm_ct,
                 "occupancy": eff_occupancy,
                 "blocked_journeys_per_day": blocked_journeys_per_day,
                 "blocked_journeys_basis": blocked_journeys_basis,
@@ -599,6 +681,7 @@ def evaluate(
             "duration_p90_hours": p90_h,
             "seasonal_multiplier": seasonal_multiplier,
             "traffic_mode": traffic_mode,
+            "traffic_input_source": traffic_input_source,
             "monte_carlo_draws": draws,
             "monte_carlo_seed": seed,
             "monte_carlo_varied_inputs": [

@@ -37,7 +37,9 @@ def test_method_range_is_not_a_measured_accuracy_claim():
     method = c1["method_range_person_hours"]
     assert method["low"] <= c1["person_hours"] < c1["proxy_person_hours"] <= method["high"]
     assert "not a confidence interval" in method["basis"]
-    assert any("not comparable across different closure sets" in gap for gap in result["data_gaps"])
+    assert method["proxy_method"] == "worst_detour_proxy (sensitivity)"
+    assert c1["proxy_method"] == "worst_detour_proxy (sensitivity)"
+    assert any("fixed no-closure baseline" in gap for gap in result["data_gaps"])
 
 
 def test_limits_are_independent_behind_trusted_proxy(tmp_path, monkeypatch):

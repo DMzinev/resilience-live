@@ -78,6 +78,7 @@ def main() -> None:
     check(request("/v1/situation")["operator_writes"] is False, "Operator writes must be disabled")
     print("PASS offline settings / SQLite / read-only")
     print("Scenario | C1 person-hours | missed trips/day (assumed) | isolated people")
+    s1_missed = {}
     for crossings in (["X027"], ["X045"], ["X027", "X045"]):
         result = request("/v1/costs/scenario", {
             "region": "burgas_south_rezovo", "crossings": crossings, "hours": 24,
@@ -86,9 +87,15 @@ def main() -> None:
         c1 = result["components"]["C1_detour_delay"]
         check(result["brief"]["headline"] == result["headline"], "Brief/card mismatch")
         check(c1["unserved_demand"] != "none" or crossings == ["X027"], "Missed trips hidden")
-        print(f"{'+'.join(crossings)} | {c1['person_hours']} | {c1['blocked_journeys_per_day']} | "
+        key = "+".join(crossings)
+        s1_missed[key] = c1["blocked_journeys_per_day"]
+        print(f"{key} | {c1['person_hours']} | {c1['blocked_journeys_per_day']} | "
               f"{result['components']['C3_isolation']['people_isolated']}")
-    print("NOTE: Different closure sets reallocate aggregate traffic. Do not compare missed-trip totals as fixed demand.")
+    check(
+        s1_missed["X027"] <= s1_missed["X027+X045"] and s1_missed["X045"] <= s1_missed["X027+X045"],
+        f"Non-monotonic missed trips: {s1_missed}",
+    )
+    print("NOTE: Fixed no-closure baseline OD assignment ensures monotonicity; OD shares remain assumed, not observed.")
     compare = request("/v1/costs/compare", {})
     options = [o for o in compare["options"] if o["option"] > 0]
     minimum = min(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] for o in options)

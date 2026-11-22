@@ -1,6 +1,7 @@
-"""Acceptance tests for population-weighted OD gravity C1 model (Section 4.2)."""
+"""Acceptance tests for fixed-demand OD gravity C1 model (Section 4.2, A1)."""
 from __future__ import annotations
 
+import itertools
 import math
 import os
 import time
@@ -20,6 +21,7 @@ def test_od_1_x024_alone_zero_affected_pairs():
     assert c1["od"]["c1_person_hours"] == 0
     assert c1["od"]["affected_pairs"] == 0
     assert c1["proxy_person_hours"] == 1894
+    assert c1["proxy_method"] == "worst_detour_proxy (sensitivity)"
 
 
 def test_od_2_x027_alone_rerouted_below_proxy():
@@ -31,7 +33,11 @@ def test_od_2_x027_alone_rerouted_below_proxy():
     assert od["unserved_trips_per_day"] == 0.0
     assert 0 < od["c1_person_hours"] < c1["proxy_person_hours"]
     assert od["mean_detour_min"] < c1["max_detour_min"]
-    assert abs(od["c1_person_hours"] - 2995) <= 60  # within 2% of 2,995
+    # Fixed no-closure baseline scaling across all OD pairs on base graph (296 p-h for journeys=2500)
+    assert abs(od["c1_person_hours"] - 296) <= 5
+    # Per-crossing assignment preserves full crossing throughput (3,002 p-h)
+    res_ct = costs.evaluate(net, fp, hours=24.0, crossing_traffic={"X027": 2500}, occupancy=1.5, draws=0)
+    assert 0 < res_ct["components"]["C1_detour_delay"]["person_hours"] < c1["proxy_person_hours"]
 
 
 def test_od_3_x045_alone_all_affected_unserved():
@@ -40,7 +46,12 @@ def test_od_3_x045_alone_all_affected_unserved():
     res = costs.evaluate(net, fp, hours=24.0, journeys=2500, occupancy=1.5, draws=0)
     od = res["components"]["C1_detour_delay"]["od"]
     assert od["c1_person_hours"] == 0
-    assert abs(od["unserved_trips_per_day"] - 2500.0) <= 25.0
+    assert 0 < od["unserved_trips_per_day"] < 2500.0
+    assert abs(od["rerouted_trips_per_day"] + od["unserved_trips_per_day"] + od["unaffected_trips_per_day"] - 2500.0) < 1e-6
+
+    res_ct = costs.evaluate(net, fp, hours=24.0, crossing_traffic={"X045": 2500}, occupancy=1.5, draws=0)
+    assert res_ct["components"]["C1_detour_delay"]["person_hours"] == 0
+    assert abs(res_ct["components"]["C1_detour_delay"]["blocked_journeys_per_day"] - 2500.0) < 1e-6
 
 
 def test_od_4_mixed_x027_x045_partial_unserved():
@@ -52,8 +63,9 @@ def test_od_4_mixed_x027_x045_partial_unserved():
     assert 0 < od["unserved_trips_per_day"] < 2500.0
     assert c1["unserved_demand"] == "partial"
     assert abs(c1["blocked_journeys_per_day"] - od["unserved_trips_per_day"]) < 1e-6
-    assert abs(od["c1_person_hours"] - 2478) <= 50
-    assert abs(od["unserved_trips_per_day"] - 439) <= 10
+    assert abs(od["c1_person_hours"] - 258) <= 5
+    res_x045 = costs.evaluate(net, flood.from_closures(net, ["X045"], duration_hours=24.0), hours=24.0, journeys=2500, occupancy=1.5, draws=0)
+    assert od["unserved_trips_per_day"] >= res_x045["components"]["C1_detour_delay"]["od"]["unserved_trips_per_day"]
 
 
 def test_od_5_independent_networkx_recomputation():
@@ -90,7 +102,8 @@ def test_od_5_independent_networkx_recomputation():
             by_node[p["node"]] = by_node.get(p["node"], 0.0) + pop
     nodes = [nd for nd, _ in sorted(by_node.items(), key=lambda kv: (-kv[1], kv[0]))[:50]]
 
-    w_rer = w_uns = 0.0
+    w_base = 0.0
+    w_uns = 0.0
     rer_terms = []
     for i in nodes:
         t0_map = nx.single_source_dijkstra_path_length(g_base, i, weight="min")
@@ -100,20 +113,20 @@ def test_od_5_independent_networkx_recomputation():
                 continue
             t0 = t0_map[j]
             w = by_node[i] * by_node[j] * math.exp(-beta * t0)
+            w_base += w
             if j not in t1_map:
                 w_uns += w
             elif t1_map[j] > t0 + 1e-6:
-                w_rer += w
                 rer_terms.append((w, t1_map[j] - t0))
 
-    scale = journeys / (w_rer + w_uns)
+    scale = journeys / w_base
     nx_c1 = sum(scale * w * occ * (dt / 60.0) for w, dt in rer_terms) * (hours / 24.0)
     nx_uns = scale * w_uns
 
     od = od_demand.build_od(net, beta=beta)
     got = od_demand.evaluate_od(od, net, closed, journeys=journeys, occupancy=occ, hours=hours)
     assert abs(got["c1_person_hours"] - nx_c1) / max(1.0, nx_c1) < 0.005
-    assert abs(got["unserved_trips_per_day"] - nx_uns) / max(1.0, nx_uns) < 0.005
+    assert abs(got["unserved_trips_per_day"] - nx_uns) / max(0.1, nx_uns) < 0.005
 
 
 def test_od_6_monotonicity_and_beta_sanity():
@@ -125,7 +138,6 @@ def test_od_6_monotonicity_and_beta_sanity():
     tot2 = r2["c1_person_hours"] + r2["unserved_person_hours_equiv"]
     assert tot2 >= tot1
 
-    # Higher beta concentrates weight on shorter-distance pairs crossing X027, increasing mean detour
     od_lo = od_demand.build_od(net, beta=0.02)
     od_hi = od_demand.build_od(net, beta=0.10)
     m_lo = od_demand.evaluate_od(od_lo, net, net.closed_edges(["X027"]), journeys=2500, occupancy=1.5, hours=24)["mean_detour_min"]
@@ -150,3 +162,187 @@ def test_od_8_gabrovo_region_runs_cleanly():
     cid = net_g.data["crossings"][0]["id"]
     res = costs.evaluate(net_g, closed_edges=net_g.closed_edges([cid]), hours=24.0, journeys=1000, occupancy=1.5, draws=0)
     assert res["components"]["C1_detour_delay"]["c1_method"] in ("od_gravity", "worst_detour_proxy")
+
+
+def test_a1_conservation_and_monotonicity_all_subsets_burgas():
+    base = network.load()
+    subsets = [(), ("X027",), ("X045",), ("X027", "X045")]
+
+    for region_name, expected_iso in (("burgas_south_rezovo", 2485), ("burgas_south", 2415)):
+        net = base if region_name == "burgas_south" else network.load_region(region_name)
+        mapped_ct = {
+            cid: vol
+            for raw_cid, vol in (("X027", 2500.0), ("X045", 1000.0))
+            for cid in network.region_crossings(base, region_name, net, [raw_cid])
+        }
+        mode_configs = (
+            ("journeys", {"journeys": 2500.0, "crossing_traffic": None}),
+            ("crossing_traffic", {"journeys": None, "crossing_traffic": mapped_ct}),
+        )
+
+        for mode_label, traffic_kwargs in mode_configs:
+            results: dict[tuple[str, ...], dict] = {}
+            for subset in subsets:
+                mapped = network.region_crossings(base, region_name, net, list(subset)) if subset else []
+                fp = flood.from_closures(net, mapped, event_id="+".join(subset) or "none", duration_hours=24.0)
+                res = costs.evaluate(
+                    net, fp, hours=24.0, occupancy=1.5, draws=0, **traffic_kwargs,
+                )
+                c1 = res["components"]["C1_detour_delay"]
+                od = c1["od"]
+                assert od["traffic_input_source"] == mode_label
+                assert c1["traffic_input_source"] == mode_label
+                total = od["rerouted_trips_per_day"] + od["unserved_trips_per_day"] + od["unaffected_trips_per_day"]
+                assert abs(total - od["baseline_trips_per_day"]) < 1e-6
+                if mode_label == "journeys":
+                    assert abs(od["baseline_trips_per_day"] - 2500.0) < 1e-6
+                if not subset:
+                    assert c1["person_hours"] == 0
+                    assert od["rerouted_trips_per_day"] == 0.0
+                    assert od["unserved_trips_per_day"] == 0.0
+                    assert abs(od["unaffected_trips_per_day"] - od["baseline_trips_per_day"]) < 1e-6
+                if "X045" in subset:
+                    assert res["components"]["C3_isolation"]["people_isolated"] == expected_iso
+                results[subset] = od
+
+            for s, t in itertools.product(subsets, subsets):
+                if set(s).issubset(set(t)):
+                    s_aff = results[s]["rerouted_trips_per_day"] + results[s]["unserved_trips_per_day"]
+                    t_aff = results[t]["rerouted_trips_per_day"] + results[t]["unserved_trips_per_day"]
+                    assert results[s]["unserved_trips_per_day"] <= results[t]["unserved_trips_per_day"] + 1e-9
+                    assert s_aff <= t_aff + 1e-9
+
+
+def test_a1_monotonicity_and_conservation_s2_subset():
+    net_emsr = network.load_region("emsr738")
+    subsets = [(), ("X059",), ("X059", "X060", "X061")]
+    ct = {"X059": 800.0, "X060": 600.0, "X061": 500.0}
+
+    for mode_kwargs in ({"journeys": 1500.0}, {"crossing_traffic": ct}):
+        results = {}
+        for subset in subsets:
+            fp = flood.from_closures(net_emsr, list(subset), event_id="+".join(subset) or "none", duration_hours=72.0)
+            res = costs.evaluate(net_emsr, fp, hours=72.0, occupancy=1.5, draws=0, **mode_kwargs)
+            od = res["components"]["C1_detour_delay"]["od"]
+            tot = od["rerouted_trips_per_day"] + od["unserved_trips_per_day"] + od["unaffected_trips_per_day"]
+            assert abs(tot - od["baseline_trips_per_day"]) < 1e-6
+            if not subset:
+                assert res["components"]["C1_detour_delay"]["person_hours"] == 0
+                assert od["unserved_trips_per_day"] == 0.0
+            results[subset] = od
+        for s, t in itertools.product(subsets, subsets):
+            if set(s).issubset(set(t)):
+                s_aff = results[s]["rerouted_trips_per_day"] + results[s]["unserved_trips_per_day"]
+                t_aff = results[t]["rerouted_trips_per_day"] + results[t]["unserved_trips_per_day"]
+                assert results[s]["unserved_trips_per_day"] <= results[t]["unserved_trips_per_day"] + 1e-9
+                assert s_aff <= t_aff + 1e-9
+
+
+def test_a1_overlap_counted_once_and_residuals_reported():
+    base = network.load()
+    net = network.load_region("burgas_south_rezovo")
+    od = od_demand.build_od(net)
+    mapped_pair = network.region_crossings(base, "burgas_south_rezovo", net, ["X027", "X045"])
+    c_a, c_b = mapped_pair[0], mapped_pair[1]
+    ct = {c_a: 2500.0, c_b: 1000.0}
+
+    r_a = od_demand.evaluate_od(od, net, net.closed_edges([c_a]), crossing_traffic=ct, occupancy=1.5, hours=24.0)
+    r_b = od_demand.evaluate_od(od, net, net.closed_edges([c_b]), crossing_traffic=ct, occupancy=1.5, hours=24.0)
+    r_ab = od_demand.evaluate_od(od, net, net.closed_edges([c_a, c_b]), crossing_traffic=ct, occupancy=1.5, hours=24.0)
+
+    aff_a = r_a["rerouted_trips_per_day"] + r_a["unserved_trips_per_day"]
+    aff_b = r_b["rerouted_trips_per_day"] + r_b["unserved_trips_per_day"]
+    aff_ab = r_ab["rerouted_trips_per_day"] + r_ab["unserved_trips_per_day"]
+    assert aff_ab < aff_a + aff_b
+
+    resids = r_ab["crossing_traffic_residuals"]
+    assert resids is not None and c_a in resids and c_b in resids
+    assert abs((resids[c_a]["entered"] + resids[c_b]["entered"]) - (resids[c_a]["assigned"] + resids[c_b]["assigned"])) < 0.5
+
+    r_single = od_demand.evaluate_od(od, net, net.closed_edges([c_a]), crossing_traffic={c_a: 2500.0}, occupancy=1.5, hours=24.0)
+    assert r_single["crossing_traffic_residuals"][c_a]["residual"] == 0.0
+
+
+def test_a1_input_precedence_unknown_traffic_and_proxy_label():
+    net = network.load()
+    fp_both = flood.from_closures(net, ["X027", "X045"], duration_hours=24.0)
+
+    # crossing_traffic takes precedence over scalar journeys and states which input was used
+    res_prec = costs.evaluate(
+        net, fp_both, hours=24.0, journeys=9999.0, crossing_traffic={"X027": 2500.0, "X045": 1000.0},
+        occupancy=1.5, value_of_time=12.5, draws=10,
+    )
+    c1_prec = res_prec["components"]["C1_detour_delay"]
+    assert c1_prec["traffic_input_source"] == "crossing_traffic"
+    assert res_prec["assumptions"]["traffic_input_source"] == "crossing_traffic"
+    assert res_prec["headline"]["detour_delay"]["traffic_input_source"] == "crossing_traffic"
+    assert c1_prec["proxy_method"] == "worst_detour_proxy (sensitivity)"
+    assert c1_prec["method_range_person_hours"]["proxy_method"] == "worst_detour_proxy (sensitivity)"
+
+    # Neither input given under user mode -> unknown, no default, no EUR
+    res_unk = costs.evaluate(net, fp_both, hours=24.0, traffic_mode="user", value_of_time=12.5, draws=0)
+    assert res_unk["components"]["C1_detour_delay"]["person_hours"] is None
+    assert res_unk["components"]["C1_detour_delay"]["traffic_input_source"] == "unknown"
+    assert res_unk["components"]["C6_economic_activity"] is None
+
+    # Closed crossing missing from crossing_traffic -> flagged as unknown, no EUR
+    res_partial_unk = costs.evaluate(
+        net, flood.from_closures(net, ["X045"], duration_hours=24.0),
+        hours=24.0, crossing_traffic={"X027": 2500.0}, occupancy=1.5, value_of_time=12.5, draws=10,
+    )
+    assert res_partial_unk["components"]["C1_detour_delay"]["person_hours"] is None
+    assert res_partial_unk["components"]["C1_detour_delay"]["status"] == "unknown"
+    assert "X045" in res_partial_unk["components"]["C1_detour_delay"]["od"]["unknown_traffic_crossings"]
+    assert res_partial_unk["components"]["C6_economic_activity"] is None
+    assert any("Unknown traffic volume for closed crossing(s): X045" in g for g in res_partial_unk["data_gaps"])
+
+
+def test_a1_api_backward_compatible_journeys_and_crossing_traffic(client):
+    r_legacy = client.post("/v1/costs/scenario", json={
+        "region": "burgas_south_rezovo",
+        "crossings": ["X027", "X045"],
+        "hours": 24,
+        "journeys": 2500,
+        "occupancy": 1.5,
+    })
+    assert r_legacy.status_code == 200, r_legacy.text
+    legacy = r_legacy.json()
+    assert legacy["components"]["C3_isolation"]["people_isolated"] == 2485
+    assert legacy["components"]["C1_detour_delay"]["traffic_input_source"] == "journeys"
+    od_leg = legacy["components"]["C1_detour_delay"]["od"]
+    assert abs(od_leg["rerouted_trips_per_day"] + od_leg["unserved_trips_per_day"] + od_leg["unaffected_trips_per_day"] - 2500.0) < 1e-6
+
+    r_ct = client.post("/v1/costs/scenario", json={
+        "region": "burgas_south_rezovo",
+        "crossings": ["X027", "X045"],
+        "hours": 24,
+        "journeys": 9999,
+        "crossing_traffic": {"X027": 2500, "X045": 1000},
+        "occupancy": 1.5,
+    })
+    assert r_ct.status_code == 200, r_ct.text
+    ct_body = r_ct.json()
+    assert ct_body["components"]["C3_isolation"]["people_isolated"] == 2485
+    assert ct_body["components"]["C1_detour_delay"]["traffic_input_source"] == "crossing_traffic"
+    assert ct_body["components"]["C1_detour_delay"]["proxy_method"] == "worst_detour_proxy (sensitivity)"
+    od_ct = ct_body["components"]["C1_detour_delay"]["od"]
+    assert abs(od_ct["rerouted_trips_per_day"] + od_ct["unserved_trips_per_day"] + od_ct["unaffected_trips_per_day"] - od_ct["baseline_trips_per_day"]) < 1e-6
+
+    r_zero = client.post("/v1/costs/scenario", json={
+        "region": "burgas_south_rezovo",
+        "crossings": [],
+        "hours": 24,
+        "journeys": 2500,
+        "occupancy": 1.5,
+    })
+    assert r_zero.status_code == 200, r_zero.text
+    zero_body = r_zero.json()
+    assert zero_body["components"]["C1_detour_delay"]["person_hours"] == 0
+    assert zero_body["components"]["C1_detour_delay"]["blocked_journeys_per_day"] == 0.0
+
+    r_bad = client.post("/v1/costs/scenario", json={
+        "region": "burgas_south_rezovo",
+        "crossings": ["X027"],
+        "crossing_traffic": {"X027": -10},
+    })
+    assert r_bad.status_code == 422
