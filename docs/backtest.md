@@ -22,7 +22,7 @@ All P10–P90 bands are **assumption-sensitivity ranges** from seeded Monte Carl
 
 - **2-day scenario (`48 h`):** BNT (`https://bnt.bg/news/bulgaria-39s-southern-black-sea-coast-is-recovering-from-the-flooding-320880news.html`, 7 Sept 2023 15:33) reported verbatim: *"The road from Sinemorets to Ahtopol is open. Construction of the temporary bridge between Tsarevo and Ahtopol is expected to start today, September 7. ... Within two days, metal bridge will be built on the main road between Tsarevo and Ahtopol"*.
 - **22-day scenario (`528 h`):** Official BTA / Road Infrastructure Agency bulletin (`https://www.bta.bg/bg/news/bulgaria/oficial-messages/529197-api-izgraden-e-obhoden-pat-pri-razrusheniya-ot-navodneniyata-most-na-pat-iii-99`) stated verbatim: *"...разрушения от наводненията в началото на септември мост на третокласния път III-9901 Царево – Ахтопол. Движението по него ще бъде пуснато на 27 септември т. г. до обяд. ... Трафикът ще преминава по новоизградения временен път – брод над река Изгревско дере."*
-- **Interpretation:** Light/4x4 traffic accessed interior forestry tracks earlier, while standard two-way transit over III-9901 resumed on 27 Sept (~22 days). Both durations are shown strictly as **Scenario** rows on the standard-vehicle (`unclassified+`, incl. Rezovo) bound:
+- **Historical boundary:** The 26 Sept BTA/RIA release explicitly says transit towards Ahtopol would *no longer pass through Tsarevo* after the 27 Sept opening. An interim route therefore existed; its precise start time, geometry and vehicle restrictions are not established here. The modelled forestry tracks are a sensitivity bound, not that verified route. Neither 48 h nor 528 h establishes continuous historical isolation. Both are hypothetical fixed-closure stress tests, not observed loss estimates.
 
 | Scenario (2,500 veh/day assumed, occupancy 1.5) | C1 Base | C1 P10–P90 (P50) | C3 Base (people×h) | C3 P10–P90 (P50) | Isolated (standard vehicles) |
 |---|---:|---|---:|---|---:|
@@ -50,7 +50,7 @@ All P10–P90 bands are **assumption-sensitivity ranges** from seeded Monte Carl
   - **C3 Isolation (`72 h` base, `24–192 h` CEMS sensitivity):** 552 people (Sharkovo, Gorska Polyana, Golyam Dervent, Kraynovo, Strandzha, Voden, Iglika); Base `39,744` people×h, Median `P50 = 54,833`, P10–P90 `30,021–85,227` (P50 > Base reflects the right-skewed `24 / 72 / 192 h` CEMS window).
   - **C4 Service outage:** 3 facilities (Base `216` service-h, `P50 = 308`, P10–P90 `163–442`)
   - **C5 Displacement (inside footprint + 500 m buffer):** 3 settlements (Gorska Polyana, Kraynovo, Voden) = **344 residents**, Base `1032.0` person-days (`P50 = 1423.8`, P10–P90 `779.5–2213.0`).
-  - **Data gaps:** `['through-traffic not modelled']`
+  - **Data gaps:** `['through-traffic not modelled', 'OD shares are assumed, not observed. Supplied traffic is reallocated over affected pairs for each closure set; missed-trip totals are not comparable across different closure sets without fixed per-crossing traffic assignments.']`
 
 | S2 Tier | Threshold | Mapped facilities | Open facilities | People losing access | Isolated people |
 |---|---:|---:|---:|---:|---:|

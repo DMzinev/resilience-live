@@ -306,6 +306,11 @@ def evaluate(
         )
         c1_method = "od_gravity"
         data_gaps.append("through-traffic not modelled")
+        data_gaps.append(
+            "OD shares are assumed, not observed. Supplied traffic is reallocated over affected pairs "
+            "for each closure set; missed-trip totals are not comparable across different closure sets "
+            "without fixed per-crossing traffic assignments."
+        )
 
     c1_ph: float | None = proxy_ph
     if c1_method == "od_gravity" and od_res is not None:
@@ -319,7 +324,22 @@ def evaluate(
     unserved_demand = "unknown"
     sev_edges = int(detour_info.get("severed_edges") or 0)
     rer_edges = int(detour_info.get("reroutable_edges") or 0)
-    if detour_info.get("truncated"):
+    if (
+        od_res is not None and od_res["affected_pairs"] > 0
+        and (od_res["unserved_pairs"] > 0 or sev_edges == 0)
+        and not detour_info.get("truncated")
+    ):
+        blocked_journeys_per_day = od_res["unserved_trips_per_day"]
+        blocked_journeys_basis = "Assumed OD share of supplied affected traffic (not observed)"
+        if od_res["unserved_pairs"] == 0:
+            unserved_demand = "none"
+        elif od_res["unserved_pairs"] == od_res["affected_pairs"]:
+            unserved_demand = "total"
+        else:
+            unserved_demand = "partial"
+        if unserved_demand == "total" and c1_ph == 0:
+            c1_status = "severed_no_detour"
+    elif detour_info.get("truncated"):
         unserved_demand = "unknown"
         blocked_journeys_per_day = None
         data_gaps.append("unserved_demand_unknown_due_to_detour_truncation")
@@ -367,6 +387,15 @@ def evaluate(
         )
     else:
         c1_note = c1_proxy_note
+
+    method_values = [v for v in (
+        [c1_ph, proxy_ph] + list((od_res or {}).get("beta_band", {}).values())
+        if dur_hours is not None else []
+    ) if v is not None]
+    method_range = {
+        "low": min(method_values), "high": max(method_values),
+        "basis": "Method sensitivity: gravity beta band and worst-detour proxy; not a confidence interval",
+    } if method_values else None
 
     t1 = tier_results["life_critical"]
     c2_people, c3_people, c3_ph, t1_thresh = t1["people_losing_access"], t1["people_isolated"], t1["isolation_person_hours"], t1["threshold_min"]
@@ -495,6 +524,7 @@ def evaluate(
             "C1_detour_delay": {
                 "person_hours": round(c1_ph) if c1_ph is not None else None,
                 "proxy_person_hours": round(proxy_ph) if proxy_ph is not None else None,
+                "method_range_person_hours": method_range,
                 "c1_method": c1_method,
                 "od": od_res,
                 "p10": c1_range["p10"],

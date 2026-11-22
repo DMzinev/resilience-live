@@ -51,6 +51,22 @@ Matching:
 
 ## Run locally
 
+For a reproducible **offline, read-only demonstration** (bundled roads and overlays,
+SQLite, no feed requests, API key, external database or map tiles):
+
+```powershell
+python -m pip install -r requirements.txt -r requirements-dev.txt
+python scripts\run_demo.py
+```
+
+Open `http://127.0.0.1:8766`. For automated API and actual BG/EN renderer checks
+that start and stop their own demo, run
+`python scripts\verify_demo.py --launch --url http://127.0.0.1:8767` (Node.js 22 required).
+The [stabilization runbook](docs/stabilization-runbook.md) gives the next agent
+ordered tasks, evidence boundaries, exact commands and a two-minute rehearsal.
+
+For **live monitoring**:
+
 ```bash
 python -m venv .venv
 .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
@@ -92,6 +108,7 @@ Records that may hold personal data: operator notes in `operator_actions`, `even
 | [docs/gabrovo-nach-repair.md](docs/gabrovo-nach-repair.md) | Gabrovo repair order (NACH, hybrid F) |
 | [docs/README.bg.md](docs/README.bg.md) | Bulgarian user guide |
 | [docs/proposal-assessment.md](docs/proposal-assessment.md) | independent assessment against the baseline |
+| [docs/stabilization-runbook.md](docs/stabilization-runbook.md) | ordered stabilization tasks, evidence boundaries and 2-minute rehearsal |
 | [docs/changes-2026-11-21.md](docs/changes-2026-11-21.md) | clean-up pass: what changed and why ([agent version](docs/changes-2026-11-21.ai.md)) |
 
 ## License

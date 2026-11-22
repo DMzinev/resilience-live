@@ -145,7 +145,7 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
         )
     elif c1["p50"] is not None:
         parts.append(
-            f"C1 detour delay: {c1['p50']} person-hours (P10 {c1['p10']} to P90 {c1['p90']})."
+            f"C1 detour delay: P50 {c1['p50']} person-hours (P10 {c1['p10']} to P90 {c1['p90']}; assumption sensitivity)."
         )
     else:
         parts.append("C1 detour delay is unknown because daily traffic volume is not supplied.")
@@ -153,7 +153,7 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
     if c3["people_isolated"] is not None:
         if c3["p50"] is not None:
             parts.append(
-                f"C3 wall-clock isolation: {c3['people_isolated']} people ({c3['p50']} people x hours, P10 {c3['p10']} to P90 {c3['p90']})."
+                f"C3 wall-clock isolation: {c3['people_isolated']} people (P50 {c3['p50']} people x hours, P10 {c3['p10']} to P90 {c3['p90']}; assumption sensitivity)."
             )
         else:
             parts.append(f"C3 isolation: {c3['people_isolated']} people cut off (duration unknown).")
@@ -184,6 +184,14 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
         "mode": "deterministic_explainer",
         "attribution": scen.get("attribution") or [assumptions.CEMS_ATTRIBUTION, assumptions.OSM_ATTRIBUTION],
     }
+
+
+def brief_from_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
+    """Validate a local briefing against the exact scenario already shown in the UI."""
+    outputs = {"scenario": scenario, "hazards": {}, "data_gaps": scenario["data_gaps"]}
+    brief = _deterministic_brief(outputs)
+    validator.validate_response(brief, outputs)
+    return brief
 
 
 def _call_eu_llm(prompt: str, base_url: str, api_key: str, model: str) -> dict[str, Any]:

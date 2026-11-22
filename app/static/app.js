@@ -59,10 +59,10 @@ let DRAWER_OPEN = false;
 let ADV_DRAWER_OPEN = false;
 let SETTLE_DRAWER_OPEN = false;
 let REPAIR_WEIGHTS_OPEN = false;
-let SELECTED_OPT = 3; // 1 = First Road A, 2 = First Road B, 3 = Temporary bypass B + A
+let SELECTED_OPT = 1; // 1 = First Road A, 2 = First Road B, 3 = Temporary bypass B + A
 let WEIGHTS = { b: 0.4, c: 0.4, a: 0.2 };
 let SCEN_STATE = {
-  s1Region: "burgas_south_4x4_tracks",
+  s1Region: "burgas_south_rezovo",
   s1Hours: 48,
   s1Journeys: "2500",
   s1Season: 1.0,
@@ -178,7 +178,7 @@ async function fetchS1Compare() {
 }
 
 function computeS1Economics() {
-  const api = SCEN_STATE.compare;
+  const api = SCEN_STATE.compareError ? null : SCEN_STATE.compare;
   if (!api) {
     return {
       ready: false,
@@ -310,7 +310,7 @@ function computeS1Economics() {
   };
 }
 
-const map = L.map("map", { zoomControl: true }).setView([42.3, 27.6], 10);
+const map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([42.3, 27.6], 10);
 L.Icon.Default.mergeOptions({
   iconUrl: "/static/vendor/leaflet/images/marker-icon.png",
   iconRetinaUrl: "/static/vendor/leaflet/images/marker-icon.png",
@@ -385,10 +385,14 @@ function updateLegend() {
     return;
   }
   const stLabels = {
-    normal: tr("Нормално (normal)", "Normal"),
+    normal: ACTIVE_MODE === "live"
+      ? tr("Непроверено", "Unverified")
+      : tr("Без моделирано затваряне", "No modelled closure"),
     suspected: tr("Предполагаемо (suspected)", "Suspected"),
     reported: tr("Вероятно (reported)", "Reported"),
-    confirmed: tr("Потвърдено (confirmed)", "Confirmed"),
+    confirmed: ACTIVE_MODE === "live"
+      ? tr("Потвърдено (confirmed)", "Confirmed")
+      : tr("Моделирано затваряне", "Modelled closure"),
   };
   d.innerHTML = Object.entries(COLORS).map(([k, c]) => `<span class="dot" style="background:${c}"></span>${stLabels[k]}`).join("<br>") +
     `<br><span class="dot" style="background:${C.hospital}"></span>${tr("Болница / Ниво 1 (OSM)", "Hospital / Tier 1 (OSM)")}` +
@@ -721,7 +725,7 @@ async function loadNetwork(region = "burgas_south", fit = true) {
   if (ACTIVE_MODE === "repair" && region !== REPAIR_REGION) return;
   ACTIVE_REGION = region;
   NET = data;
-  if (!baseTileLayer) {
+  if (!baseTileLayer && data.tile_url !== "") {
     const tUrl = data.tile_url && /^(https?:\/\/|\/(?!\/))/i.test(data.tile_url)  // not protocol-relative //host
       ? data.tile_url : "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
     const tAttr = data.tile_attribution || "© OpenStreetMap contributors";
@@ -729,6 +733,9 @@ async function loadNetwork(region = "burgas_south", fit = true) {
   }
   if (networkLayer) networkLayer.remove();
   networkLayer = L.layerGroup().addTo(map);
+  if (data.roads?.length) {
+    L.polyline(data.roads, { color: C.muted || "#66829e", weight: 1.2, opacity: 0.6, interactive: false }).addTo(networkLayer);
+  }
   markers = {};
   if (fit) {
     const [s, w, n, e] = NET.bbox;
@@ -1094,7 +1101,7 @@ function applyUrlState() {
   } else if (q.get("mode") === "s1" || q.get("mode") === "s2") {
     START_MODE = q.get("mode");
     if (START_MODE === "s1") {
-      SELECTED_OPT = [1, 2, 3].includes(Number(q.get("opt"))) ? Number(q.get("opt")) : 3;
+      SELECTED_OPT = [1, 2, 3].includes(Number(q.get("opt"))) ? Number(q.get("opt")) : 1;
       SCEN_STATE.s1Region = SELECTED_OPT === 3 ? "burgas_south_4x4_tracks" : "burgas_south_rezovo";
       SCEN_STATE.s1Season = clamp(q.get("season"), 1, 5, SCEN_STATE.s1Season);
       SCEN_STATE.s1Vot = clamp(q.get("vot"), 0, 200, SCEN_STATE.s1Vot);
@@ -1241,6 +1248,10 @@ function slide4SpreadsheetHtml() {
             (activeOpt.bypassSetupEur > 0 ? ` + ${tr("Обход", "Bypass")} ${fmtEur(activeOpt.bypassSetupEur)}` : "") +
             ` = <b>${fmtEur(activeOpt.compEur)}</b>.`}
       </div>
+      <p class="econ-note">${tr(
+        "Картите, банерът и оценката използват един и същ пълен разход: време, изолация, гориво, CO₂ и логистика. Сравнението е хипотетичен ремонтен план, не исторически разчет. C1 тук е максимален обход × трафик; картите по-долу използват OD допускания — различни методи, не наблюдавани загуби.",
+        "Cards, banner and verdict use the same comprehensive cost: time, isolation, fuel, CO₂ and logistics. This is a hypothetical repair plan, not a historical ledger. C1 here uses maximum detour × traffic; the cards below use assumed OD shares — different methods, not observed losses."
+      )}</p>
       ${delayCurveSvg(econ)}
       <div class="econ-box">
         <b>${tr("Резултат за избрания ред:", "Summary for selected option:")} ${optTitle}</b>
@@ -1342,6 +1353,7 @@ function focusSlide4Option(optNum) {
 // ---------------------------------------------------------------- scenario runner
 async function selectMode(mode) {
   const mySeq = ++scenReqSeq;
+  ++netReqSeq;
   map.closePopup();
   if (mode === "repair_jump") {
     activateTab("repair");
@@ -1355,8 +1367,14 @@ async function selectMode(mode) {
     SCEN_STATE.loading = false;
     SCEN_STATE.cost = null;
     SCEN_STATE.brief = null;
-    if (ACTIVE_REGION !== "burgas_south" || !networkLayer) await loadNetwork("burgas_south", true);
-    else { paintMarkers(); paintS1VisualImpact(); }
+    try {
+      await loadNetwork("burgas_south", true);
+    } catch (error) {
+      if (mySeq === scenReqSeq) {
+        $("#situation").innerHTML = `<div class="card" role="alert">${esc(String(error))}</div>`;
+      }
+      return;
+    }
     if (mySeq !== scenReqSeq) return;
     paintScenarioOverlay();
     updateLegend();
@@ -1414,11 +1432,11 @@ async function runSelectedScenario(seqOverride) {
       return;
     }
     const netPromise = ACTIVE_REGION !== targetRegion ? loadNetwork(targetRegion, true) : Promise.resolve();
-    const [costJson, briefJson] = await Promise.all([
-      postJson("/v1/costs/scenario", payload),
-      postJson("/v1/analyst/explain", payload),
+    const [costJson] = await Promise.all([
+      postJson("/v1/costs/scenario", { ...payload, include_brief: true }),
       netPromise,
     ]);
+    const briefJson = costJson.brief;
     if (mySeq !== scenReqSeq) return;
     SCEN_CACHE[cacheKey] = { cost: costJson, brief: briefJson };
     SCEN_STATE.cost = costJson;
@@ -1451,8 +1469,8 @@ function scenarioBarHtml() {
         )
       : ACTIVE_MODE === "s2"
       ? tr(
-          "Сценарий горски пожар (Copernicus EMSR738): влияние върху обекти и обходни маршрути.",
-          "Wildfire scenario (Copernicus EMSR738): affected facilities and detour routes."
+          "Сценарий S2 (Copernicus EMSR738): горски пожар, засегнати обекти и обходни маршрути. Затворените пътища са моделирани, не потвърдени на терен.",
+          "S2 replay (Copernicus EMSR738): wildfire footprint, affected facilities and detour routes. Road closures are modelled, not field-confirmed."
         )
       : tr(
           `Изберете ред на ремонт по-долу, за да видите ефекта върху ${fmt(econ.params.scaledPopB)} жители и цената на закъснението.`,
@@ -1460,6 +1478,17 @@ function scenarioBarHtml() {
         );
   return `
     <p class="lead-line">${leadText}</p>
+    ${ACTIVE_MODE === "s1" ? `<div class="card">
+      <b>${tr("S1: История и сценарий са различни", "S1: Historical evidence is not a closure simulation")}</b>
+      <p class="econ-note">${tr(
+        "5–7 септ. 2023: първоначално прекъсване; пълното затваряне на X027 е допускане (архивът описва ограничение над 12 t). 7–27 септ.: междинен маршрут през Царево; точните часове и ограничения не са установени. От 27 септ.: обявено отваряне на временния брод за всички МПС.",
+        "5–7 Sept 2023: initial disruption; fully closing X027 is an assumption (the archive records a >12 t restriction). 7–27 Sept: interim routing through Tsarevo; exact availability and vehicle restrictions are unresolved. From 27 Sept: temporary ford announced to open to all vehicles."
+      )}</p>
+      <p class="econ-note">${tr(
+        "БТА/АПИ потвърждава предходен транзит през Царево. 22 дни пълна изолация не са доказани. 4x4 пътищата в модела не са потвърденото историческо трасе. Населението зависи от избраната мрежа (основната не включва Резово).",
+        "BTA/RIA confirms prior transit through Tsarevo. Twenty-two days of complete isolation are not established. Modelled 4x4 tracks are not the confirmed historical route. Population depends on the selected network (the base extract excludes Rezovo)."
+      )} <a href="https://www.bta.bg/bg/news/bulgaria/oficial-messages/529197-api-izgraden-e-obhoden-pat-pri-razrusheniya-ot-navodneniyata-most-na-pat-iii-99" target="_blank" rel="noopener noreferrer">${tr("БТА/АПИ, 26.09.2023", "BTA/RIA, 26 Sept 2023")}</a></p>
+    </div>` : ""}
     <div class="seg" role="tablist" aria-label="${tr("Режим на обстановка", "Situation mode")}">
       <button type="button" id="modeLive" class="${ACTIVE_MODE === "live" ? "active" : ""}">${tr("На живо", "Live")}</button>
       <button type="button" id="modeS1" class="${ACTIVE_MODE === "s1" ? "active" : ""}">${tr("Царево (А/Б)", "Tsarevo (A/B)")}</button>
@@ -1469,7 +1498,7 @@ function scenarioBarHtml() {
       <summary>${tr("Параметри на сценария и допускания", "Scenario parameters & assumptions")} <span>▾</span></summary>
         ${showEconInputs ? `
           <div class="form-row">
-            <label>${tr("Трафик Път А", "Traffic Road A")}
+            <label>${tr("Трафик (допускане)", "Traffic (assumed)")}
               <select id="s1Traff">
                 <option value="1000" ${SCEN_STATE.s1Journeys === "1000" ? "selected" : ""}>1,000 ${tr("авт./д", "veh/d")}</option>
                 <option value="2500" ${SCEN_STATE.s1Journeys === "2500" ? "selected" : ""}>2,500 ${tr("авт./д", "veh/d")}</option>
@@ -1500,8 +1529,8 @@ function scenarioBarHtml() {
             </label>
             <label>${tr("Продължителност", "Duration")}
               <select id="s1Dur">
-                <option value="48" ${SCEN_STATE.s1Hours === 48 ? "selected" : ""}>48 ч (2 дни)</option>
-                <option value="528" ${SCEN_STATE.s1Hours === 528 ? "selected" : ""}>528 ч (22 дни)</option>
+                <option value="48" ${SCEN_STATE.s1Hours === 48 ? "selected" : ""}>${tr("48 ч (хипотеза)", "48 h (hypothetical)")}</option>
+                <option value="528" ${SCEN_STATE.s1Hours === 528 ? "selected" : ""}>${tr("528 ч (стрес тест, не история)", "528 h (stress test, not history)")}</option>
               </select>
             </label>
           </div>` : ""}
@@ -1575,8 +1604,8 @@ function costCardsHtml(cost, brief, compact = true) {
     ? `<div class="act high">${esc(
         c1.blocked_journeys_per_day != null
           ? tr(
-              `Маршрутът е прекъснат — ${fmt(c1.blocked_journeys_per_day)} пътувания/ден не могат да се осъществят (не са включени в C1)`,
-              `Route severed — ${fmt(c1.blocked_journeys_per_day)} journeys/day cannot complete (not included in C1)`,
+              `Моделът оценява ${fmt(c1.blocked_journeys_per_day)} неосъществени пътувания/ден (допускане; загубата не е оценена в C1)`,
+              `Model estimates ${fmt(c1.blocked_journeys_per_day)} missed trips/day (assumed; loss not valued in C1)`,
             )
           : tr(
               "Маршрутът е прекъснат — броят е неизвестен (не са включени в C1)",
@@ -1596,6 +1625,13 @@ function costCardsHtml(cost, brief, compact = true) {
         )
       )}</div>`
     : "";
+  const methodRange = c1.method_range_person_hours;
+  const methodHtml = methodRange
+    ? `<div class="econ-note">${esc(tr(
+        `Разлика между методите: ${fmt(methodRange.low)}–${fmt(methodRange.high)} ч.ч. (OD допускания и максимален обход). Не е доверителен интервал.`,
+        `Method range: ${fmt(methodRange.low)}–${fmt(methodRange.high)} p-h (assumed OD and maximum-detour proxy). Not a confidence interval.`
+      ))}</div>`
+    : "";
   const gaps = Array.isArray(cost.data_gaps) ? cost.data_gaps : [];
   const gapsDrawerHtml = gaps.length
     ? `<details class="drawer"><summary>${tr("Липсващи данни и ограничения", "Data gaps & limitations")} (${gaps.length}) <span>▾</span></summary><ul style="margin:8px 0 0 16px">${gaps.map((g) => `<li class="muted">${esc(g)}</li>`).join("")}</ul></details>`
@@ -1606,24 +1642,24 @@ function costCardsHtml(cost, brief, compact = true) {
       <div class="kpi"><b>${esc(c1HeadlineText)}</b><small>${tr("C1 Обходи (ч.ч.)", "C1 Detour (p-h)")}</small></div>
       <div class="kpi"><b>${fmt(c3.people_isolated)}</b><small>${tr("Изолирани в модела", "Isolated in bound")}</small></div>
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
-    </div>${unservedBadgeHtml}${odLineHtml}`;
+    </div>${unservedBadgeHtml}${odLineHtml}${methodHtml}`;
 
   const detailBlocks = `
     <div class="kpis">
       <div class="kpi wide">
-        <b>${esc(c1DetailText)}</b>
+        <b>${esc(c1DetailText)} ${tr("ч.ч.", "p-h")}</b>
         <small>${tr("Показател B / C1, диапазон P10–P90:", "Indicator B / C1, P10–P90:")} ${isSeveredC1 ? "—" : `${fmt(c1.p10)}–${fmt(c1.p90)}`} <span class="label">${esc(c1.label)}</span></small>
       </div>
       <div class="kpi wide">
-        <b>${c3.person_hours == null ? esc(tr("Неизвестно", "Unknown")) : `${fmt(c3.person_hours)} (P50 ${fmt(c3.p50)})`}</b>
-        <small>${tr("Показател C / C3, изолация:", "Indicator C / C3, isolation:")} ${fmt(c3.people_isolated)} (${esc(c3.disconnected_settlements.join(", "))}) P10–P90: ${fmt(c3.p10)}–${fmt(c3.p90)}</small>
+        <b>${c3.person_hours == null ? esc(tr("Неизвестно", "Unknown")) : `${fmt(c3.person_hours)} ${tr("души × часове", "people × hours")}`}</b>
+        <small>${tr("C3 базова оценка (не P50):", "C3 base estimate (not P50):")} ${fmt(c3.people_isolated)} ${tr("жители", "residents")} (${esc(c3.disconnected_settlements.join(", "))}). ${tr("Чувствителност към допусканията:", "Assumption sensitivity:")} P50 ${fmt(c3.p50)}, P10–P90 ${fmt(c3.p10)}–${fmt(c3.p90)}.</small>
       </div>
       ${c4.facilities_closed ? `<div class="kpi wide"><b>${fmt(c4.service_hours)}</b><small>C4: ${fmt(c4.facilities_closed)} ${tr("обекта", "facilities")}</small></div>` : ""}
       <div class="kpi"><b>${fmt(c2.life_critical_people)}</b><small>C2 T1 (&gt;30m)</small></div>
-      <div class="kpi"><b>${fmt(c5.population_displaced)}</b><small>C5 Footprint</small></div>
+      <div class="kpi"><b>${fmt(c5.population_displaced)}</b><small>${tr("C5 Жители в полигона (модел)", "C5 Residents in footprint (modelled)")}</small></div>
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>
-    ${unservedBadgeHtml}${odLineHtml}${gapsDrawerHtml}
+    ${unservedBadgeHtml}${odLineHtml}${methodHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(ov.interim_route.label)}</div>` : ""}
     ${brief ? `<div class="card">
       <b>${tr("Обяснима обосновка", "Deterministic Briefing")}</b>
@@ -1676,13 +1712,20 @@ function renderSituation() {
     return;
   }
   const s = SNAP, x = s.situation, c = s.counts, m = x.impact ? x.impact.modelled : null;
+  const pollingOff = s.polling === false;
   const totalSources = (s.sources || []).length;
   const okSources = (s.sources || []).filter((src) => src.status === "ok").length;
   const nonOkSources = (s.sources || []).filter((src) => src.status !== "ok");
   const incompleteCoverage = totalSources > 0 && okSources < totalSources;
   const anyActive = (c.confirmed || 0) + (c.reported || 0) + (c.suspected || 0) > 0;
   sitEl.innerHTML = scenarioBarHtml() + `
-    ${incompleteCoverage ? `<div class="callout warn">
+    ${pollingOff ? `<div class="callout warn">
+      <div class="top" style="margin-bottom:4px">
+        <b>${tr("Локално · емисиите са изключени", "Local · polling disabled")}</b>
+        <span class="pill">${tr("Без проверка на живо", "Unverified")}</span>
+      </div>
+      <div class="muted" style="font-size:11.5px">${tr("Източниците на живо не се опресняват в локален режим.", "Live feeds are not polled in local replay mode.")} · <button type="button" class="link-btn" id="liveToSources">${tr("Виж източниците", "Inspect feeds")}</button></div>
+    </div>` : incompleteCoverage ? `<div class="callout warn">
       <b>${tr(`Непълно покритие (${okSources}/${totalSources} източника активни) — липсата на сигнали не потвърждава липса на прекъсвания.`, `Incomplete coverage (${okSources}/${totalSources} feeds active) — absence of alerts does not confirm absence of closures.`)}</b>
       <div class="muted" style="margin-top:4px;font-size:11.5px">${nonOkSources.map((src) => `${esc(src.source)}: ${esc(src.status.replace("_", " "))}`).join(" · ")} · <button type="button" class="link-btn" id="liveToSources">${tr("Виж източниците", "Inspect feeds")}</button></div>
     </div>` : `<div class="muted" style="margin:4px 0 8px;font-size:12px">
@@ -1702,15 +1745,22 @@ function renderSituation() {
     ${x.actions.length
       ? `<div class="card"><b>${tr("Активни действия на живо", "Active live actions")}</b><div style="margin-top:8px">${x.actions.map((a) => `<div class="act ${esc(a.priority)}"><b>${esc(a.priority)}</b>: ${esc(a.text)}</div>`).join("")}</div></div>`
       : `<div class="card">
-          <b>${anyActive
-            ? tr("Няма препоръчани спешни действия", "No immediate actions triggered")
-            : (incompleteCoverage
-                ? tr(`Няма постъпили сигнали от активните източници (${okSources}/${totalSources})`, `No alerts received from active feeds (${okSources}/${totalSources})`)
-                : tr("Няма активни пътни прекъсвания на живо", "No active road closures in live feeds"))}</b>
-          <p class="muted" style="margin:8px 0">${tr(
-            "Кликнете на всеки мост на картата за 24 ч оценка или отворете историческия казус Царево (2023) / модела Габрово.",
-            "Click any bridge on the map for a 24 h simulation, or open the Tsarevo (2023) case study / Gabrovo priority model."
-          )}</p>
+          <b>${pollingOff || okSources === 0
+            ? tr("Състоянието на пътищата не е проверено", "Current road status is unverified")
+            : anyActive
+              ? tr("Няма препоръчани спешни действия", "No immediate actions triggered")
+              : (incompleteCoverage
+                  ? tr(`Няма постъпили сигнали от активните източници (${okSources}/${totalSources})`, `No alerts received from active feeds (${okSources}/${totalSources})`)
+                  : tr("Няма активни пътни прекъсвания на живо", "No active road closures in live feeds"))}</b>
+          <p class="muted" style="margin:8px 0">${pollingOff || okSources === 0
+            ? tr(
+                "Няма актуално потвърждение от емисиите. Нулевите броячи не доказват отворени или безопасни пътища. Използвайте Царево (S1) / Пожар (S2) за локална демонстрация.",
+                "No current feed confirmation is available. Zero counters do not establish that roads are open or safe. Use Tsarevo (S1) / Fire (S2) for the local demo."
+              )
+            : tr(
+                "Кликнете на всеки мост на картата за 24 ч оценка или отворете историческия казус Царево (2023) / модела Габрово.",
+                "Click any bridge on the map for a 24 h simulation, or open the Tsarevo (2023) case study / Gabrovo priority model."
+              )}</p>
           <div class="ops">
             <button type="button" id="openS1FromLive" class="primary-btn">${tr("Отвори Царево (А/Б)", "Open Tsarevo (A/B)")}</button>
             <button type="button" id="openGabrovoFromLive" class="ghost">${tr("Отвори Габрово (NACH)", "Open Gabrovo (NACH)")}</button>
@@ -1891,9 +1941,9 @@ function renderAnalystTab() {
     const payload = { region: "burgas_south", crossings: [cid], hours: 24, traffic_mode: "road_class_default", seasonal_multiplier: 1.0 };
     SCEN_STATE.loading = true; renderSituation(); renderAnalystTab();
     try {
-      const [cost, brief] = await Promise.all([postJson("/v1/costs/scenario", payload), postJson("/v1/analyst/explain", payload)]);
+      const cost = await postJson("/v1/costs/scenario", { ...payload, include_brief: true });
       if (mySeq !== scenReqSeq) return;
-      SCEN_STATE.cost = cost; SCEN_STATE.brief = brief;
+      SCEN_STATE.cost = cost; SCEN_STATE.brief = cost.brief;
     } catch (err) { if (mySeq === scenReqSeq) SCEN_STATE.error = err.message; }
     finally { if (mySeq === scenReqSeq) { SCEN_STATE.loading = false; paintScenarioOverlay(); renderSituation(); renderAnalystTab(); } }
   });
@@ -1984,12 +2034,14 @@ function render() {
   syncOperatorUi();
   renderAnalystTab();
   if (!SNAP) return;
+  updateConnectionStatus();
   renderSituation(); renderFeeds();
 }
 
 // A new snapshot only changes live panels; scenario and analyst inputs are left alone so typing is not lost
 function renderLive() {
   if (!SNAP) return;
+  updateConnectionStatus();
   const el = document.activeElement;
   const typing = el && el.matches("input, select, textarea") && el.closest("#situation");
   if (ACTIVE_MODE === "live" && !typing) renderSituation();
@@ -2008,10 +2060,17 @@ function tick() {
 setInterval(tick, 1000);
 
 let LIVE_OK = false;
+function updateConnectionStatus() {
+  const badge = $("#live");
+  if (!badge) return;
+  const pollingOff = SNAP?.polling === false;
+  badge.className = `pill ${LIVE_OK && !pollingOff ? "on" : LIVE_OK ? "" : "off"}`;
+  badge.textContent = !LIVE_OK ? tr("свързване…", "reconnecting…")
+    : pollingOff ? tr("Локално демо", "Local replay") : tr("на живо", "live");
+}
 function setLive(ok) {
   LIVE_OK = ok;
-  $("#live").className = ok ? "pill on" : "pill off";
-  $("#live").textContent = ok ? tr("на живо", "live") : tr("свързване…", "reconnecting…");
+  updateConnectionStatus();
 }
 function connect() {
   const es = new EventSource("/v1/stream");
@@ -2394,6 +2453,6 @@ if (START_TAB === "repair") {
     render();
     if (START_MODE === "s1" || START_MODE === "s2") selectMode(START_MODE);
   }).catch((err) => {
-    $("#situation").innerHTML = `<p class="muted">${tr("Пътната мрежа не се зареди", "Road network failed to load")}: ${esc(err.message)}</p>`;
+    $("#situation").innerHTML = `<div class="card" role="alert">${tr("Пътната мрежа не се зареди", "Road network failed to load")}: ${esc(err.message)} · ${tr("Презаредете страницата.", "Reload the page to retry.")}</div>`;
   });
 }

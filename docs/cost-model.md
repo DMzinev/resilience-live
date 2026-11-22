@@ -29,6 +29,27 @@ unserved_trips_per_day = Σ_{unserved} (k × w_ij)
 
 Нужни са данни за трафик от оператора; при липса резултатът е „нужни са данни за трафик“ (`null`), а не измислена стойност. Има резервни стойности по клас път, означени като допускания.
 
+### Method sensitivity and fixed-demand limitation
+
+`components.C1_detour_delay.method_range_person_hours` exposes the minimum and
+maximum across the base OD result, its beta variants and `proxy_person_hours`.
+This is a method-sensitivity envelope, not a confidence interval or proof that
+either method is accurate. Missing duration leaves the range unknown.
+
+The current normalization `k = journeys / sum(affected weights)` changes with
+each closure set. Consequently the same supplied aggregate can produce fewer
+allocated missed trips when another crossing closes. Do not compare these as
+fixed-demand losses or treat OD shares as observed traffic. A next revision must
+anchor per-crossing operator totals to a fixed baseline assignment, accounting
+for journeys crossing more than one crossing before comparing closures.
+Missed trips have an unvalued loss; excluding them from C1 does not make them
+zero-cost. See the [stabilization runbook](stabilization-runbook.md).
+
+The S1 repair ledger remains a separate hypothetical worst-detour reference
+model. Its visible table, banner and verdict now use the same comprehensive
+objective; the scenario cards use the assumed OD method. Do not imply those are
+the same calculation.
+
 ### C2 — достъп по нива на услуги
 
 | Ниво | Праг | Тегло |

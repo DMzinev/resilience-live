@@ -347,6 +347,7 @@ def _min_distance_to_shapes(
     ring_boxes: list[tuple[tuple[float, float, float, float], list[tuple[float, float]]]],
     line_boxes: list[tuple[tuple[float, float, float, float], list[tuple[float, float]]]],
     points: list[tuple[float, float]],
+    buffer_m: float | None = None,
 ) -> float:
     """Minimum distance in metres from polyline/point(s) to candidate hazard shapes (0.0 if inside/intersecting)."""
     if not pts:
@@ -363,19 +364,29 @@ def _min_distance_to_shapes(
         ]
         if _any_segment_crosses(road_segs, ebox, ring_boxes, True) or _any_segment_crosses(road_segs, ebox, line_boxes, False):
             return 0.0
+    segments = []
+    query_box = None
+    if buffer_m is not None:
+        box = _ring_bbox(pts, 0.0, 0.0)
+        lat_pad, lon_pad = _pad_deg(max(buffer_m, 1.0) * 1.05, (box[0] + box[2]) / 2.0)
+        query_box = (box[0] - lat_pad, box[1] - lon_pad, box[2] + lat_pad, box[3] + lon_pad)
+    # A matched edge's nearest boundary is within its buffer. Distant segments cannot
+    # improve that distance; discard them once rather than scan full rings per vertex.
+    for shapes, closed in ((ring_boxes, True), (line_boxes, False)):
+        for _shape_box, shape in shapes:
+            path = shape + shape[:1] if closed else shape
+            for a, b in zip(path, path[1:]):
+                seg_box = (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
+                if query_box is None or _bbox_overlap(query_box, seg_box):
+                    segments.append([a, b])
     best = math.inf
     for lat, lon in pts:
-        for _rb, ring in ring_boxes:
-            best = min(best, distance_m(lat, lon, ring + ring[:1]))
-        for _lb, line in line_boxes:
-            best = min(best, distance_m(lat, lon, line))
+        for segment in segments:
+            best = min(best, distance_m(lat, lon, segment))
         for plat, plon in points:
             best = min(best, distance_m(lat, lon, [(plat, plon)]))
-    for _rb, ring in ring_boxes:
-        for plat, plon in ring:
-            best = min(best, distance_m(plat, plon, pts))
-    for _lb, line in line_boxes:
-        for plat, plon in line:
+    for segment in segments:
+        for plat, plon in segment:
             best = min(best, distance_m(plat, plon, pts))
     return round(best, 1) if math.isfinite(best) else 0.0
 
@@ -432,7 +443,7 @@ def match_network_to_geometry(
             cid = edge_to_crossing.get(ei)
             if cid:
                 affected_crossings_set.add(cid)
-            dist_m = _min_distance_to_shapes(pts, c_rings, c_lines, c_pts)
+            dist_m = _min_distance_to_shapes(pts, c_rings, c_lines, c_pts, buffer_m)
             closed_edges.append(EdgeRef(
                 edge_index=ei,
                 road=str(edge.get("road") or ""),
@@ -449,7 +460,7 @@ def match_network_to_geometry(
         c_rings, c_lines, c_pts = _cands_for_box((clat, clon, clat, clon))
         if _point_near_shapes(clat, clon, c_rings, c_lines, c_pts, buffer_m):
             affected_crossings_set.add(cid)
-            dist_m = _min_distance_to_shapes([(clat, clon)], c_rings, c_lines, c_pts)
+            dist_m = _min_distance_to_shapes([(clat, clon)], c_rings, c_lines, c_pts, buffer_m)
             existing = {ref.edge_index for ref in closed_edges}
             for ei in c.get("edges") or []:
                 if ei not in existing:
