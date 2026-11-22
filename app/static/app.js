@@ -2299,13 +2299,45 @@ function tick() {
 setInterval(tick, 1000);
 
 let LIVE_OK = false;
+let READY_INFO = null;
+async function fetchReadyStatus() {
+  try {
+    const r = await fetch("/v1/ready");
+    const data = await r.json();
+    if (data && typeof data === "object") {
+      READY_INFO = data;
+      updateConnectionStatus();
+    }
+  } catch (_) { /* ignore transient network probe error */ }
+}
 function updateConnectionStatus() {
   const badge = $("#live");
   if (!badge) return;
-  const pollingOff = SNAP?.polling === false;
-  badge.className = `pill ${LIVE_OK && !pollingOff ? "on" : LIVE_OK ? "" : "off"}`;
-  badge.textContent = !LIVE_OK ? tr("свързване…", "reconnecting…")
-    : pollingOff ? tr("Локално демо", "Local replay") : tr("на живо", "live");
+  const rdy = READY_INFO;
+  const notReady = Boolean(rdy && rdy.ready === false);
+  const demoMode = Boolean(rdy?.demo_mode || SNAP?.polling === false);
+  if (notReady) {
+    badge.className = "pill off";
+    badge.textContent = tr("не е готов", "not ready");
+  } else if (!LIVE_OK) {
+    badge.className = "pill off";
+    badge.textContent = tr("свързване…", "reconnecting…");
+  } else if (demoMode) {
+    badge.className = "pill";
+    badge.textContent = tr("Локално демо", "Local replay");
+  } else {
+    badge.className = "pill on";
+    badge.textContent = tr("на живо", "live");
+  }
+  if (rdy) {
+    badge.title = [
+      `v:${rdy.code_version || "dev"}`,
+      `ready:${rdy.ready ? "ok" : "no"}`,
+      `db:${rdy.database?.ok ? "ok" : "down"}`,
+      `poll:${rdy.polling_enabled ? "on" : "off"}`,
+      `llm:${rdy.llm_enabled ? "on" : "off"}`,
+    ].join(" · ");
+  }
 }
 function setLive(ok) {
   LIVE_OK = ok;
@@ -2317,6 +2349,7 @@ function connect() {
     SNAP_STALE = false;
     SNAP_ERROR = null;
     setLive(true);
+    fetchReadyStatus();
   });
   es.addEventListener("situation", (m) => {
     SNAP = JSON.parse(m.data);
@@ -2344,6 +2377,7 @@ async function retryLiveSituation() {
     SNAP_ERROR = null;
     SNAP_FETCHED_AT = new Date().toISOString();
     LIVE_OK = true;
+    fetchReadyStatus();
     renderLive();
   } catch (err) {
     SNAP_STALE = Boolean(SNAP);
@@ -2761,6 +2795,7 @@ renderAnalystTab();
 fetchAssumptionsBounds();
 fetchS1Phases();
 fetchS1Compare();
+fetchReadyStatus();
 connect();
 if (START_TAB === "repair") {
   activateTab("repair");

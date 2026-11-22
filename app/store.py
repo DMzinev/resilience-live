@@ -10,7 +10,7 @@ import time
 from datetime import timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from sqlalchemy import (Column, Integer, MetaData, String, Table, Text, delete, insert, select, update)
+from sqlalchemy import (Column, Integer, MetaData, String, Table, Text, delete, insert, select, text, update)
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from . import config
@@ -121,6 +121,17 @@ class Store:
         self._last_retry = time.monotonic()
         await self.start()
         return self.ok
+
+    async def ping(self) -> bool:
+        """Verify live database reachability with a lightweight query; never expose DB URLs."""
+        try:
+            async with self.engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+            self.ok, self.error = True, None
+            return True
+        except Exception as e:
+            self.ok, self.error = False, type(e).__name__
+            return False
 
     async def close(self):
         await self.engine.dispose()

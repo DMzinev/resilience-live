@@ -304,3 +304,57 @@ def test_d2_strict_csp_offline_live_and_no_inline_styles():
         assert "style=" not in src, f"Inline style= found in {static_name}"
         assert "onclick=" not in src, f"Inline onclick= found in {static_name}"
         assert "<style" not in src.lower(), f"Inline <style> tag found in {static_name}"
+
+
+def test_c2_ready_endpoint_fields_no_secrets_and_503_when_unready(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import config, main
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / 'c2_ready.db'}")
+    monkeypatch.setenv("GIT_SHA", "deadbeef")
+    monkeypatch.delenv("RENDER_GIT_COMMIT", raising=False)
+    monkeypatch.setenv("ANALYST_LLM_ENABLED", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", "super-secret-gemini-key")
+    monkeypatch.setattr(config, "POLLING", False)
+    monkeypatch.setattr(config, "OPERATOR_KEY", "super-secret-op-key")
+    monkeypatch.setattr(config, "TILE_URL", "")
+
+    with TestClient(main.app) as client:
+        res = client.get("/v1/ready")
+        assert res.status_code == 200
+        raw = res.text
+        for secret in ("super-secret-op-key", "super-secret-gemini-key", "c2_ready.db", ":///", "postgresql://"):
+            assert secret not in raw
+        body = res.json()
+        assert body["status"] == "ready"
+        assert body["ready"] is True
+        assert body["code_version"] == "deadbeef"
+        assert body["database"]["ok"] is True
+        assert body["database"]["kind"] == "sqlite+aiosqlite"
+        assert body["networks"]["ok"] is True
+        assert "burgas_south" in body["networks"]["available"]
+        assert isinstance(body["sources"], list) and len(body["sources"]) > 0
+        for s in body["sources"]:
+            assert {"source", "status", "last_ok_at", "age_s", "expired"} <= set(s.keys())
+        assert body["polling_enabled"] is False
+        assert body["llm_enabled"] is True
+        assert body["demo_mode"] is False  # OPERATOR_KEY is set
+
+        monkeypatch.setattr(config, "OPERATOR_KEY", "")
+        res_demo = client.get("/v1/ready")
+        assert res_demo.status_code == 200
+        assert res_demo.json()["demo_mode"] is True
+
+        async def _db_down():
+            return False
+
+        monkeypatch.setattr(client.app.state.store, "ping", _db_down)
+        res_unready = client.get("/v1/ready")
+        assert res_unready.status_code == 503
+        unready_body = res_unready.json()
+        assert unready_body["ready"] is False
+        assert unready_body["status"] == "not_ready"
+        assert unready_body["database"]["ok"] is False
+
+        # /v1/health stays cheap & 200 even when readiness fails
+        assert client.get("/v1/health").status_code == 200

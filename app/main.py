@@ -5,6 +5,7 @@ import hmac
 import json
 import logging
 import math
+import os
 import threading
 import time
 from collections import OrderedDict, deque
@@ -14,7 +15,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -223,6 +224,50 @@ async def health(request: Request):
     return {"status": "ok", "version": e.version, "uptime_s": round(time.time() - request.app.state.started),
             "database": e.snapshot["database"], "polling": config.POLLING, "sources": sources,
             "tile_url": config.TILE_URL, "generated_at": e.snapshot["generated_at"]}
+
+
+@app.get("/v1/ready")
+async def ready(request: Request):
+    """Readiness probe: verifies DB ping, loadable network graphs, source freshness, and safe mode flags."""
+    store = request.app.state.store
+    db_ok = await store.ping()
+    missing = sorted(
+        reg for reg, path in network.NETWORKS.items()
+        if not path.is_file() or path.stat().st_size <= 0
+    )
+    networks_ok = (getattr(request.app.state, "net", None) is not None) and (not missing)
+    e = _engine(request)
+    sources = [
+        {
+            "source": s["source"],
+            "status": s["status"],
+            "last_ok_at": s.get("last_ok_at"),
+            "age_s": s.get("age_s"),
+            "expired": bool(s.get("expired")),
+        }
+        for s in e.snapshot["sources"]
+    ]
+    llm_flag = os.environ.get("ANALYST_LLM_ENABLED", "0").strip().lower() in ("1", "true", "yes")
+    llm_enabled = llm_flag and bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    demo_mode = (not config.POLLING) and (not config.OPERATOR_KEY) and (config.TILE_URL == "")
+    is_ready = bool(db_ok and networks_ok)
+    body = {
+        "status": "ready" if is_ready else "not_ready",
+        "ready": is_ready,
+        "code_version": config.code_version(),
+        "database": {"ok": db_ok, "kind": store.kind},
+        "networks": {
+            "ok": networks_ok,
+            "loaded": sorted(getattr(request.app.state, "networks", {}).keys()),
+            "available": sorted(network.NETWORKS.keys()),
+            "missing": missing,
+        },
+        "sources": sources,
+        "polling_enabled": bool(config.POLLING),
+        "llm_enabled": llm_enabled,
+        "demo_mode": demo_mode,
+    }
+    return JSONResponse(body, status_code=200 if is_ready else 503)
 
 
 @app.get("/v1/network")
