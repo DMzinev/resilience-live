@@ -58,3 +58,7 @@ ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").spli
 TILE_URL = os.environ.get("TILE_URL", "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png")
 TILE_ATTRIBUTION = os.environ.get("TILE_ATTRIBUTION", "© OpenStreetMap contributors")
 USER_AGENT = "ResilienceWatch-Live/0.1 (CASSINI hackathon research prototype)"
+
+
+def code_version() -> str:
+    return (os.environ.get("GIT_SHA") or os.environ.get("RENDER_GIT_COMMIT") or "dev").strip() or "dev"

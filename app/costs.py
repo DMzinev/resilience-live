@@ -7,14 +7,51 @@ and never summed. Missing data is always reported as unknown, never as safe or z
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import random
 from datetime import datetime, timezone
 from typing import Any
 
-from . import assumptions, network, od_demand
+from . import assumptions, config, network, od_demand
 from .geo import percentile
 from .hazard_adapters.base import DurationEstimate, EdgeRef, HazardFootprint
+
+
+def _build_run_manifest(
+    *,
+    kind: str,
+    inputs: dict[str, Any],
+    network_version: str,
+    hazard_sources: list[dict[str, Any]],
+    assumption_profile: str = "team_default",
+    assumption_profile_version: str = "1.0",
+) -> dict[str, Any]:
+    """Build deterministic audit run manifest; generated_at is excluded from run_id."""
+    canonical = json.dumps(
+        {
+            "kind": kind,
+            "inputs": inputs,
+            "network_version": network_version,
+            "assumption_profile": assumption_profile,
+            "assumption_profile_version": assumption_profile_version,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    run_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return {
+        "run_id": run_id,
+        "code_version": config.code_version(),
+        "network_version": network_version,
+        "assumption_profile": assumption_profile,
+        "assumption_profile_version": assumption_profile_version,
+        "hazard_source_ids": [h["id"] for h in hazard_sources],
+        "hazard_sources": hazard_sources,
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
 
 
 def _facilities_by_tier(net) -> dict[str, list[dict[str, Any]]]:
@@ -559,7 +596,38 @@ def evaluate(
             ),
         }
 
+    obs_iso = (
+        footprint.observed_at.isoformat().replace("+00:00", "Z")
+        if hasattr(footprint.observed_at, "isoformat")
+        else str(footprint.observed_at)
+    )
+    run_manifest = _build_run_manifest(
+        kind="scenario",
+        inputs={
+            "region": net.data.get("region"),
+            "hazard": footprint.hazard,
+            "event_id": footprint.event_id,
+            "closed_edges": sorted(edge_set),
+            "affected_crossings": sorted(footprint.affected_crossings),
+            "hours": dur_hours,
+            "journeys": journeys,
+            "crossing_traffic": dict(sorted(norm_ct.items())) if norm_ct else None,
+            "occupancy": eff_occupancy,
+            "traffic_mode": traffic_mode,
+            "seasonal_multiplier": seasonal_multiplier,
+            "value_of_time": value_of_time,
+            "thresholds": dict(sorted(thresholds.items())) if thresholds else None,
+            "draws": draws,
+            "seed": seed,
+        },
+        network_version=str(getattr(net, "version", "unknown")),
+        hazard_sources=[
+            {"id": footprint.event_id, "source": footprint.source, "retrieved_at": obs_iso},
+        ],
+    )
+
     return {
+        "run": run_manifest,
         "hazard": footprint.hazard,
         "event_id": footprint.event_id,
         "has_overlap": bool(edge_set or unique_closed_facs or footprint.displaced_places),
@@ -1645,7 +1713,44 @@ def compare_repair_options(
             o["monte_carlo"] = None
             o["win_probability"] = None
 
+    comp_net_version = (
+        str(getattr(network.load_region(region or "burgas_south"), "version", "unknown"))
+        if dynamic_mode
+        else str(getattr(network.load_region("burgas_south_rezovo"), "version", "unknown"))
+    )
+    comp_run_manifest = _build_run_manifest(
+        kind="compare",
+        inputs={
+            "region": region,
+            "crossing_a": crossing_a,
+            "crossing_b": crossing_b,
+            "journeys_a": journeys_a,
+            "occupancy": occupancy,
+            "seasonal_multiplier": seasonal_multiplier,
+            "value_of_time_eur": value_of_time_eur,
+            "daily_isolation_eur_per_person": daily_isolation_eur_per_person,
+            "repair_days_a": repair_days_a,
+            "repair_days_b": repair_days_b,
+            "bypass_days_b": bypass_days_b,
+            "voc_eur_per_km": voc_eur_per_km,
+            "co2_g_per_km": co2_g_per_km,
+            "carbon_eur_per_tonne": carbon_eur_per_tonne,
+            "emergency_logistics_eur_per_person_day": emergency_logistics_eur_per_person_day,
+            "stock_depletion_threshold_days": stock_depletion_threshold_days,
+            "stock_depletion_multiplier": stock_depletion_multiplier,
+            "bypass_setup_eur": bypass_setup_eur,
+            "mc_draws": mc_draws,
+        },
+        network_version=comp_net_version,
+        hazard_sources=[{
+            "id": case_study_meta["id"],
+            "source": f"region:{region or 'burgas_south'}" if dynamic_mode else "bundled_case_study",
+            "retrieved_at": None,
+        }],
+    )
+
     return {
+        "run": comp_run_manifest,
         "case_study": case_study_meta,
         "joint_closure_interaction": joint_interaction,
         "comparison": {

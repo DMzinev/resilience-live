@@ -3,6 +3,7 @@
 Uses a bundled OpenStreetMap road extract (see scripts/build_from_pbf.py). Every number is tagged:
 observed = mapped OSM data, modelled = computed travel times, assumed = user inputs or fixed parameters.
 """
+import hashlib
 import heapq
 import json
 import math
@@ -24,8 +25,11 @@ REGIONAL_HOSPITAL = "УМБАЛ Бургас"
 
 
 class Network:
-    def __init__(self, data):
+    def __init__(self, data, *, version: str | None = None):
         self.data = data
+        self.version = version or hashlib.sha256(
+            json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
         self.nodes = data["nodes"]
         self.edges = data["edges"]
         self.crossings = {c["id"]: c for c in data["crossings"]}
@@ -376,7 +380,9 @@ def load(path=DATA):
 
 @lru_cache(maxsize=8)
 def _load(path: Path) -> Network:
-    return Network(json.loads(path.read_text(encoding="utf-8")))
+    raw = path.read_bytes()
+    file_sha256 = hashlib.sha256(raw).hexdigest()
+    return Network(json.loads(raw.decode("utf-8")), version=file_sha256)
 
 
 def load_region(region_key: str = "burgas_south") -> Network:
