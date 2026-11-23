@@ -207,6 +207,23 @@ checklist say so and quote both figures. Shares still describe the team bands,
 not probabilities, and draws are independent; correlated assumptions remain
 open.
 
+### Later follow-up: live-incident source snapshots (24 Nov 2026)
+
+Review packages for scenarios that follow a live incident used to be marked
+"not reproducible offline", because the rerun would read whatever the feed
+said later. That left out the case an auditor most needs: a cost estimate made
+during an event. The package now pins the incident record when it is built
+(status, rule, evidence, situation version, closed crossings) in a
+`source_snapshot` with its own SHA-256. The scenario is computed from that one
+record, and the verifier reruns against it, so a package still verifies after
+the incident has closed; editing or removing the snapshot gives `tampered`.
+A checklist item tells the reviewer to confirm the record against the road
+authority's own log: the rerun shows the model reproduces given the record, not
+that the record was true. The snapshot holds the incident record the
+situation view already shows; operator notes are free text, so the docs ask
+for a personal-data check before a package leaves the organisation (EU data
+handling, §4). Signed packages remain open.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

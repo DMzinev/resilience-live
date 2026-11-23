@@ -165,8 +165,10 @@ single-crossing scenario reports export a review package, and
 field paths, tampered or not reproducible offline (see `docs/cost-model.md`,
 "Review packages"). Each package carries a bilingual reviewer checklist derived
 from the stored output, protected by its own checksum, and blank sign-off
-fields that the verifier echoes but does not authenticate. Still open: signed
-packages, and source snapshots for live-incident scenarios.
+fields that the verifier echoes but does not authenticate. Live-incident
+scenarios pin the incident record and closed crossings in a checksummed
+`source_snapshot`, so they rerun offline after the feed has moved on. Still
+open: signed packages.
 
 Keep explanations downstream of deterministic calculation. Preserve unknown
 values. Scope caches to the actual network, source revision, inputs and selected

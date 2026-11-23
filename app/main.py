@@ -12,6 +12,7 @@ import weakref
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import Literal, Optional
 from urllib.parse import urlsplit
 
@@ -660,7 +661,8 @@ def _map_crossing_traffic(base_net: network.Network, region: str, net: network.N
 
 
 def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: str, crossings: list[str] | None,
-                               event_id: str | None, hours: float | None, buffer_m: float | None):
+                               event_id: str | None, hours: float | None, buffer_m: float | None,
+                               incident_crossings: list[str] | None = None):
     net = base_net if region == "burgas_south" else network.load_region(region)
     if crossings is not None:
         eff_hours = hours if hours is not None else 24.0
@@ -676,15 +678,22 @@ def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: s
             if fp is None:
                 raise ValueError(f"Unknown replay event_id: {event_id}")
             return net, fp, None
-        fp_dict = agent_tools.get_footprint(event_id, engine=eng, net=net, hours=hours, buffer_m=buffer_m)
-        fp = flood_adapter.from_closures(net, fp_dict.get("affected_crossings") or [], event_id=event_id, duration_hours=hours)
+        if incident_crossings is not None:
+            # Pinned incident record from a review package: no live feed lookup.
+            affected = list(incident_crossings)
+        else:
+            fp_dict = agent_tools.get_footprint(event_id, engine=eng, net=net, hours=hours, buffer_m=buffer_m)
+            affected = fp_dict.get("affected_crossings") or []
+        fp = flood_adapter.from_closures(net, affected, event_id=event_id, duration_hours=hours)
         return net, fp, None
     raise ValueError("Provide either 'crossings' or 'event_id'.")
 
 
 def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostScenario,
-                           use_cache: bool = True) -> dict:
+                           use_cache: bool = True, incident_crossings: list[str] | None = None) -> dict:
     is_replay = bool(body.event_id and body.event_id.upper().startswith("EMSR"))
+    if incident_crossings is not None:
+        use_cache = False
     eng_ver = eng.version if (body.crossings is None and not is_replay) else 0
     cache_key = (
         weakref.ref(base_net),
@@ -715,7 +724,8 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
         return deepcopy(cached)
 
     net, fp, _ = _resolve_net_and_footprint(
-        base_net, eng, body.region, body.crossings, body.event_id, body.hours, body.buffer_m
+        base_net, eng, body.region, body.crossings, body.event_id, body.hours, body.buffer_m,
+        incident_crossings=incident_crossings,
     )
     mapped_ct = _map_crossing_traffic(base_net, body.region, net, body.crossing_traffic)
     res = agent_tools.run_scenario(
@@ -880,21 +890,68 @@ class ReviewPackageRequest(BaseModel):
 _MAX_REVIEW_PACKAGE_BYTES = 4_000_000
 
 
-def _review_run(app_state, kind: str, req: dict, *, use_cache: bool) -> tuple[dict, dict, bool, Optional[str]]:
-    """Validate a stored request with the live API model and run it on the same code path."""
+def _live_incident(snapshot: dict | None, event_id: str) -> Optional[dict]:
+    for inc in (snapshot or {}).get("incidents") or []:
+        if inc.get("id") == event_id or inc.get("crossing") == event_id:
+            return inc
+    return None
+
+
+def _review_run(app_state, kind: str, req: dict, *, use_cache: bool,
+                source_snapshot: Optional[dict] = None) -> tuple[dict, dict, bool, Optional[str], Optional[dict]]:
+    """Validate a stored request with the live API model and run it on the same code path.
+
+    Returns (request, response, offline_reproducible, offline_note, source_snapshot). A live-incident
+    scenario is pinned to the incident record read once from the engine, so the package and its
+    rerun use the same closed crossings even after the feed moves on.
+    """
     if kind == "compare":
+        if source_snapshot is not None:
+            raise ValueError("source_snapshot is only valid for scenario packages")
         body = RepairComparisonRequest.model_validate(req)
-        return body.model_dump(), _run_compare(body), True, None
+        return body.model_dump(), _run_compare(body), True, None, None
     # The analyst brief may come from an LLM, so it is never part of a reproducible package.
     body = CostScenario.model_validate({**req, "include_brief": False})
     is_replay = bool(body.event_id and body.event_id.upper().startswith("EMSR"))
-    offline = body.crossings is not None or is_replay
-    note = None if offline else (
-        f"Scenario follows live incident '{body.event_id}' (situation version {app_state.engine.version}); "
-        "a later or offline rerun sees a different incident state."
+    if body.crossings is not None or is_replay:
+        if source_snapshot is not None:
+            raise ValueError("source_snapshot is only valid for live-incident scenarios")
+        res = _compute_cost_scenario(app_state.net, app_state.engine, body, use_cache=use_cache)
+        return body.model_dump(), res, True, None, None
+    if source_snapshot is not None:
+        if source_snapshot.get("event_id") != body.event_id:
+            raise ValueError("source_snapshot.event_id does not match the request event_id")
+        crossings = review.snapshot_crossings(source_snapshot)
+        res = _compute_cost_scenario(app_state.net, app_state.engine, body, incident_crossings=crossings)
+        return body.model_dump(), res, True, None, source_snapshot
+
+    eng = app_state.engine
+    snap = eng.snapshot
+    version = (snap or {}).get("version", eng.version)
+    inc = _live_incident(snap, body.event_id)
+    if inc is None:
+        note = (
+            f"Scenario follows live incident '{body.event_id}' (situation version {version}), which is not "
+            "in the current situation; a later or offline rerun sees a different incident state."
+        )
+        res = _compute_cost_scenario(app_state.net, eng, body, use_cache=use_cache)
+        return body.model_dump(), res, False, note, None
+    # Resolve the closed crossings exactly as the live path does, but from this one record.
+    fp_dict = agent_tools.get_footprint(
+        body.event_id, engine=SimpleNamespace(snapshot={"incidents": [inc]}, net=None),
+        net=network.load_region(body.region) if body.region != "burgas_south" else app_state.net,
+        hours=body.hours, buffer_m=body.buffer_m,
     )
-    res = _compute_cost_scenario(app_state.net, app_state.engine, body, use_cache=use_cache)
-    return body.model_dump(), res, offline, note
+    crossings = [str(c) for c in fp_dict.get("affected_crossings") or []]
+    if not crossings:
+        raise ValueError(f"Live incident '{body.event_id}' resolves to no closed crossing")
+    pinned = review.live_incident_snapshot(body.event_id, inc, crossings, version)
+    res = _compute_cost_scenario(app_state.net, eng, body, incident_crossings=crossings)
+    note = (
+        f"Scenario follows live incident '{body.event_id}' (situation version {version}). The package "
+        "pins that incident record in source_snapshot; the rerun uses it instead of the current feed."
+    )
+    return body.model_dump(), res, True, note, pinned
 
 
 @app.post("/v1/review/package")
@@ -902,10 +959,12 @@ async def post_review_package(request: Request, body: ReviewPackageRequest):
     """Run a comparison or scenario and return a self-checking review package for independent rerun."""
     _check_compute_rate_limit(request)
     try:
-        req, res, offline, note = await asyncio.to_thread(
+        req, res, offline, note, snapshot = await asyncio.to_thread(
             _review_run, request.app.state, body.kind, body.request, use_cache=True
         )
-        return review.build_package(body.kind, req, res, offline_reproducible=offline, offline_note=note)
+        return review.build_package(
+            body.kind, req, res, offline_reproducible=offline, offline_note=note, source_snapshot=snapshot
+        )
     except ValueError as err:
         raise HTTPException(422, str(err))
 
@@ -926,7 +985,9 @@ async def post_review_verify(request: Request):
         return await asyncio.to_thread(
             review.verify_package,
             package,
-            lambda kind, req: _review_run(request.app.state, kind, req, use_cache=False)[1],
+            lambda kind, req, snapshot=None: _review_run(
+                request.app.state, kind, req, use_cache=False, source_snapshot=snapshot
+            )[1],
         )
     except ValueError as err:
         raise HTTPException(422, str(err))

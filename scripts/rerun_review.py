@@ -6,7 +6,8 @@ Usage:
 The API starts in-process with live polling off, the LLM analyst off and a throwaway SQLite
 database, so no network access or server is needed. The package goes to POST /v1/review/verify,
 which checks the stored digest, reruns the stored request without caches on the same code path
-as the live API and compares every output field.
+as the live API and compares every output field. A scenario that followed a live incident is rerun
+against the incident record pinned in the package (``source_snapshot``), not the current feed.
 
 Exit codes: 0 match, 1 mismatch or tampered package, 2 not reproducible offline or invalid input.
 """
@@ -54,6 +55,12 @@ def _print_report(report: dict) -> None:
     if report.get("checklist_ok") is not None:
         print(f"Checklist      : {report.get('checklist_items')} checks, "
               f"{'intact' if report['checklist_ok'] else 'EDITED'}")
+    snap = report.get("source_snapshot")
+    if snap:
+        print(f"Source pinned  : incident {snap.get('event_id')} (situation version {snap.get('situation_version')}, "
+              f"captured {snap.get('captured_at')}), closed crossings {', '.join(snap.get('affected_crossings') or [])}")
+    elif report.get("source_snapshot_ok") is False:
+        print("Source pinned  : EDITED or removed")
     signoff = report.get("reviewer_signoff")
     if signoff:
         print(f"Sign-off       : {signoff.get('outcome') or 'no outcome'} by {signoff.get('reviewer') or '?'} "

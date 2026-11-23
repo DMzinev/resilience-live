@@ -11,6 +11,11 @@ timestamps are excluded from the digest; every number, label and data gap is cov
 Each package also carries a reviewer checklist derived from the stored response (unverified and
 user-supplied assumptions, data gaps, ranking stress test and caveats), protected by its own
 checksum, and a blank ``reviewer_signoff`` block that the reviewer completes and that no digest covers.
+
+Scenarios that follow a live incident also carry a ``source_snapshot``: the incident record and the
+closed crossings resolved from it when the package was built, protected by its own checksum. The
+verifier reruns against the snapshot instead of the current feed, so such packages are reproducible
+offline; it checks the model given that record, not that the record was true.
 """
 from __future__ import annotations
 
@@ -25,6 +30,8 @@ SCHEMA = "resilience-live/review-package@1"
 KINDS = ("compare", "scenario")
 ENDPOINTS = {"compare": "/v1/costs/compare", "scenario": "/v1/costs/scenario"}
 MAX_DIFFS = 25
+SNAPSHOT_KIND = "live_incident"
+_MAX_SNAPSHOT_CROSSINGS = 20
 # Wall-clock fields that change on every identical rerun (verified empirically); excluded from the digest.
 VOLATILE_RUN_KEYS = ("generated_at",)
 VOLATILE_SOURCE_KEYS = ("retrieved_at",)
@@ -159,8 +166,8 @@ def _check(check_id: str, en: str, bg: str, evidence: str) -> dict[str, str]:
     return {"id": check_id, "check_en": en, "check_bg": bg, "evidence": evidence}
 
 
-def review_checklist(kind: str, response: dict[str, Any]) -> dict[str, Any]:
-    """Reviewer checklist derived only from the stored response, so it lists what this run relies on."""
+def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Reviewer checklist derived only from the stored response (and its source snapshot, if any)."""
     raw = response.get("assumptions")
     rows = raw if isinstance(raw, list) else (raw or {}).get("report") or []
     rows = [r for r in rows if isinstance(r, dict)]
@@ -196,6 +203,23 @@ def review_checklist(kind: str, response: dict[str, Any]) -> dict[str, Any]:
             f"на трафик ({source}) с данните за инцидента и преброяванията на трафика.",
             "$.request",
         ))
+        if source_snapshot is not None:
+            inc = source_snapshot.get("incident") if isinstance(source_snapshot.get("incident"), dict) else {}
+            crossings = ", ".join(source_snapshot.get("affected_crossings") or []) or "none"
+            items.append(_check(
+                "source_snapshot",
+                f"The rerun uses the pinned incident record '{source_snapshot.get('event_id')}' (status "
+                f"{inc.get('status') or 'unknown'}, rule {inc.get('rule') or 'unknown'}, closed crossings {crossings}, "
+                f"situation version {source_snapshot.get('situation_version')}), not the current feed. Confirm that "
+                "record against the road authority's own log for that time, and check operator notes for personal "
+                "data before sharing the package outside the organisation.",
+                f"Повторното изпълнение използва фиксирания запис за инцидента '{source_snapshot.get('event_id')}' "
+                f"(статус {inc.get('status') or 'неизвестен'}, правило {inc.get('rule') or 'неизвестно'}, затворени "
+                f"съоръжения {crossings}, версия на ситуацията {source_snapshot.get('situation_version')}), а не "
+                "текущия поток. Сверете този запис с дневника на пътната администрация за същия момент и проверете "
+                "бележките на оператора за лични данни, преди да споделите пакета извън организацията.",
+                "$.source_snapshot",
+            ))
     if unverified:
         items.append(_check(
             "unverified_assumptions",
@@ -346,6 +370,34 @@ def checklist_digest(checklist: Any) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def snapshot_digest(snapshot: Any) -> str:
+    return checklist_digest(snapshot)
+
+
+def live_incident_snapshot(
+    event_id: str,
+    incident: dict[str, Any],
+    affected_crossings: list[str],
+    situation_version: Any,
+) -> dict[str, Any]:
+    """Pin the live incident record a scenario followed, so the package reruns without the feed."""
+    record = json.loads(json.dumps(incident, default=str))
+    return {
+        "kind": SNAPSHOT_KIND,
+        "event_id": event_id,
+        "situation_version": situation_version,
+        "captured_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "affected_crossings": [str(c) for c in affected_crossings],
+        "incident": record,
+        "note": "Incident record and closed crossings as resolved from the live feed when the package "
+                "was built. The rerun uses these, not the current feed.",
+    }
+
+
+def snapshot_crossings(snapshot: dict[str, Any]) -> list[str]:
+    return [str(c) for c in snapshot.get("affected_crossings") or []]
+
+
 SIGNOFF_OUTCOMES = ("accepted", "accepted_with_caveats", "rejected")
 
 
@@ -368,12 +420,13 @@ def build_package(
     *,
     offline_reproducible: bool,
     offline_note: str | None = None,
+    source_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")
     run = response.get("run") or {}
-    checklist = review_checklist(kind, _normalise(response))
-    return {
+    checklist = review_checklist(kind, _normalise(response), source_snapshot)
+    package = {
         "schema": SCHEMA,
         "kind": kind,
         "endpoint": ENDPOINTS[kind],
@@ -397,6 +450,10 @@ def build_package(
         "request": request,
         "response": response,
     }
+    if source_snapshot is not None:
+        package["source_snapshot"] = source_snapshot
+        package["digest"]["source_snapshot_sha256"] = snapshot_digest(source_snapshot)
+    return package
 
 
 def validate_package(package: Any) -> None:
@@ -418,6 +475,18 @@ def validate_package(package: Any) -> None:
             raise ValueError("reviewer_signoff must be an object")
         if signoff.get("outcome") not in (None, *SIGNOFF_OUTCOMES):
             raise ValueError(f"reviewer_signoff.outcome must be one of {SIGNOFF_OUTCOMES} or null")
+    snapshot = package.get("source_snapshot")
+    if snapshot is not None:
+        if package["kind"] != "scenario":
+            raise ValueError("source_snapshot is only valid for scenario packages")
+        if not isinstance(snapshot, dict) or snapshot.get("kind") != SNAPSHOT_KIND:
+            raise ValueError(f"source_snapshot.kind must be '{SNAPSHOT_KIND}'")
+        crossings = snapshot.get("affected_crossings")
+        if (not isinstance(crossings, list) or not crossings or len(crossings) > _MAX_SNAPSHOT_CROSSINGS
+                or not all(isinstance(c, str) and c for c in crossings)):
+            raise ValueError(
+                f"source_snapshot.affected_crossings must list 1-{_MAX_SNAPSHOT_CROSSINGS} crossing ids"
+            )
 
 
 def _signoff_summary(package: dict[str, Any]) -> dict[str, Any] | None:
@@ -440,15 +509,26 @@ def _checklist_status(package: dict[str, Any]) -> tuple[bool | None, int | None]
     return checklist is not None and checklist_digest(checklist) == expected, count
 
 
+def _snapshot_status(package: dict[str, Any]) -> bool | None:
+    """True/False when the package claims a source snapshot; None when it has neither part."""
+    expected = package["digest"].get("source_snapshot_sha256")
+    snapshot = package.get("source_snapshot")
+    if expected is None and snapshot is None:
+        return None
+    return expected is not None and snapshot is not None and snapshot_digest(snapshot) == expected
+
+
 def verify_package(
     package: dict[str, Any],
-    rerun: Callable[[str, dict[str, Any]], dict[str, Any]],
+    rerun: Callable[..., dict[str, Any]],
 ) -> dict[str, Any]:
     """Recheck integrity, rerun the stored request and compare against the stored output.
 
     Verdicts: ``match`` (rerun reproduces the stored output exactly), ``mismatch`` (it does not;
     differing fields listed), ``tampered`` (stored output no longer matches its own digest, so it was
-    edited after export) and ``not_reproducible_offline`` (depends on live incident state).
+    edited after export) and ``not_reproducible_offline`` (depends on live incident state that was
+    not pinned). ``rerun(kind, request)`` is called with a third ``source_snapshot`` argument only
+    when the package pins a live incident record.
     """
     validate_package(package)
     kind = package["kind"]
@@ -458,11 +538,13 @@ def verify_package(
     integrity_ok = recomputed == stored_digest
     stored_run = stored.get("run") or {}
     checklist_ok, checklist_items = _checklist_status(package)
+    snapshot_ok = _snapshot_status(package)
+    snapshot = package.get("source_snapshot") if snapshot_ok else None
     report: dict[str, Any] = {
         "schema": SCHEMA,
         "kind": kind,
         "run_id": stored_run.get("run_id"),
-        "integrity_ok": integrity_ok and checklist_ok is not False,
+        "integrity_ok": integrity_ok and checklist_ok is not False and snapshot_ok is not False,
         "expected_output_sha256": stored_digest,
         "stored_output_sha256": recomputed,
         "checklist_ok": checklist_ok,
@@ -471,21 +553,35 @@ def verify_package(
         "package_code_version": stored_run.get("code_version"),
         "verifier_code_version": config.code_version(),
         "expected_decision": decision_summary(kind, stored),
+        "source_snapshot_ok": snapshot_ok,
     }
+    if snapshot is not None:
+        report["source_snapshot"] = {
+            "event_id": snapshot.get("event_id"),
+            "situation_version": snapshot.get("situation_version"),
+            "captured_at": snapshot.get("captured_at"),
+            "affected_crossings": snapshot_crossings(snapshot),
+        }
     if not integrity_ok:
         report.update(verdict="tampered", reason="The stored response no longer matches its own digest.")
         return report
     if checklist_ok is False:
         report.update(verdict="tampered", reason="The reviewer checklist was edited or removed after export.")
         return report
-    if not package.get("offline_reproducible", True):
+    if snapshot_ok is False:
+        report.update(verdict="tampered", reason="The pinned source snapshot was edited or removed after export.")
+        return report
+    if not package.get("offline_reproducible", True) and snapshot is None:
         report.update(
             verdict="not_reproducible_offline",
             reason=package.get("offline_note") or "The run depends on live incident state.",
         )
         return report
 
-    actual = rerun(kind, package["request"])
+    if snapshot is not None:
+        actual = rerun(kind, package["request"], snapshot)
+    else:
+        actual = rerun(kind, package["request"])
     actual_run = actual.get("run") or {}
     actual_digest = output_digest(actual)
     total, diffs = diff_outputs(stored, actual)

@@ -63,6 +63,47 @@ def test_scenario_verify_reruns_without_cache(client):
     assert report["differing_fields"] == 0
 
 
+def test_live_incident_package_pins_the_record_and_reruns_after_the_feed_moves(client):
+    eng = client.app.state.engine
+    saved = eng.snapshot
+    incident = {"id": "INC-T1", "crossing": "X027", "name": "Test crossing", "status": "confirmed",
+                "rule": "F1", "opened_at": "2026-11-24T00:00:00Z", "params": {"expected_hours": 12},
+                "evidence": []}
+    try:
+        eng.snapshot = {"version": 7, "incidents": [incident]}
+        pkg = _package(client, "scenario", {"event_id": "INC-T1", "hours": 24})
+        snap = pkg["source_snapshot"]
+        assert pkg["offline_reproducible"] is True and "pins that incident record" in pkg["offline_note"]
+        assert snap["kind"] == "live_incident" and snap["event_id"] == "INC-T1"
+        assert snap["affected_crossings"] == ["X027"] and snap["situation_version"] == 7
+        assert snap["incident"]["status"] == "confirmed"
+        assert pkg["digest"]["source_snapshot_sha256"] == review.snapshot_digest(snap)
+        item = next(i for i in pkg["review_checklist"]["items"] if i["id"] == "source_snapshot")
+        assert "INC-T1" in item["check_en"] and "X027" in item["check_bg"]
+
+        eng.snapshot = {"version": 8, "incidents": []}  # the incident has since closed
+        report = client.post("/v1/review/verify", json=pkg).json()
+        assert report["verdict"] == "match", report
+        assert report["source_snapshot_ok"] is True
+        assert report["source_snapshot"]["situation_version"] == 7
+
+        edited = json.loads(json.dumps(pkg))
+        edited["source_snapshot"]["affected_crossings"] = ["X028"]
+        assert client.post("/v1/review/verify", json=edited).json()["verdict"] == "tampered"
+        removed = json.loads(json.dumps(pkg))
+        del removed["source_snapshot"]
+        report = client.post("/v1/review/verify", json=removed).json()
+        assert report["verdict"] == "tampered" and report["integrity_ok"] is False
+
+        crossing_pkg = _package(client, "scenario", {"crossings": ["X027"], "hours": 24})
+        assert "source_snapshot" not in crossing_pkg
+        crossing_pkg["source_snapshot"] = snap
+        crossing_pkg["digest"]["source_snapshot_sha256"] = review.snapshot_digest(snap)
+        assert client.post("/v1/review/verify", json=crossing_pkg).status_code == 422
+    finally:
+        eng.snapshot = saved
+
+
 def test_compare_checklist_names_parameters_that_reverse_the_ranking(client):
     pkg = _package(client, "compare", {"daily_isolation_eur_per_person": 10, "mc_draws": 0})
     checklist = pkg["review_checklist"]

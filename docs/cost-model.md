@@ -273,15 +273,31 @@ field path; long strings are shown around the first differing character.
 |---|---|---|
 | `match` | Every stored field is reproduced exactly | 0 |
 | `mismatch` | The rerun differs; the report names the fields and whether the decision changed | 1 |
-| `tampered` | The stored response no longer matches its own digest, or the checklist was edited or removed | 1 |
-| `not_reproducible_offline` | The scenario depends on live incident state | 2 |
+| `tampered` | The stored response no longer matches its own digest, or the checklist or the pinned source snapshot was edited or removed | 1 |
+| `not_reproducible_offline` | The scenario follows a live incident that was not in the situation when the package was built, so nothing could be pinned | 2 |
 | invalid input | The file is malformed or its request is no longer valid (HTTP 422) | 2 |
 
 A different `code_version` is reported alongside the verdict and is not treated
 as a failure: what matters is whether the outputs reproduce. Comparisons,
 explicit crossing scenarios and the stored EMSR cases are offline-reproducible.
-Scenarios that use a live incident `event_id` depend on the engine state at
-that moment, so they are marked as not offline-reproducible.
+
+Scenarios that use a live incident `event_id` (API only; the UI button is not
+offered for them) are pinned instead of being marked unreproducible. When the
+package is built, the server reads the incident record once from the current
+situation, resolves its closed crossings exactly as the live path does and
+runs the scenario on those crossings. The package stores them in
+`source_snapshot`: `event_id`, `situation_version`, `captured_at`,
+`affected_crossings` and the incident record (status, rule, evidence, opening
+time). `digest.source_snapshot_sha256` covers it. The verifier reruns against the
+snapshot, not the current feed, so the package still verifies after the incident
+has closed. An edited or removed snapshot gives `tampered`. A `source_snapshot`
+checklist item asks the reviewer to confirm the pinned record against the road
+authority's own log for that time: the rerun proves the model reproduces given
+that record, not that the record was correct. The snapshot holds the same
+incident record the situation view already shows: source names, signal ids,
+times and operator notes cut to 200 characters. Operator notes are free text,
+so check them for personal data before sending a package outside the
+organisation.
 
 ## Етикети
 
