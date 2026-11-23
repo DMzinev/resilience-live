@@ -2214,7 +2214,7 @@ function renderSources() {
   const el = $("#sources");
   if (!el) return;
   if (!SNAP) { el.innerHTML = panelFeedShell(""); return; }
-  const dotCls = { ok: "dot-ok", degraded: "dot-suspected", error: "dot-confirmed", pending: "dot-normal", not_configured: "dot-off" };
+  const dotCls = { ok: "dot-ok", degraded: "dot-suspected", stale: "dot-reported", error: "dot-confirmed", pending: "dot-normal", not_configured: "dot-off" };
   const intro = `<div class="callout">
     <b>${tr("Официални източници (Copernicus, АПИ, GloFAS)", "Official Data Feeds (Copernicus, Road Agency, GloFAS)")}</b>:
     ${tr("Времето за сателитно наблюдение (минути до часове) се отчита отделно от мрежовото изчисление (милисекунди).", "Satellite acquisition latency (minutes to hours) is tracked separately from network computation (milliseconds).")}
@@ -2224,7 +2224,7 @@ function renderSources() {
       const warnList = Array.isArray(h.warnings) && h.warnings.length ? h.warnings.map(esc).join("; ") : "";
       const detail = h.last_error ? esc(h.last_error) : warnList;
       return `<tr><td><b>${esc(h.source)}</b></td>
-      <td><span class="dot ${dotCls[h.status] || "dot-normal"}"></span>${esc(h.status.replace("_", " "))}</td>
+      <td><span class="dot ${dotCls[h.status] || "dot-normal"}" aria-hidden="true"></span>${esc(h.status.replace("_", " "))}</td>
       <td>${ago(h.last_ok)}</td><td class="num">${h.signals} (${h.matched})</td></tr>
       ${detail ? `<tr><td colspan="4" class="muted">${detail}</td></tr>` : ""}`;
     }).join("")}</table></div>

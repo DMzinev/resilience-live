@@ -239,3 +239,166 @@ def test_datex_url_template_override_and_engine_error_truncation(monkeypatch, tm
         asyncio.run(_check_engine())
     finally:
         importlib.reload(cfg_mod)
+
+
+def test_http_get_decodes_deflate_and_gzip_streaming_responses(monkeypatch):
+    import gzip
+    import json
+    import zlib
+
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/deflate":
+            body = zlib.compress(json.dumps({"ok": "deflate"}).encode("utf-8"))
+            return httpx.Response(200, content=body, headers={"Content-Encoding": "deflate", "Content-Type": "application/json"})
+        if request.url.path == "/too-big":
+            body = zlib.compress(json.dumps({"ok": "payload-exceeds-twenty-bytes-after-decompression"}).encode("utf-8"))
+            return httpx.Response(200, content=body, headers={"Content-Encoding": "deflate", "Content-Type": "application/json"})
+        body = gzip.compress(json.dumps({"ok": "gzip"}).encode("utf-8"))
+        return httpx.Response(200, content=body, headers={"Content-Encoding": "gzip", "Content-Type": "application/json"})
+
+    async def _run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as cl:
+            d = await feeds.get_json(cl, "https://example.test/deflate", attempts=1)
+            g = await feeds.get_json(cl, "https://example.test/gzip", attempts=1)
+            return d, g
+
+    d_res, g_res = asyncio.run(_run())
+    assert d_res == {"ok": "deflate"}
+    assert g_res == {"ok": "gzip"}
+
+    monkeypatch.setattr(feeds.config, "MAX_HTTP_BYTES", 20)
+    with pytest.raises(feeds.FeedError, match="exceeds"):
+        feeds._decode_bounded(b"x" * 21, 200, {"Content-Encoding": "gzip"}, "https://example.test/direct-limit", 20)
+
+    async def _run_over_limit():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as cl:
+            await feeds.get_json(cl, "https://example.test/too-big", attempts=1)
+
+    with pytest.raises(feeds.FeedError, match="exceeds"):
+        asyncio.run(_run_over_limit())
+
+
+def test_glofas_raises_when_all_cached_river_forecasts_fail(monkeypatch):
+    net = network.load()
+    cells = sorted({(round(c["lat"], 1), round(c["lon"], 1)) for c in net.crossings.values()})
+    ctx = _MemCtx()
+    now_ts = time.time()
+    for idx, (lat, lon) in enumerate(cells):
+        val = {"at": now_ts, "river": idx == 0, **({"p": 10.0, "max": 20.0} if idx == 0 else {})}
+        ctx.kv[f"glofas:{lat},{lon}:p{config.GLOFAS_PERCENTILE:g}"] = val
+
+    async def fail_fc(_http, _url, params=None):
+        raise feeds.FeedError("DecodingError for https://flood-api.open-meteo.com/v1/flood")
+
+    async def fast_sleep(_s):
+        return None
+
+    monkeypatch.setattr(glofas.feeds, "get_json", fail_fc)
+    monkeypatch.setattr(glofas.asyncio, "sleep", fast_sleep)
+    now = datetime(2026, 11, 23, 8, tzinfo=timezone.utc)
+    with pytest.raises(feeds.FeedError, match="DecodingError"):
+        asyncio.run(glofas.poll(None, net, now, ctx))
+
+
+def test_glofas_partial_river_failure_returns_degraded_without_raising(monkeypatch):
+    net = network.load()
+    cells = sorted({(round(c["lat"], 1), round(c["lon"], 1)) for c in net.crossings.values()})
+    assert len(cells) >= 9
+    ctx = _MemCtx()
+    now_ts = time.time()
+    for idx, (lat, lon) in enumerate(cells):
+        val = {"at": now_ts, "river": idx < 9, **({"p": 10.0, "max": 20.0} if idx < 9 else {})}
+        ctx.kv[f"glofas:{lat},{lon}:p{config.GLOFAS_PERCENTILE:g}"] = val
+
+    calls = []
+
+    async def partial_fc(_http, _url, params=None):
+        lats = str(params["latitude"]).split(",")
+        calls.append(len(lats))
+        if len(calls) == 1:
+            return [{"daily": {"time": ["2026-11-23"], "river_discharge": [15.0]}} for _ in lats]
+        raise feeds.FeedError("TimeoutError on second batch")
+
+    async def fast_sleep(_s):
+        return None
+
+    monkeypatch.setattr(glofas.feeds, "get_json", partial_fc)
+    monkeypatch.setattr(glofas.asyncio, "sleep", fast_sleep)
+    now = datetime(2026, 11, 23, 8, tzinfo=timezone.utc)
+    sigs, _, errs = asyncio.run(glofas.poll(None, net, now, ctx))
+    assert calls == [8, 1]
+    assert len(sigs) == 8
+    assert len(errs) == 1 and "TimeoutError" in errs[0]
+
+
+def test_datex_connect_timeout_breaks_day_fallback(monkeypatch):
+    import httpx
+
+    net = network.load()
+    now = datetime(2026, 11, 21, 12, tzinfo=timezone.utc)
+    empty_xml = "<d2LogicalModel xmlns='http://datex2.eu/schema/2/2_0'></d2LogicalModel>"
+
+    async def fast_sleep(_s):
+        return None
+
+    monkeypatch.setattr(feeds.asyncio, "sleep", fast_sleep)
+
+    # 1. End-to-end via real feeds.get + httpx.MockTransport raising genuine httpx.ConnectTimeout("connection timed out")
+    monkeypatch.setattr(datex, "_last_text", {})
+    seen_e2e = []
+
+    def timeout_handler(request: httpx.Request) -> httpx.Response:
+        seen_e2e.append(str(request.url))
+        raise httpx.ConnectTimeout("connection timed out", request=request)
+
+    async def _run_e2e():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(timeout_handler)) as cl:
+            return await datex.poll(cl, net, now, None)
+
+    with pytest.raises(feeds.FeedError, match="20261121_"):
+        asyncio.run(_run_e2e())
+    assert seen_e2e and all("20261121_" in u for u in seen_e2e)
+    assert not any("20261120_" in u or "20261119_" in u for u in seen_e2e)
+
+    # 2. Direct httpx.ConnectTimeout("connection timed out") raised cleanly (no "ConnectTimeout" substring in str(e))
+    monkeypatch.setattr(datex, "_last_text", {})
+    seen_direct = []
+
+    async def direct_timeout(_http, url, **_kw):
+        seen_direct.append(url)
+        raise httpx.ConnectTimeout("connection timed out")
+
+    monkeypatch.setattr(datex.feeds, "get", direct_timeout)
+    with pytest.raises(feeds.FeedError):
+        asyncio.run(datex.poll(None, net, now, None))
+    assert len(seen_direct) == len(datex.CATEGORIES)
+    assert all("20261121_" in u for u in seen_direct)
+    assert not any("20261120_" in u or "20261119_" in u for u in seen_direct)
+
+    # 3. Preserve existing 404 and ReadError fallback to previous day's DATEX file
+    monkeypatch.undo()
+    monkeypatch.setattr(feeds.asyncio, "sleep", fast_sleep)
+    monkeypatch.setattr(datex, "_last_text", {})
+    seen_fallback = []
+
+    def fallback_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        seen_fallback.append(url)
+        if "20261121_" in url:
+            if "roadworks_r01" in url:
+                return httpx.Response(404, request=request)
+            raise httpx.ReadError("connection reset", request=request)
+        if "20261120_" in url:
+            return httpx.Response(200, text=empty_xml, request=request)
+        return httpx.Response(404, request=request)
+
+    async def _run_fallback():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fallback_handler)) as cl:
+            return await datex.poll(cl, net, now, None)
+
+    sigs, raws, errs = asyncio.run(_run_fallback())
+    assert sigs == [] and errs == [] and len(raws) == len(datex.CATEGORIES)
+    assert all("20261120_" in url for url, _ in raws)
+    assert any("20261121_" in u for u in seen_fallback)

@@ -31,6 +31,7 @@ async function main() {
     assert(i >= 0 && j > i, `Renderer boundaries missing: ${start}`);
     return source.slice(i, j);
   }
+  const sourcesEl = { innerHTML: "" };
   const context = {
     LANG: "en", ACTIVE_MODE: "s2", SELECTED_OPT: 1, ADV_DRAWER_OPEN: false, SETTLE_DRAWER_OPEN: false, DETAIL_DRAWER_OPEN: false, WHY_KEY: null,
     SCEN_STATE: { loading: false, error: null, compare: comparison, compareError: null, compareAt: "2026-11-22T09:00:00Z", costAt: "2026-11-22T09:00:00Z" },
@@ -38,6 +39,19 @@ async function main() {
     S1_SETTLEMENTS: [],
     S1_PHASES: s1Phases,
     S1_PHASES_ERROR: null,
+    SNAP: {
+      version: 1,
+      database: { kind: "sqlite+aiosqlite", ok: true },
+      sources: [
+        { source: "GloFAS", status: "stale", last_ok: "2026-11-22T08:00:00Z", signals: 0, matched: 0, warnings: [] },
+        { source: "Road agency (DATEX II)", status: "error", last_ok: null, signals: 0, matched: 0, last_error: "ConnectTimeout" },
+        { source: "Meteoalarm", status: "ok", last_ok: "2026-11-22T09:00:00Z", signals: 0, matched: 0 },
+        { source: "Copernicus EMS", status: "degraded", last_ok: "2026-11-22T09:00:00Z", signals: 0, matched: 0, warnings: ["partial"] },
+        { source: "Flood extent (GFM / CEMS)", status: "not_configured", last_ok: null, signals: 0, matched: 0, last_error: "Not configured" },
+      ],
+    },
+    $: sel => (sel === "#sources" ? sourcesEl : null),
+    panelFeedShell: html => html,
     C: { ok: "#27b660", hospital: "#3872c8", reported: "#e5711c", confirmed: "#d43333", muted: "#8aa0b6", line: "#26364a" },
     safeUrl: v => (/^https?:\/\//i.test(String(v ?? "").trim()) ? String(v).trim() : ""),
     fmt: n => n == null ? "–" : Math.round(n).toLocaleString(context.LANG === "bg" ? "bg-BG" : "en-GB"),
@@ -62,7 +76,8 @@ async function main() {
     section("function slide4SpreadsheetHtml()", "function focusSlide4Option(") +
     section("function s1HistoryHtml()", "function scenarioBarHtml()") +
     section("function whyCardHtml(", "function costCardsHtml(") +
-    section("function costCardsHtml(", "// ---------------------------------------------------------------- panels"),
+    section("function costCardsHtml(", "// ---------------------------------------------------------------- panels") +
+    section("function renderSources()", "function renderLog()"),
     context,
   );
   for (const language of ["en", "bg"]) {
@@ -137,7 +152,15 @@ async function main() {
     for (const f of whyFields) assert(sheetWithWhy.includes(f), `${language}: opt1 why-card missing field ${f}`);
     context.WHY_KEY = null;
 
-    console.log(`PASS ${language}: cost-card, comparison, unknown-traffic, stale/retry, S1-phases & E1-why renderers`);
+    // Feed status dots including expired stale feeds in renderSources()
+    context.renderSources();
+    assert(sourcesEl.innerHTML.includes('<span class="dot dot-reported" aria-hidden="true"></span>stale'), `${language}: stale source should map to dot-reported`);
+    assert(sourcesEl.innerHTML.includes('<span class="dot dot-suspected" aria-hidden="true"></span>degraded'), `${language}: degraded source should map to dot-suspected`);
+    assert(sourcesEl.innerHTML.includes('<span class="dot dot-confirmed" aria-hidden="true"></span>error'), `${language}: error source should map to dot-confirmed`);
+    assert(sourcesEl.innerHTML.includes('<span class="dot dot-off" aria-hidden="true"></span>not configured'), `${language}: not_configured source should map to dot-off`);
+    assert(sourcesEl.innerHTML.includes('<span class="dot dot-ok" aria-hidden="true"></span>ok'), `${language}: ok source should map to dot-ok`);
+
+    console.log(`PASS ${language}: cost-card, comparison, unknown-traffic, stale/retry, S1-phases, E1-why & renderSources renderers`);
   }
 }
 

@@ -91,6 +91,7 @@ async def poll(http, net, now, ctx):
             missing.append(cell)
 
     errors = []
+    hist_failed = 0
     if missing:
         past_map = await _batch_get(
             http,
@@ -101,6 +102,7 @@ async def poll(http, net, now, ctx):
             lat, lon = cell
             res = past_map.get(cell)
             if isinstance(res, Exception):
+                hist_failed += 1
                 errors.append(f"{type(res).__name__}: {res}")
                 continue
             record = [v for v in (res.get("daily") or {}).get("river_discharge") or [] if isinstance(v, (int, float))]
@@ -112,12 +114,14 @@ async def poll(http, net, now, ctx):
 
     river_cells = [c for c, lim in limits_by_cell.items() if lim.get("river")]
     signals = []
+    fc_failed = 0
     if river_cells:
         fc_map = await _batch_get(http, river_cells, {"forecast_days": 10})
         for cell in river_cells:
             lat, lon = cell
             res = fc_map.get(cell)
             if isinstance(res, Exception):
+                fc_failed += 1
                 errors.append(f"{type(res).__name__}: {res}")
                 continue
             daily = res.get("daily") or {}
@@ -148,6 +152,9 @@ async def poll(http, net, now, ctx):
                     ),
                 })
 
-    if errors and len(errors) >= len(cells):
+    if errors and (
+        (river_cells and fc_failed >= len(river_cells))
+        or (not river_cells and missing and hist_failed >= len(missing))
+    ):
         raise feeds.FeedError(errors[0])
     return signals, [], errors

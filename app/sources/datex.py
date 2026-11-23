@@ -10,6 +10,8 @@ import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
 from datetime import timedelta, timezone
 
+import httpx
+
 from .. import config, http as feeds
 from ..geo import distance_m, iso, parse_time
 
@@ -126,8 +128,12 @@ async def poll(http, net, now, ctx):
                     url, text = _last_text.get(category, (url, None))
                     if text is None:
                         continue
-                except feeds.FeedError as e:
+                except (feeds.FeedError, httpx.ConnectTimeout, httpx.ConnectError) as e:
                     last_err = e
+                    if isinstance(e, (httpx.ConnectTimeout, httpx.ConnectError)) or isinstance(
+                        e.__cause__, (httpx.ConnectTimeout, httpx.ConnectError)
+                    ):
+                        break
                     continue
                 try:
                     cat_signals += records(text, category, net, now, url)

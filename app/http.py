@@ -31,7 +31,11 @@ def _remember_validator(url: str, etag: str | None, modified: str | None) -> Non
 def _decode_bounded(raw: bytes, status_code: int, headers, url: str, limit: int) -> str:
     if len(raw) > limit:
         raise FeedError(f"Response from {url} exceeds {limit} bytes")
-    return httpx.Response(status_code, content=raw, headers=headers).text
+    # r.aiter_bytes() and r.content are already decompressed; strip content-encoding to avoid double decode.
+    clean_headers = httpx.Headers(
+        [(k, v) for k, v in httpx.Headers(headers or {}).multi_items() if k.lower() != "content-encoding"]
+    )
+    return httpx.Response(status_code, content=raw, headers=clean_headers).text
 
 
 def client():
@@ -96,18 +100,21 @@ async def get(http, url, conditional=False, attempts=3, params=None, timeout: fl
         return text, None
 
     error = None
+    cause = None
     for attempt in range(attempts):
         try:
             text, retryable = await asyncio.wait_for(_fetch_once(), timeout=wait_limit)
             if retryable is None:
                 return text
-            error = retryable
-        except asyncio.TimeoutError:
-            error = FeedError(f"TimeoutError for {url}")
+            error, cause = retryable, None
+        except asyncio.TimeoutError as e:
+            error, cause = FeedError(f"TimeoutError for {url}"), e
         except httpx.HTTPError as e:
-            error = FeedError(f"{type(e).__name__} for {url}")
+            error, cause = FeedError(f"{type(e).__name__} for {url}"), e
         if attempt + 1 < attempts:
             await asyncio.sleep((2 ** attempt) + random.random())
+    if cause is not None:
+        raise error from cause
     raise error
 
 
