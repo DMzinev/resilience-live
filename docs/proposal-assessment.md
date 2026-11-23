@@ -137,6 +137,23 @@ its margin. Endpoints are not probabilities and the bands are not calibrated.
 Bypass inputs are only stressed when a bypass is evaluated. The result appears
 under the decision criteria in both languages and is exported as CSV Table 4b.
 
+### Later follow-up: reproducible review package (24 Nov 2026)
+
+Startup plan §4.E now has a first version. The comparison card exports a
+review package: the full request with defaults filled in, the full response, a
+decision summary and a SHA-256 checksum of the output. Only the two run
+timestamps are excluded from the checksum. `scripts/rerun_review.py` reruns the
+package offline, without caches, and reports one of four verdicts:
+
+- `match`
+- `mismatch`, listing the differing field paths and whether the decision changed
+- `tampered`
+- `not_reproducible_offline`, for live-incident scenarios
+
+Repeated runs of the comparison and of the stored scenarios were byte-identical
+apart from the timestamps. The checksum detects edits but is not a signature.
+Reviewer sign-off and source snapshots for live incidents remain open.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

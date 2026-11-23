@@ -187,6 +187,48 @@ excluded. `code_version` is reported separately, so a matching `run_id` alone
 does not establish identical software or outputs; compare the full manifest.
 The identifier is a reproducibility aid, not proof of data accuracy.
 
+## Review packages
+
+`POST /v1/review/package` (`kind`: `compare` or `scenario`) runs the request
+without caches and returns one JSON file. The UI button "Review package /
+Пакет за проверка" next to the comparison CSV downloads it for the inputs that
+are currently on screen. The file holds:
+
+- the validated request with all defaults filled in
+- the full response, including the run manifest, assumptions and data gaps
+- a decision summary (for compare: the lower-cost option, the access criterion,
+  the ranking stress-test status and the comprehensive EUR per option)
+- `output_sha256`, a SHA-256 of the canonical response JSON
+
+The digest excludes only `run.generated_at` and `run.hazard_sources[*].retrieved_at`,
+because these timestamps change on every run. The digest is a checksum that
+detects edits, not a signature. It does not prove who produced the file.
+
+An independent analyst verifies a package offline, with no server and no
+network:
+
+    python scripts/rerun_review.py resilience-review-<run>.json [--json]
+
+The script posts the package to `POST /v1/review/verify` in-process. Live polling
+and the LLM analyst are off, and the database is a temporary SQLite file. The
+verifier checks the digest, reruns the stored request without caches and
+compares every output field. It reports the first 25 differences, each with its
+field path; long strings are shown around the first differing character.
+
+| Verdict | Meaning | Exit code |
+|---|---|---|
+| `match` | Every stored field is reproduced exactly | 0 |
+| `mismatch` | The rerun differs; the report names the fields and whether the decision changed | 1 |
+| `tampered` | The stored response no longer matches its own digest | 1 |
+| `not_reproducible_offline` | The scenario depends on live incident state | 2 |
+| invalid input | The file is malformed or its request is no longer valid (HTTP 422) | 2 |
+
+A different `code_version` is reported alongside the verdict and is not treated
+as a failure: what matters is whether the outputs reproduce. Comparisons,
+explicit crossing scenarios and the stored EMSR cases are offline-reproducible.
+Scenarios that use a live incident `event_id` depend on the engine state at
+that moment, so they are marked as not offline-reproducible.
+
 ## Етикети
 
 Всяко число е **Observed** (наблюдавано), **Modelled** (моделирано) или **Assumed** (допускане). Регистърът на допусканията е в `app/assumptions.py` и се връща от `GET /v1/assumptions`.

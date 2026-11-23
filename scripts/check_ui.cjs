@@ -94,8 +94,13 @@ async function main() {
     $: sel => panelEls[sel] || null,
     opsButtons: () => "",
     document: { querySelectorAll: () => [popupEl] },
-    postJson: async () => context.popupCost,
-    downloadTextFile: (_filename, _mimeType, text) => { context.downloadedCsv = text; },
+    postJson: async (url, payload) => {
+      if (url !== "/v1/review/package") return context.popupCost;
+      context.postedReview = payload;
+      return context.reviewPkg;
+    },
+    setTimeout: () => 0,
+    downloadTextFile: (filename, _mimeType, text) => { context.downloadedCsv = text; context.downloadedName = filename; },
     ACTIVE_REGION: "burgas_south", scenarioLayer: null,
     panelFeedShell: html => html,
     C: { ok: "#27b660", hospital: "#3872c8", reported: "#e5711c", confirmed: "#d43333", muted: "#8aa0b6", line: "#26364a" },
@@ -121,6 +126,7 @@ async function main() {
     section("const trList =", "let NET =") +
     section("function activeS1Preset()", "// Coordinates fallback") +
     section("function computeS1Economics()", "const map =") +
+    section("async function downloadReviewPackage(", "// ---------------------------------------------------------------- Spreadsheet Summary") +
     section("function downloadComparisonCsv()", "function downloadRepairPlanCsv()") +
     section("function staleBannerHtml(", "function slide4SpreadsheetHtml()") +
     section("function slide4SpreadsheetHtml()", "function focusSlide4Option(") +
@@ -197,6 +203,15 @@ async function main() {
     assert(popupEl.innerHTML.includes(language === "en" ? "life-critical services" : "жизненоважни услуги"), `${language}: popup mislabels life-critical access as hospitals only`);
     const sheet = context.slide4SpreadsheetHtml();
     assert(sheet.includes(language === "en" ? "Case-study fixture" : "Казус-образец (фиксирани данни)"), `${language}: missing fixture badge`);
+    assert(sheet.includes('data-action="reviewPackage"') && sheet.includes(language === "en" ? ">Review package</button>" : ">Пакет за проверка</button>"), `${language}: missing review package export`);
+    context.SCEN_STATE.compareRequest = { journeys_a: 2500, repair_days_a: 3 };
+    context.reviewPkg = { schema: "resilience-live/review-package@1", run_id: "ABCdef0123456789zz", request: context.SCEN_STATE.compareRequest };
+    const reviewBtn = { textContent: language === "en" ? "Review package" : "Пакет за проверка", disabled: false, title: "" };
+    await context.downloadReviewPackage(reviewBtn);
+    assert(context.postedReview.kind === "compare" && context.postedReview.request === context.SCEN_STATE.compareRequest, `${language}: review package must use the displayed request`);
+    assert(context.downloadedName === "resilience-review-ABCdef012345.json", `${language}: unsafe or wrong review package name ${context.downloadedName}`);
+    assert(JSON.parse(context.downloadedCsv).run_id === context.reviewPkg.run_id, `${language}: review package body altered`);
+    assert(reviewBtn.textContent === (language === "en" ? "Downloaded" : "Изтеглено") && reviewBtn.disabled === true, `${language}: missing review download feedback`);
     const shownGaps = language === "en" ? comparison.data_gaps : comparison.data_gaps_bg;
     const shownCaveats = language === "en" ? comparison.comparison.decision_criteria.caveats : comparison.comparison.decision_criteria.caveats_bg;
     for (const text of [...shownGaps, ...shownCaveats]) assert(sheet.includes(context.esc(text)), `${language}: missing localized comparison caveat`);

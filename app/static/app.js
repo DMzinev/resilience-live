@@ -257,6 +257,7 @@ async function fetchS1Compare() {
   const ck = JSON.stringify(payload);
   if (COMPARE_CACHE[ck]) {
     SCEN_STATE.compare = COMPARE_CACHE[ck];
+    SCEN_STATE.compareRequest = payload;
     SCEN_STATE.compareLoading = false;
     SCEN_STATE.compareError = null;
     SCEN_STATE.compareAt = new Date().toISOString();
@@ -272,6 +273,7 @@ async function fetchS1Compare() {
     if (mySeq !== compareReqSeq) return;
     COMPARE_CACHE[ck] = data;
     SCEN_STATE.compare = data;
+    SCEN_STATE.compareRequest = payload;
     SCEN_STATE.compareAt = new Date().toISOString();
   } catch (err) {
     if (mySeq === compareReqSeq) SCEN_STATE.compareError = err.message;
@@ -682,6 +684,7 @@ const ACTIONS = {
   showCap: (d) => showCap(d.id),
   downloadCap: (d) => downloadCapXml(d.id),
   csv: () => downloadComparisonCsv(),
+  reviewPackage: (_, el) => downloadReviewPackage(el),
   repairCsv: () => downloadRepairPlanCsv(),
   copyLink: (_, el) => copyShareLink(el),
   print: () => window.print(),
@@ -1080,6 +1083,27 @@ function downloadCapXml(id) {
   const xml = CAP_CACHE[id];
   if (!xml) return;
   downloadTextFile(`resilience-cap-${String(id).replace(/[^a-zA-Z0-9_-]/g, "")}.xml`, "application/xml;charset=utf-8;", xml);
+}
+
+async function downloadReviewPackage(btn) {
+  const request = SCEN_STATE.compareRequest;
+  if (!request) return;
+  const prev = btn ? btn.textContent : "";
+  const flash = (text) => {
+    if (!btn) return;
+    btn.textContent = text;
+    setTimeout(() => { btn.textContent = prev; btn.disabled = false; }, 2200);
+  };
+  if (btn) btn.disabled = true;
+  try {
+    const pkg = await postJson("/v1/review/package", { kind: "compare", request });
+    const id = String(pkg.run_id || "run").replace(/[^a-f0-9]/gi, "").slice(0, 12) || "run";
+    downloadTextFile(`resilience-review-${id}.json`, "application/json;charset=utf-8;", JSON.stringify(pkg, null, 2));
+    flash(tr("Изтеглено", "Downloaded"));
+  } catch (err) {
+    flash(tr("Неуспешно", "Failed"));
+    if (btn) btn.title = `${tr("Грешка", "Error")}: ${err.message}`;
+  }
 }
 
 // ---------------------------------------------------------------- Spreadsheet Summary & Opportunity-Cost Comparison
@@ -1515,6 +1539,7 @@ function slide4SpreadsheetHtml() {
         <div class="flex-actions">
           <button type="button" class="ghost" data-action="copyLink" title="${tr("Копирай споделяем линк към сценария", "Copy shareable scenario link")}">${tr("Копирай линк", "Copy link")}</button>
           <button type="button" class="ghost" data-action="csv" title="${tr("Изтегли сравнението, критериите и допусканията в CSV", "Export comparison, decision criteria and assumptions to CSV")}">CSV</button>
+          <button type="button" class="ghost" data-action="reviewPackage" title="${tr("Пакет за независима проверка: входове, резултат и SHA-256; повтаря се с scripts/rerun_review.py", "Independent review package: inputs, output and SHA-256; rerun with scripts/rerun_review.py")}">${tr("Пакет за проверка", "Review package")}</button>
           <button type="button" class="ghost" data-action="print" title="${tr("Печат или PDF отчет", "Print or save PDF brief")}">${tr("Печат", "Print")}</button>
         </div>
       </div>

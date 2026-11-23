@@ -1,0 +1,89 @@
+"""Independently rerun a Resilience Live review package and report MATCH or MISMATCH.
+
+Usage:
+    python scripts/rerun_review.py resilience-review-<run>.json [--json]
+
+The API starts in-process with live polling off, the LLM analyst off and a throwaway SQLite
+database, so no network access or server is needed. The package goes to POST /v1/review/verify,
+which checks the stored digest, reruns the stored request without caches on the same code path
+as the live API and compares every output field.
+
+Exit codes: 0 match, 1 mismatch or tampered package, 2 not reproducible offline or invalid input.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+import tempfile
+import warnings
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EXIT_CODES = {"match": 0, "mismatch": 1, "tampered": 1, "not_reproducible_offline": 2}
+
+
+def _verify(raw: bytes) -> tuple[int, dict]:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        os.environ["POLLING"] = "0"
+        os.environ["ANALYST_LLM_ENABLED"] = "0"
+        os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{(Path(tmp) / 'review.db').as_posix()}"
+        sys.path.insert(0, str(ROOT))
+        logging.disable(logging.WARNING)
+        warnings.simplefilter("ignore")
+        from fastapi.testclient import TestClient
+
+        from app import main as api
+
+        with TestClient(api.app) as client:
+            resp = client.post("/v1/review/verify", content=raw, headers={"Content-Type": "application/json"})
+        return resp.status_code, resp.json()
+
+
+def _fmt(v) -> str:
+    return json.dumps(v, ensure_ascii=False) if not isinstance(v, str) else v
+
+
+def _print_report(report: dict) -> None:
+    print(f"Review package : {report.get('kind')}  run_id {str(report.get('run_id') or '?')[:16]}")
+    print(f"Code version   : package {report.get('package_code_version')} / verifier {report.get('verifier_code_version')}")
+    print(f"Integrity      : {'OK' if report.get('integrity_ok') else 'FAILED'} "
+          f"(sha256 {str(report.get('expected_output_sha256'))[:16]})")
+    print(f"Verdict        : {str(report.get('verdict')).upper()} - {report.get('reason')}")
+    if "decision_reproduced" in report:
+        print(f"Decision       : {'reproduced' if report['decision_reproduced'] else 'CHANGED'} "
+              f"{_fmt(report.get('actual_decision'))}")
+    diffs = report.get("differences") or []
+    if diffs:
+        print(f"Differences    : {report.get('differing_fields')} (first {len(diffs)} shown)")
+        for d in diffs:
+            print(f"  {d['path']}: expected {_fmt(d['expected'])} -> got {_fmt(d['actual'])}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("package", type=Path, help="review package JSON downloaded from the app")
+    parser.add_argument("--json", action="store_true", help="print the full verification report as JSON")
+    args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        raw = args.package.read_bytes()
+    except OSError as err:
+        print(f"Cannot read {args.package}: {err}", file=sys.stderr)
+        return 2
+    status, body = _verify(raw)
+    if status != 200:
+        print(f"Invalid review package (HTTP {status}): {body.get('detail', body)}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(body, ensure_ascii=False, indent=2))
+    else:
+        _print_report(body)
+    return EXIT_CODES.get(body.get("verdict"), 2)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
