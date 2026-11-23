@@ -104,6 +104,33 @@ def test_live_incident_package_pins_the_record_and_reruns_after_the_feed_moves(c
         eng.snapshot = saved
 
 
+def test_live_incident_package_pins_operator_params_and_rejects_edited_ones(client):
+    eng = client.app.state.engine
+    saved = eng.snapshot
+    incident = {"id": "INC-T3", "crossing": "X027", "name": "Test crossing", "status": "confirmed",
+                "rule": "F1", "opened_at": "2026-11-24T00:00:00Z",
+                "params": {"vehicles_per_day": 3000, "occupancy": 1.8, "expected_hours": 30}, "evidence": []}
+    try:
+        eng.snapshot = {"version": 3, "incidents": [incident]}
+        pkg = _package(client, "scenario", {"event_id": "INC-T3", "draws": 0})
+        assert pkg["response"]["operator_inputs"]["used"] == {"expected_hours": 30, "vehicles_per_day": 3000,
+                                                              "occupancy": 1.8}
+        item = next(i for i in pkg["review_checklist"]["items"] if i["id"] == "operator_inputs")
+        assert "vehicles per day 3000" in item["check_en"] and "заетост 1.8" in item["check_bg"]
+
+        eng.snapshot = {"version": 4, "incidents": []}
+        assert client.post("/v1/review/verify", json=pkg).json()["verdict"] == "match"
+
+        edited = json.loads(json.dumps(pkg))
+        edited["source_snapshot"]["incident"]["params"]["vehicles_per_day"] = 999999
+        assert client.post("/v1/review/verify", json=edited).json()["verdict"] == "tampered"
+        edited["digest"]["source_snapshot_sha256"] = review.snapshot_digest(edited["source_snapshot"])
+        r = client.post("/v1/review/verify", json=edited)
+        assert r.status_code == 422 and "vehicles_per_day" in r.text
+    finally:
+        eng.snapshot = saved
+
+
 def test_compare_checklist_names_parameters_that_reverse_the_ranking(client):
     pkg = _package(client, "compare", {"daily_isolation_eur_per_person": 10, "mc_draws": 0})
     checklist = pkg["review_checklist"]

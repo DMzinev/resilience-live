@@ -203,6 +203,25 @@ def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[
             f"на трафик ({source}) с данните за инцидента и преброяванията на трафика.",
             "$.request",
         ))
+        operator = response.get("operator_inputs")
+        used = operator.get("used") if isinstance(operator, dict) else None
+        if isinstance(used, dict) and used:
+            labels_en = {"expected_hours": "expected closure hours", "vehicles_per_day": "vehicles per day",
+                         "occupancy": "occupancy"}
+            labels_bg = {"expected_hours": "очаквани часове затваряне", "vehicles_per_day": "превозни средства на ден",
+                         "occupancy": "заетост"}
+            values_en = ", ".join(f"{labels_en.get(k, k)} {v:g}" for k, v in sorted(used.items())
+                                  if isinstance(v, (int, float)))
+            values_bg = ", ".join(f"{labels_bg.get(k, k)} {v:g}" for k, v in sorted(used.items())
+                                  if isinstance(v, (int, float)))
+            items.append(_check(
+                "operator_inputs",
+                f"The totals use values from the operator report on incident '{operator.get('event_id')}' "
+                f"({values_en}). Confirm them with the operator who entered them and against a traffic count.",
+                f"Сумите използват стойности от доклада на оператора за инцидент '{operator.get('event_id')}' "
+                f"({values_bg}). Потвърдете ги с оператора, който ги е въвел, и с преброяване на трафика.",
+                "$.operator_inputs",
+            ))
         if source_snapshot is not None:
             inc = source_snapshot.get("incident") if isinstance(source_snapshot.get("incident"), dict) else {}
             crossings = ", ".join(source_snapshot.get("affected_crossings") or []) or "none"

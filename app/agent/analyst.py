@@ -15,6 +15,7 @@ import threading
 import weakref
 from collections import OrderedDict
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import Any, Callable
 
 import httpx
@@ -384,6 +385,8 @@ def explain_scenario(
 
     fp_dict = None
     fp_obj = None
+    crossing_traffic = None
+    operator_used: dict[str, float] = {}
     if event_id and not crossings:
         if is_replay:
             fp_obj = tools.load_replay_fire(eff_net or network.load(), event_id)
@@ -391,10 +394,17 @@ def explain_scenario(
                 raise ValueError(f"Unknown event_id: {event_id}")
             fp_dict = fp_obj.to_dict()
         else:
-            fp_dict = tools.get_footprint(event_id, engine=engine, net=net, hours=hours)
-            from ..hazard_adapters import flood
+            inc = next((i for i in ((engine.snapshot if engine is not None else None) or {}).get("incidents") or []
+                        if i.get("id") == event_id or i.get("crossing") == event_id), None)
+            source = SimpleNamespace(snapshot={"incidents": [inc]}, net=None) if inc is not None else engine
+            fp_dict = tools.get_footprint(event_id, engine=source, net=eff_net, hours=hours)
             cids = fp_dict.get("affected_crossings") or []
-            fp_obj = flood.from_closures(eff_net, cids, event_id=event_id, duration_hours=hours)
+            operator = tools.operator_inputs(inc)
+            fp_obj = tools.operator_footprint(eff_net, cids, event_id, hours, operator)
+            crossing_traffic, occupancy, operator_used = tools.apply_operator_inputs(
+                eff_net, fp_obj, operator, hours=hours, journeys=journeys, crossing_traffic=None,
+                occupancy=occupancy, traffic_mode=traffic_mode,
+            )
 
     scen = tools.run_scenario(
         net=eff_net,
@@ -402,11 +412,14 @@ def explain_scenario(
         footprint=fp_obj,
         hours=hours,
         journeys=journeys,
+        crossing_traffic=crossing_traffic,
         occupancy=occupancy,
         traffic_mode=traffic_mode,
         seasonal_multiplier=seasonal_multiplier,
         value_of_time=value_of_time,
     )
+    if operator_used:
+        scen["operator_inputs"] = tools.operator_provenance(event_id, operator_used)
     hazards = tools.list_hazards(engine=engine, net=net)
     ranked = tools.rank_crossings(hazard=scen["hazard"], top_n=5, net=eff_net)
 

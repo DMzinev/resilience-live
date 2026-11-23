@@ -505,3 +505,39 @@ def test_galileo_cap_is_a_test_message(client):
     cap = r_cap.json()
     assert cap["cap_status"] == "Test"
     assert cap["prototype_only"] is True
+
+def test_live_incident_scenario_uses_the_operator_report_like_the_cost_clock(client):
+    from unittest.mock import patch
+
+    eng = client.app.state.engine
+    saved = eng.snapshot
+    reported = {"id": "INC-OP1", "crossing": "X027", "name": "Test crossing", "status": "confirmed", "rule": "F1",
+                "opened_at": "2026-11-24T00:00:00Z", "evidence": [],
+                "params": {"vehicles_per_day": 4000, "occupancy": 2, "expected_hours": 36}}
+    bare = dict(reported, id="INC-OP2", crossing="X045", params={})
+    try:
+        eng.snapshot = {"version": 901, "incidents": [reported, bare]}
+        res = client.post("/v1/costs/scenario", json={"event_id": "INC-OP1", "draws": 0}).json()
+        c1 = res["components"]["C1_detour_delay"]
+        assert res["assumptions"]["duration_hours"] == 36
+        assert c1["traffic_input_source"] == "crossing_traffic" and c1["occupancy"] == 2
+        assert res["headline"]["detour_delay"]["base"] > 0
+        assert res["operator_inputs"]["used"] == {"expected_hours": 36, "vehicles_per_day": 4000, "occupancy": 2}
+        assert res["operator_inputs"]["note_bg"]
+
+        own = client.post("/v1/costs/scenario", json={"event_id": "INC-OP1", "hours": 10, "journeys": 500,
+                                                      "occupancy": 1.2, "draws": 0}).json()
+        assert "operator_inputs" not in own and own["assumptions"]["duration_hours"] == 10
+        assert own["components"]["C1_detour_delay"]["occupancy"] == 1.2
+
+        unknown = client.post("/v1/costs/scenario", json={"event_id": "INC-OP2", "draws": 0}).json()
+        assert "operator_inputs" not in unknown and unknown["assumptions"]["duration_hours"] is None
+        assert unknown["components"]["C1_detour_delay"]["traffic_input_source"] == "unknown"
+
+        with patch.object(tools, "run_scenario", wraps=tools.run_scenario) as run:
+            assert client.post("/v1/analyst/explain", json={"event_id": "INC-OP1", "hours": None}).status_code == 200
+        kwargs = run.call_args.kwargs
+        assert kwargs["crossing_traffic"] == {"X027": 4000} and kwargs["occupancy"] == 2
+        assert kwargs["footprint"].duration_hours.hours == 36
+    finally:
+        eng.snapshot = saved

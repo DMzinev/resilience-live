@@ -150,6 +150,87 @@ def get_footprint(
     raise ValueError(f"Unknown event_id: {event_id}")
 
 
+OPERATOR_PARAM_BOUNDS = (("vehicles_per_day", 0.0, 200000.0), ("occupancy", 1.0, 5.0), ("expected_hours", 1.0, 2160.0))
+
+
+def operator_inputs(incident: dict[str, Any] | None) -> dict[str, float]:
+    """Return the operator-reported traffic and expected duration stored on a live incident record.
+
+    Values are bounds-checked again because a pinned record can come from an edited review package.
+    """
+    params = (incident or {}).get("params") or {}
+    if not isinstance(params, dict):
+        raise ValueError("Incident params must be a mapping")
+    out: dict[str, float] = {}
+    for field, low, high in OPERATOR_PARAM_BOUNDS:
+        value = params.get(field)
+        if value in (None, ""):
+            continue
+        try:
+            value = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Incident params.{field} must be a number") from exc
+        if not low <= value <= high:
+            raise ValueError(f"Incident params.{field} must be between {low:g} and {high:g}")
+        out[field] = value
+    return out
+
+
+def apply_operator_inputs(
+    net,
+    footprint: HazardFootprint,
+    operator: dict[str, float],
+    *,
+    hours: float | None,
+    journeys: float | None,
+    crossing_traffic: dict[str, float] | None,
+    occupancy: float | None,
+    traffic_mode: str,
+) -> tuple[dict[str, float] | None, float | None, dict[str, float]]:
+    """Fill traffic and occupancy a request left unset from the operator report on a live incident.
+
+    Request values always win. Traffic is taken only for a single closed crossing, because the
+    operator reports vehicles per day for that crossing, and only in 'user' traffic mode.
+    Returns (crossing_traffic, occupancy, used) where used lists every operator value applied.
+    """
+    used: dict[str, float] = {}
+    if hours is None and footprint.duration_hours.hours is not None and operator.get("expected_hours") is not None:
+        used["expected_hours"] = operator["expected_hours"]
+    traffic_known = journeys is not None or bool(crossing_traffic) or traffic_mode == "road_class_default"
+    closed = [c for c in footprint.affected_crossings if c in net.crossings]
+    vpd = operator.get("vehicles_per_day")
+    if not traffic_known and vpd is not None and len(closed) == 1:
+        crossing_traffic = {closed[0]: vpd}
+        used["vehicles_per_day"] = vpd
+        traffic_known = True
+    if traffic_known and occupancy is None and operator.get("occupancy") is not None:
+        occupancy = operator["occupancy"]
+        used["occupancy"] = occupancy
+    return crossing_traffic, occupancy, used
+
+
+def operator_provenance(event_id: str | None, used: dict[str, float]) -> dict[str, Any]:
+    """Response block naming every operator-reported value a scenario used."""
+    return {
+        "event_id": event_id,
+        "used": dict(used),
+        "note": "Values the request left unset were taken from the operator report on this incident, "
+                "the same figures the live cost clock uses. Request values always take precedence.",
+        "note_bg": "Стойностите, които заявката не задава, са взети от доклада на оператора за този "
+                   "инцидент – същите данни, които използва часовникът на разходите. Стойностите в "
+                   "заявката винаги имат предимство.",
+    }
+
+
+def operator_footprint(net, crossing_ids: list[str], event_id: str, hours: float | None,
+                       operator: dict[str, float]) -> HazardFootprint:
+    """Closure footprint for a live incident; the operator's expected_hours fills a missing duration."""
+    if hours is None and operator.get("expected_hours") is not None:
+        return flood.from_closures(net, crossing_ids, event_id=event_id, duration_hours=operator["expected_hours"],
+                                   duration_source="operator report (expected_hours)")
+    return flood.from_closures(net, crossing_ids, event_id=event_id, duration_hours=hours)
+
+
 def run_scenario(
     *,
     net=None,

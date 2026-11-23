@@ -662,35 +662,47 @@ def _map_crossing_traffic(base_net: network.Network, region: str, net: network.N
 
 def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: str, crossings: list[str] | None,
                                event_id: str | None, hours: float | None, buffer_m: float | None,
-                               incident_crossings: list[str] | None = None):
+                               incident_crossings: list[str] | None = None,
+                               incident_record: dict | None = None):
+    """Return (net, footprint, mapped_crossings, operator_inputs) for a scenario request.
+
+    operator_inputs holds the operator-reported traffic and expected duration of a live incident
+    (empty for crossing lists and replays); a pinned incident_record replaces the live lookup.
+    """
     net = base_net if region == "burgas_south" else network.load_region(region)
     if crossings is not None:
         eff_hours = hours if hours is not None else 24.0
         if crossings:
             mapped = network.region_crossings(base_net, region, net, crossings)
             fp = flood_adapter.from_closures(net, mapped, event_id=",".join(mapped), duration_hours=eff_hours)
-            return net, fp, mapped
+            return net, fp, mapped, {}
         fp = flood_adapter.from_closures(net, [], event_id="none", duration_hours=eff_hours)
-        return net, fp, []
+        return net, fp, [], {}
     if event_id:
         if event_id.upper().startswith("EMSR"):
             fp = agent_tools.load_replay_fire(net, event_id, buffer_m=buffer_m)
             if fp is None:
                 raise ValueError(f"Unknown replay event_id: {event_id}")
-            return net, fp, None
+            return net, fp, None, {}
         if incident_crossings is not None:
             # Pinned incident record from a review package: no live feed lookup.
             affected = list(incident_crossings)
+            inc = incident_record
         else:
-            fp_dict = agent_tools.get_footprint(event_id, engine=eng, net=net, hours=hours, buffer_m=buffer_m)
+            # One read of the live situation, so the crossings and operator params come from the same record.
+            inc = _live_incident(eng.snapshot, event_id)
+            source = SimpleNamespace(snapshot={"incidents": [inc]}, net=None) if inc is not None else eng
+            fp_dict = agent_tools.get_footprint(event_id, engine=source, net=net, hours=hours, buffer_m=buffer_m)
             affected = fp_dict.get("affected_crossings") or []
-        fp = flood_adapter.from_closures(net, affected, event_id=event_id, duration_hours=hours)
-        return net, fp, None
+        operator = agent_tools.operator_inputs(inc)
+        fp = agent_tools.operator_footprint(net, affected, event_id, hours, operator)
+        return net, fp, None, operator
     raise ValueError("Provide either 'crossings' or 'event_id'.")
 
 
 def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostScenario,
-                           use_cache: bool = True, incident_crossings: list[str] | None = None) -> dict:
+                           use_cache: bool = True, incident_crossings: list[str] | None = None,
+                           incident_record: dict | None = None) -> dict:
     is_replay = bool(body.event_id and body.event_id.upper().startswith("EMSR"))
     if incident_crossings is not None:
         use_cache = False
@@ -723,17 +735,23 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
     if cached is not None:
         return deepcopy(cached)
 
-    net, fp, _ = _resolve_net_and_footprint(
+    net, fp, _, operator = _resolve_net_and_footprint(
         base_net, eng, body.region, body.crossings, body.event_id, body.hours, body.buffer_m,
-        incident_crossings=incident_crossings,
+        incident_crossings=incident_crossings, incident_record=incident_record,
     )
     mapped_ct = _map_crossing_traffic(base_net, body.region, net, body.crossing_traffic)
+    mapped_ct, occupancy, operator_used = agent_tools.apply_operator_inputs(
+        net, fp, operator, hours=body.hours, journeys=body.journeys, crossing_traffic=mapped_ct,
+        occupancy=body.occupancy, traffic_mode=body.traffic_mode,
+    )
     res = agent_tools.run_scenario(
         net=net, footprint=fp, hours=body.hours, journeys=body.journeys, crossing_traffic=mapped_ct,
-        occupancy=body.occupancy, traffic_mode=body.traffic_mode,
+        occupancy=occupancy, traffic_mode=body.traffic_mode,
         seasonal_multiplier=body.seasonal_multiplier, value_of_time=body.value_of_time,
         draws=body.draws, seed=body.seed,
     )
+    if operator_used:
+        res["operator_inputs"] = agent_tools.operator_provenance(body.event_id, operator_used)
     res["map_overlay"] = _build_map_overlay(base_net, net, body.region, fp, res, body.crossings or None)
     if body.include_brief:
         res["brief"] = analyst.brief_from_scenario(res)
@@ -922,7 +940,9 @@ def _review_run(app_state, kind: str, req: dict, *, use_cache: bool,
         if source_snapshot.get("event_id") != body.event_id:
             raise ValueError("source_snapshot.event_id does not match the request event_id")
         crossings = review.snapshot_crossings(source_snapshot)
-        res = _compute_cost_scenario(app_state.net, app_state.engine, body, incident_crossings=crossings)
+        record = source_snapshot.get("incident")
+        res = _compute_cost_scenario(app_state.net, app_state.engine, body, incident_crossings=crossings,
+                                     incident_record=record if isinstance(record, dict) else None)
         return body.model_dump(), res, True, None, source_snapshot
 
     eng = app_state.engine
@@ -946,7 +966,7 @@ def _review_run(app_state, kind: str, req: dict, *, use_cache: bool,
     if not crossings:
         raise ValueError(f"Live incident '{body.event_id}' resolves to no closed crossing")
     pinned = review.live_incident_snapshot(body.event_id, inc, crossings, version)
-    res = _compute_cost_scenario(app_state.net, eng, body, incident_crossings=crossings)
+    res = _compute_cost_scenario(app_state.net, eng, body, incident_crossings=crossings, incident_record=inc)
     note = (
         f"Scenario follows live incident '{body.event_id}' (situation version {version}). The package "
         "pins that incident record in source_snapshot; the rerun uses it instead of the current feed."

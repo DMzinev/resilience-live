@@ -31,6 +31,27 @@ unserved_trips_per_day = Σ_{unserved} f_ij
 
 Нужни са данни за трафик от оператора; при липса резултатът е „нужни са данни за трафик“ (`null`), а не измислена стойност. Има резервни стойности по клас път, означени като допускания.
 
+**Operator report on a live incident.** A scenario for a live incident `event_id`
+(`/v1/costs/scenario`, `/v1/analyst/explain`, review packages) now reads the same
+operator report as the situation cost clock (`POST /v1/reports`, action `traffic`).
+Each value fills only what the request leaves unset; request values always win:
+
+| Operator value | Used as | Condition |
+|---|---|---|
+| `expected_hours` | closure duration, source `operator report (expected_hours)` | request `hours` is unset |
+| `vehicles_per_day` | `crossing_traffic` for the incident crossing | no `journeys` or `crossing_traffic`, `traffic_mode` = `user`, exactly one closed crossing |
+| `occupancy` | vehicle occupancy | request `occupancy` is unset and the traffic is known |
+
+The response lists every value applied in `operator_inputs.used`, with an
+English and Bulgarian note. Before this change the same incident could show a
+running cost on the situation view and "duration unknown, traffic needed" in
+the cost scenario. The inputs now agree, but the two numbers still differ by
+method: the clock multiplies by one detour time for the crossing, while C1 spreads
+the traffic over the OD matrix (a single worst-detour estimate of the same kind
+is kept in `proxy_person_hours`).
+Values are bounds-checked again when they come from a pinned review-package
+record (vehicles 0–200000, occupancy 1–5, hours 1–2160).
+
 ### Method sensitivity and fixed-demand baseline assignment (A1)
 
 `components.C1_detour_delay.method_range_person_hours` exposes the minimum and
@@ -297,7 +318,10 @@ that record, not that the record was correct. The snapshot holds the same
 incident record the situation view already shows: source names, signal ids,
 times and operator notes cut to 200 characters. Operator notes are free text,
 so check them for personal data before sending a package outside the
-organisation.
+organisation. The pinned record includes the operator's traffic and duration
+parameters, so a rerun uses the figures the package was built with even if the
+operator later changes them. When the totals use them, an `operator_inputs`
+checklist item asks the reviewer to confirm those values with the operator.
 
 ## Етикети
 

@@ -224,6 +224,22 @@ situation view already shows; operator notes are free text, so the docs ask
 for a personal-data check before a package leaves the organisation (EU data
 handling, §4). Signed packages remain open.
 
+### Later follow-up: operator report in live-incident scenarios (24 Nov 2026)
+
+The Bulgarian technical proposal's cost clock is `PH = V/24·k·Δt·h`, with V,
+k and h entered by the operator. The situation view used those figures, but a
+cost scenario or analyst briefing for the same live incident ignored them and
+reported "duration unknown, traffic needed". One incident therefore showed a
+running cost on one screen and no cost on another. Both now read the same
+operator report: `expected_hours` fills a missing duration, `vehicles_per_day`
+becomes the incident crossing's traffic and `occupancy` the vehicle
+occupancy, only where the request leaves them unset. Every value used is
+listed in `operator_inputs` with an English and Bulgarian note, pinned review
+packages carry the values they were built with, and a checklist item asks the
+reviewer to confirm them with the operator. The two figures still differ by
+method (one detour time versus the OD matrix); this aligns the inputs, it does
+not validate the operator's traffic estimate.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |
