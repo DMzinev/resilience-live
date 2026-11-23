@@ -67,6 +67,36 @@ def test_decision_criteria_insufficient_data_without_traffic():
     assert all(o["non_isolation_eur"] is None for o in dc["options"])
 
 
+def test_decision_criteria_do_not_require_an_isolation_price(client):
+    base = costs.compare_repair_options(mc_draws=0)
+    response = client.post("/v1/costs/compare", json={
+        "daily_isolation_eur_per_person": None,
+        "stock_depletion_threshold_days": 3.0,
+        "stock_depletion_multiplier": 2.0,
+        "mc_draws": 0,
+    })
+    assert response.status_code == 200
+    result = response.json()
+    dc = result["comparison"]["decision_criteria"]
+    assert result["comparison"]["status"] == "insufficient_data"
+    assert dc["status"] == "trade_off"
+    assert dc["options"] == base["comparison"]["decision_criteria"]["options"]
+    assert dc["trade_offs"][0]["break_even_isolation_eur_per_person_day"] == 5.47
+    assert dc["trade_offs"][0]["preferred_at_assumed_rate"] is None
+    for option in result["options"]:
+        sb = option["science_indirect_breakdown"]
+        assert sb["comprehensive_indirect_eur"] is None
+        assert sb["isolation_cost_eur_assumed"] is None
+        assert sb["non_isolation_eur"] == option["transport_only_eur"] + sb["emergency_logistics_eur"]
+
+
+def test_hospital_isolation_warning_preserves_unknown_inputs():
+    missing_duration = costs.compare_repair_options(repair_days_b=None, mc_draws=0)
+    assert [o["hospital_constraint_breached"] for o in missing_duration["options"]] == [None, None, None, True]
+    missing_population = costs.compare_repair_options(seasonal_multiplier=None, mc_draws=0)
+    assert all(o["hospital_constraint_breached"] is None for o in missing_population["options"])
+
+
 def test_detour_metrics_prioritizes_arterial_roads_before_truncation():
     net = network.load_region("burgas_south")
     # Pick 42 unclassified/minor edges at low indices PLUS primary/2-digit arterial edges at higher indices

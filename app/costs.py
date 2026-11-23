@@ -958,6 +958,8 @@ def _science_breakdown(
     ) else None
     surcharge = int(stock_depletion_surcharge_eur or 0) if (iso_eur is not None) else None
     setup_eur = _round_half_up(bypass_setup_eur)
+    non_iso_parts = (c1_eur, fuel_voc_eur, co2_eur, logistics_eur, setup_eur)
+    non_iso_eur = sum(non_iso_parts) if all(v is not None for v in non_iso_parts) else None
     var_parts = (c1_eur, fuel_voc_eur, co2_eur, iso_eur, logistics_eur, surcharge)
     parts = (*var_parts, setup_eur)
     comp_eur = sum(parts) if all(v is not None for v in parts) else None
@@ -983,6 +985,7 @@ def _science_breakdown(
         "emergency_logistics_eur": logistics_eur,
         "stock_depletion_surcharge_eur": surcharge,
         "bypass_setup_eur": setup_eur,
+        "non_isolation_eur": non_iso_eur,
         "comprehensive_indirect_eur": comp_eur,
         "uncertainty_range_eur": uncertainty_range,
     }
@@ -1136,9 +1139,6 @@ def _decision_criteria(
         if o["option"] not in eligible:
             continue
         sb = o["science_indirect_breakdown"]
-        comp = sb["comprehensive_indirect_eur"]
-        iso = sb["isolation_cost_eur_assumed"]
-        non_iso = int(comp - iso - (sb.get("stock_depletion_surcharge_eur") or 0)) if (comp is not None and iso is not None) else None
         cut = o["hospital_cut_days"]
         label_en, label_bg = _DECISION_LABELS.get(o["code"], (o["code"], o["code"]))
         rows.append({
@@ -1146,7 +1146,7 @@ def _decision_criteria(
             "code": o["code"],
             "label_en": label_en,
             "label_bg": label_bg,
-            "non_isolation_eur": non_iso,
+            "non_isolation_eur": sb["non_isolation_eur"],
             "isolated_days": cut,
             "isolated_person_days": _round_half_up(scaled_pop_b * cut) if (scaled_pop_b is not None and cut is not None) else None,
             "access_mode": "interim_4x4_bypass" if o["option"] == 3 else "permanent_repair",
@@ -1243,12 +1243,14 @@ def _decision_criteria(
         rate_bg = f"{rate:,.2f} €" if rate is not None else "неопределена стойност"
         parts_en.append(
             f"{to['label_en']} avoids {t['avoided_isolated_person_days']:,} isolated person-days for "
-            f"+{t['extra_non_isolation_eur']:,} EUR versus {frm['label_en']}; worthwhile only if a person-day of isolation is valued above {rate_en}."
+            f"+{t['extra_non_isolation_eur']:,} EUR versus {frm['label_en']}; monetary break-even isolation rate: {rate_en} per person-day."
         )
         parts_bg.append(
             f"{to['label_bg']} избягва {t['avoided_isolated_person_days']:,} човеко-дни изолация срещу "
-            f"+{t['extra_non_isolation_eur']:,} € спрямо {frm['label_bg']}; оправдано само ако човеко-ден изолация струва над {rate_bg}."
+            f"+{t['extra_non_isolation_eur']:,} € спрямо {frm['label_bg']}; паричен праг на равностойност: {rate_bg} на човеко-ден."
         )
+    parts_en.append("Access requirements remain a separate decision; this monetary threshold is not a safety recommendation.")
+    parts_bg.append("Изискванията за достъп остават отделно решение; паричният праг не е препоръка за безопасност.")
     if assumed_isolation_eur is not None:
         parts_en.append(f"Current assumption: {assumed_isolation_eur:,.2f} EUR per person-day.")
         parts_bg.append(f"Текущо допускане: {assumed_isolation_eur:,.2f} € на човеко-ден.")
@@ -1852,7 +1854,10 @@ def compare_repair_options(
         t_parts = (calc["c1_eur"], calc["sb"]["astar_fuel_voc_eur"], calc["sb"]["astar_co2_eur"], calc["sb"]["bypass_setup_eur"])
         opt["transport_only_eur"] = sum(t_parts) if all(v is not None for v in t_parts) else None
         opt["comprehensive_saved_vs_no_action_eur"] = _sub(o0["sb"]["comprehensive_indirect_eur"], comp)
-        opt["hospital_constraint_breached"] = bool(opt["hospital_cut_days"] and opt["hospital_cut_days"] > 0)
+        opt["hospital_constraint_breached"] = (
+            scaled_pop_b > 0 and opt["hospital_cut_days"] > 0
+            if scaled_pop_b is not None and opt["hospital_cut_days"] is not None else None
+        )
         opt["timeline"] = _daily_cumulative_timeline(a_d, c_d, b_d, s_e, comp)
 
     objective = "lowest_comprehensive_indirect_eur"

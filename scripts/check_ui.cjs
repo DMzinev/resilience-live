@@ -16,6 +16,11 @@ async function main() {
   }
   const comparison = await post("/v1/costs/compare", {});
   const unknownComparison = await post("/v1/costs/compare", { journeys_a: null });
+  const unpricedComparison = await post("/v1/costs/compare", { daily_isolation_eur_per_person: null, mc_draws: 0 });
+  const editedComparison = await post("/v1/costs/compare", {
+    repair_days_a: 4, repair_days_b: 7, bypass_days_b: 2, bypass_setup_eur: 45000,
+    stock_depletion_threshold_days: 3, stock_depletion_multiplier: 2, mc_draws: 0,
+  });
   const phasesResp = await fetch(base + "/v1/scenarios/s1/phases", { signal: AbortSignal.timeout(15000) });
   assert.equal(phasesResp.status, 200, "Failed to fetch /v1/scenarios/s1/phases");
   const s1Phases = await phasesResp.json();
@@ -70,6 +75,7 @@ async function main() {
     $: sel => (sel === "#sources" ? sourcesEl : null),
     document: { querySelectorAll: () => [popupEl] },
     postJson: async () => context.popupCost,
+    downloadTextFile: (_filename, _mimeType, text) => { context.downloadedCsv = text; },
     ACTIVE_REGION: "burgas_south", scenarioLayer: null,
     panelFeedShell: html => html,
     C: { ok: "#27b660", hospital: "#3872c8", reported: "#e5711c", confirmed: "#d43333", muted: "#8aa0b6", line: "#26364a" },
@@ -92,6 +98,7 @@ async function main() {
   vm.runInContext(
     section("function activeS1Preset()", "// Coordinates fallback") +
     section("function computeS1Economics()", "const map =") +
+    section("function downloadComparisonCsv()", "function downloadRepairPlanCsv()") +
     section("function staleBannerHtml(", "function slide4SpreadsheetHtml()") +
     section("function slide4SpreadsheetHtml()", "function focusSlide4Option(") +
     section("function s1HistoryHtml()", "function scenarioBarHtml()") +
@@ -182,6 +189,51 @@ async function main() {
     assert(!context.slide4SpreadsheetHtml().includes("<img src=x>"), `${language}: decision statement not escaped`);
     context.SCEN_STATE.compare = comparison;
 
+    context.SCEN_STATE.compare = unpricedComparison;
+    const unpricedSheet = context.slide4SpreadsheetHtml();
+    assert(unpricedSheet.includes('data-status="trade_off"'), `${language}: missing unpriced access comparison`);
+    for (const row of unpricedComparison.comparison.decision_criteria.options) {
+      assert(unpricedSheet.includes(context.fmtEur(row.non_isolation_eur)), `${language}: lost independent monetary estimate`);
+    }
+    context.SCEN_STATE.compare = editedComparison;
+    const csvLine = row => row.map(c => `"${String(c ?? "").replaceAll('"', '""')}"`).join(",");
+    for (const selected of [1, 2, 3]) {
+      context.SELECTED_OPT = selected;
+      context.downloadComparisonCsv();
+      const csv = context.downloadedCsv;
+      const option = editedComparison.options.find(o => o.option === selected);
+      assert(csv.startsWith("\uFEFF"), "CSV must preserve Bulgarian text");
+      assert(csv.includes('"Table 4: Separate Monetary and Access Criteria"'), `${language}: missing decision export`);
+      assert(csv.includes('"Stock Depletion Surcharge (EUR)","Bypass Setup Cost (EUR)","Any Hospital Isolation"'), `${language}: missing ledger terms`);
+      assert(csv.includes(csvLine(["Run manifest (JSON)", JSON.stringify(editedComparison.run)])), `${language}: missing exact run provenance`);
+      assert(csv.includes(csvLine(["Parameters (JSON)", JSON.stringify(editedComparison.parameters)])), `${language}: missing exact assumptions`);
+      for (const gap of editedComparison.data_gaps) assert(csv.includes(csvLine(["Data gap", gap])), `${language}: missing export caveat`);
+      for (const row of editedComparison.comparison.decision_criteria.options) {
+        assert(csv.includes(csvLine([row.code, row.non_isolation_eur, row.isolated_days, row.isolated_person_days, row.access_mode, row.pareto_efficient])), `${language}: changed decision row in export`);
+      }
+      const days = option.hospital_cut_days;
+      const schedule = selected === 3
+        ? `Isolated ${days} days; conditional 4x4 access from Day ${days}`
+        : `Isolated ${days} days; permanent road access from Day ${days}`;
+      for (const s of editedComparison.settlements) {
+        assert(csv.includes(csvLine([
+          language === "bg" ? s.name_bg : s.name, s.scaled_pop, s.base_min, schedule,
+          selected === 3 ? s.bypass_min : "Not applicable", s.daily_isolation_eur,
+        ])), `${language}: settlement export used fixed durations or zero bypass-period loss`);
+      }
+      const sheetWithStock = context.slide4SpreadsheetHtml();
+      if (option.science_indirect_breakdown.stock_depletion_surcharge_eur > 0) {
+        const label = language === "en" ? "Stock depletion" : "Изчерпване на запаси";
+        assert(sheetWithStock.includes(`${label} ${context.fmtEur(option.science_indirect_breakdown.stock_depletion_surcharge_eur)}`), `${language}: printed sum omits stock surcharge`);
+      }
+    }
+    context.SELECTED_OPT = 1;
+    context.SCEN_STATE.compare = unpricedComparison;
+    context.downloadComparisonCsv();
+    assert(context.downloadedCsv.includes('"Unknown"'), `${language}: unknown amounts lost in export`);
+    assert(context.downloadedCsv.includes('"No preference established"'), `${language}: unpriced trade-off exported as a recommendation`);
+    context.SCEN_STATE.compare = comparison;
+
     // E2: Unknown traffic shows explicit prompt, never 0 EUR
     const needsLabel = language === "en" ? "Needs traffic data" : "Нужни са данни за трафик";
     const unkCards = context.costCardsHtml(unknownTrafficCost, unknownTrafficCost.brief, false);
@@ -236,7 +288,7 @@ async function main() {
     assert(sourcesEl.innerHTML.includes('<span class="dot dot-off" aria-hidden="true"></span>not configured'), `${language}: not_configured source should map to dot-off`);
     assert(sourcesEl.innerHTML.includes('<span class="dot dot-ok" aria-hidden="true"></span>ok'), `${language}: ok source should map to dot-ok`);
 
-    console.log(`PASS ${language}: cost-card, comparison, unknown-traffic, stale/retry, S1-phases, E1-why & renderSources renderers`);
+    console.log(`PASS ${language}: cost-card, comparison, CSV export, unknown-traffic, stale/retry, S1-phases, E1-why & renderSources renderers`);
   }
 }
 

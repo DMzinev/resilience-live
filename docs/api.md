@@ -26,6 +26,16 @@
 | `GET /v1/galileo/cap/{crossing}` | макет на CAP 1.2 за сценарий „какво ако“ (`status=Test`, `certainty=Possible`) |
 | `GET /` | конзола; `GET /robots.txt` |
 
+`POST /v1/costs/compare` keeps the monetary and non-monetary criteria independent:
+`science_indirect_breakdown.non_isolation_eur` sums time, fuel/VOC, CO2, relief logistics and bypass
+setup without requiring an isolation price. Sending `daily_isolation_eur_per_person: null` therefore
+leaves `comparison.decision_criteria` usable when its own inputs are known, while the comprehensive
+objective remains `insufficient_data`. A trade-off's `preferred_at_assumed_rate` is null when no rate
+was provided. Legacy `hospital_constraint_breached` is an any-isolation warning, not a filter:
+true/false when population and duration are known, null otherwise.
+The S1 CSV includes these criteria, actual settlement schedules, full cost components, run manifest,
+parameters and limitations; unknown values are exported as `Unknown`, not zero.
+
 `POST /v1/costs/scenario` reports population coverage alongside its existing
 C2/C3/C5 values. C2's `life_critical_partial` marks missing populations in the
 base access estimate; `sensitivity_partial` marks missing populations that may

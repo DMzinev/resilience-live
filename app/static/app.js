@@ -299,6 +299,7 @@ function computeS1Economics() {
       c1Eur: o.c1_detour_eur,
       c3Ph: o.c3_isolation_person_hours,
       isoEur: sb.isolation_cost_eur_assumed ?? o.isolation_economic_eur,
+      stockEur: sb.stock_depletion_surcharge_eur ?? null,
       totEur: o.total_indirect_eur,
       extraVehKm: sb.astar_extra_vehicle_km,
       fuelVocEur: sb.astar_fuel_voc_eur,
@@ -312,7 +313,7 @@ function computeS1Economics() {
       winProb: o.win_probability ?? null,
       transportOnlyEur: o.transport_only_eur ?? null,
       compSavedVsNoAction: o.comprehensive_saved_vs_no_action_eur ?? null,
-      hospBreached: Boolean(o.hospital_constraint_breached),
+      hospBreached: o.hospital_constraint_breached ?? null,
       timeline: Array.isArray(o.timeline) ? o.timeline : [],
       verdict_bg: o.verdict_bg || o.verdict || "",
       verdict_en: o.verdict_en || o.verdict || "",
@@ -1047,6 +1048,10 @@ function downloadComparisonCsv() {
   const econ = computeS1Economics();
   if (!econ.ready) return;
   const comp = econ.comparison || {};
+  const dc = comp.decision_criteria;
+  const actual = SCEN_STATE.compare;
+  const activeOption = actual.options.find((o) => o.option === SELECTED_OPT);
+  const value = (v) => v == null ? "Unknown" : String(v);
   const bom = "\uFEFF";
   const rows = [
     [`Table 1: Conditional Opportunity-Cost Ledger (Case Study: ${econ.caseStudy?.name || "Tsarevo"}, Objective: ${comp.objective || "lowest_comprehensive_indirect_eur"}, Status: ${comp.status || ""})`],
@@ -1055,6 +1060,7 @@ function downloadComparisonCsv() {
       "A* Extra Vehicle-km", "C1 Time Cost (EUR)", "Fuel/VOC Cost (EUR)",
       "Excess CO2 (tonnes)", "CO2 Shadow Cost (EUR)", "Isolation C3 (people x hours)",
       "Assumed Isolation Cost (EUR)", "Emergency Relief Logistics (EUR)",
+      "Stock Depletion Surcharge (EUR)", "Bypass Setup Cost (EUR)", "Any Hospital Isolation",
       "Core C1+Isolation Loss (EUR)", "Comprehensive Indirect Loss (EUR)",
       "Opportunity Cost Summary",
     ],
@@ -1071,6 +1077,9 @@ function downloadComparisonCsv() {
       o.c3Ph == null ? "Unknown" : String(o.c3Ph),
       o.isoEur == null ? "Unknown" : String(o.isoEur),
       o.logisticsEur == null ? "Unknown" : String(o.logisticsEur),
+      value(o.stockEur),
+      value(o.bypassSetupEur),
+      value(o.hospBreached),
       o.totEur == null ? "Unknown" : String(o.totEur),
       o.compEur == null ? "Unknown" : String(o.compEur),
       tr(o.opp_bg, o.opp_en),
@@ -1104,14 +1113,45 @@ function downloadComparisonCsv() {
     ],
     [],
     [`Table 3: Settlement Economic & Hospital Impact Under Option ${SELECTED_OPT} (Total ${econ.params.scaledPopB ?? "Unknown"} residents)`],
-    ["Settlement", "Scaled Population", "Normal Hospital Time (min)", `Status Under Option ${SELECTED_OPT}`, "Hospital Time (min)", "Daily Assumed Isolation Loss (EUR/day)"],
+    ["Settlement", "Scaled Population", "Normal Hospital Time (min)", `Access Schedule Under Option ${SELECTED_OPT}`, "Interim Hospital Time (min; 4x4 only)", "Assumed Isolation Rate While Cut Off (EUR/day)"],
     ...econ.settlements.map((p) => {
-      const timeStr = SELECTED_OPT === 3 ? `${p.bypass} min (+${(p.bypass - p.base).toFixed(1)} min)` : "Cut off (standard roads)";
-      const stStr = SELECTED_OPT === 1 ? "Isolated 9 days" : SELECTED_OPT === 2 ? "Isolated 6 days" : "Hospital access restored Day 1";
-      const lossStr = SELECTED_OPT === 3 ? "0" : (p.dailyIsoEur == null ? "Unknown" : String(p.dailyIsoEur));
-      return [tr(p.bg, p.en), p.scaledPop == null ? "Unknown" : String(p.scaledPop), String(p.base), stStr, timeStr, lossStr];
+      const days = activeOption?.hospital_cut_days;
+      const stStr = days == null ? "Unknown access schedule"
+        : SELECTED_OPT === 3 ? `Isolated ${days} days; conditional 4x4 access from Day ${days}`
+        : `Isolated ${days} days; permanent road access from Day ${days}`;
+      const timeStr = SELECTED_OPT === 3 ? value(p.bypass) : "Not applicable";
+      return [tr(p.bg, p.en), value(p.scaledPop), value(p.base), stStr, timeStr, value(p.dailyIsoEur)];
     }),
   ];
+  if (dc) {
+    rows.push(
+      [],
+      ["Table 4: Separate Monetary and Access Criteria", dc.status],
+      ["Money basis", dc.money_basis],
+      ["Access basis", dc.access_basis],
+      ["Option Code", "Non-Isolation Cost (EUR)", "Isolated Days", "Isolated Person-Days", "Access Mode", "Pareto Efficient"],
+      ...(dc.options || []).map((o) => [
+        o.code, value(o.non_isolation_eur), value(o.isolated_days), value(o.isolated_person_days),
+        o.access_mode, value(o.pareto_efficient),
+      ]),
+      ["From Option", "To Option", "Extra Non-Isolation Cost (EUR)", "Avoided Isolated Person-Days", "Break-Even Base Isolation Rate (EUR/person-day)", "Preferred at Assumed Rate"],
+      ...(dc.trade_offs || []).map((t) => [
+        t.from_code, t.to_code, value(t.extra_non_isolation_eur), value(t.avoided_isolated_person_days),
+        value(t.break_even_isolation_eur_per_person_day), t.preferred_at_assumed_rate ?? "No preference established",
+      ]),
+      ["Decision statement", tr(dc.statement_bg, dc.statement_en)],
+      ...(dc.caveats || []).map((c) => ["Access caveat", c]),
+    );
+  }
+  rows.push(
+    [],
+    ["Table 5: Assumptions and Provenance"],
+    ["Run manifest (JSON)", JSON.stringify(actual.run)],
+    ["Parameters (JSON)", JSON.stringify(actual.parameters)],
+    ["Case study (JSON)", JSON.stringify(actual.case_study)],
+    ["Methodology", actual.methodology_note],
+    ...econ.dataGaps.map((gap) => ["Data gap", gap]),
+  );
   const csv = bom + rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
   downloadTextFile("resilience-watch-options-s1.csv", "text/csv;charset=utf-8;", csv);
 }
@@ -1357,7 +1397,7 @@ function slide4SpreadsheetHtml() {
         </div>
         <div class="flex-actions">
           <button type="button" class="ghost" data-action="copyLink" title="${tr("Копирай споделяем линк към сценария", "Copy shareable scenario link")}">${tr("Копирай линк", "Copy link")}</button>
-          <button type="button" class="ghost" data-action="csv" title="${tr("Изтегли всички 3 таблици в CSV", "Export all 3 tables to CSV")}">CSV</button>
+          <button type="button" class="ghost" data-action="csv" title="${tr("Изтегли сравнението, критериите и допусканията в CSV", "Export comparison, decision criteria and assumptions to CSV")}">CSV</button>
           <button type="button" class="ghost" data-action="print" title="${tr("Печат или PDF отчет", "Print or save PDF brief")}">${tr("Печат", "Print")}</button>
         </div>
       </div>
@@ -1412,6 +1452,7 @@ function slide4SpreadsheetHtml() {
             `${tr("Гориво", "Fuel")} ${fmtEur(activeOpt.fuelVocEur)} + ` +
             `CO₂ ${fmtEur(activeOpt.co2Eur)} + ` +
             `${tr("Логистика", "Logistics")} ${fmtEur(activeOpt.logisticsEur)}` +
+            (activeOpt.stockEur > 0 ? ` + ${tr("Изчерпване на запаси", "Stock depletion")} ${fmtEur(activeOpt.stockEur)}` : "") +
             (activeOpt.bypassSetupEur > 0 ? ` + ${tr("Обход", "Bypass")} ${fmtEur(activeOpt.bypassSetupEur)}` : "") +
             ` = <b>${fmtEur(activeOpt.compEur)}</b>.`}
       </div>

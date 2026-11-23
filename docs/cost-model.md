@@ -132,8 +132,7 @@ for compatibility and must not be interpreted as confirmed displacement.
 - **Граница между `isolation_cost_eur_assumed` и `emergency_logistics_eur` (8 EUR / човек / ден):** замисълът е `isolation_cost_eur_assumed` да обхваща локалните загуби на благосъстояние и прекъснатия достъп за изолираните жители, а `emergency_logistics_eur` — разходите на гражданската защита за извънредни доставки до отрязаните селища. Тъй като и двете ставки са некалибрирани плоски допускания на човек на ден, **точната емпирична граница между тях не е установена** — при сумирането им в `comprehensive_indirect_eur` има риск от частично припокриване (double counting), поради което оценките са условни спрямо зададените допускания.
 - **`comparison.decision_criteria` — two separate criteria, no monetised access.** Ranking on
   `comprehensive_indirect_eur` depends on the assumed isolation rate. This block therefore ranks each
-  eligible option on (1) `non_isolation_eur` = comprehensive cost minus `isolation_cost_eur_assumed`
-  and its stock-depletion surcharge (C1 time, fuel/VOC, CO₂, relief logistics, bypass setup), and
+  eligible option on (1) `non_isolation_eur` = C1 time + fuel/VOC + CO₂ + relief logistics + bypass setup, and
   (2) `isolated_person_days` = scaled cut-off population × isolated days, which is never converted to
   euros. `pareto_codes` lists options not dominated on both; `trade_offs` gives, for each step along
   that frontier, the extra euros, avoided person-days and
@@ -142,8 +141,24 @@ for compatibility and must not be interpreted as confirmed displacement.
   5.47 EUR with a 3-day ×2 stock-depletion uplift, reported as a base rate). Relief logistics stays on
   the money side as an assumed spending rate. Option 3's access is an interim 4×4 track and is
   flagged with `access_mode = "interim_4x4_bypass"`; it assumes passability and suitable vehicles.
-  `status` is `dominant_option`, `trade_off` or `insufficient_data` (any missing money or population
-  input — never a zero).
+  `status` is `dominant_option`, `trade_off` or `insufficient_data` (a missing input to either
+  criterion — never a zero). The separate amount is calculated directly from its components, so an
+  unknown `daily_isolation_eur_per_person` leaves this comparison available while the comprehensive
+  total remains unknown. The same subtotal is in `science_indirect_breakdown.non_isolation_eur`.
+  A break-even rate is a monetary comparison, **not** a safety recommendation or a requirement to
+  value emergency access in euros.
+- **`hospital_constraint_breached`** is a legacy any-isolation warning, not a restoration deadline
+  or an option-eligibility filter. It is true for a positive modelled population isolated for any
+  positive duration, false when both inputs are known and either is zero, and null when population or
+  duration is unknown. All default Tsarevo options therefore warn; their differing isolated days and
+  person-days describe the trade-off. Temporary 4×4 access remains conditional on passability and
+  suitable vehicles, not proof of normal ambulance access.
+
+The S1 CSV retains the separate criteria, trade-offs, access caveats, run manifest, effective
+parameters and data gaps. Settlement schedules use the selected option's actual repair durations,
+including the isolation period **before** a temporary bypass opens. Its settlement EUR/day column is
+the assumed rate while cut off, not a claim that isolation continues after reopening. Both the CSV
+ledger and on-screen/printable sum include stock-depletion and bypass-setup costs when present.
 
 ## Монте Карло
 

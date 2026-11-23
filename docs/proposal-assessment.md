@@ -48,10 +48,20 @@ The comparison now also returns `comparison.decision_criteria`, which ranks
 options on non-isolation euros and isolated person-days separately, lists the
 Pareto-efficient options and states the break-even isolation value for each
 trade-off (Tsarevo default: bypass costs +190,383 EUR versus A first and avoids
-19,880 isolated person-days; worthwhile above 9.58 EUR/person-day). This
+19,880 isolated person-days; monetary break-even at 9.58 EUR/person-day). This
 implements the supplied documents' request to keep emergency access as a
 non-monetary criterion. The monetised `comprehensive_indirect_eur` objective is
 unchanged for compatibility; neither value is a validated welfare estimate.
+
+Follow-through preserved that separation when the isolation price is unknown:
+the non-isolation subtotal is computed from its own components rather than
+subtracting from an unavailable comprehensive total. Unknown duration/population
+now produces an unknown any-isolation warning, not false reassurance. The warning
+intentionally remains true for every default option with isolation; no arbitrary
+restoration deadline was invented. The existing CSV now retains decision criteria,
+assumptions, provenance and actual selected repair durations instead of fixed
+9/6/1-day settlement labels. Monetary break-even language does not override
+emergency-access requirements.
 
 ## 0. Baseline and lineage
 
