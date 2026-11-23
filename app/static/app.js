@@ -314,6 +314,8 @@ function computeS1Economics() {
   const cd = api.cost_of_delay;
   const astar = api.astar_routing;
   const hDays = pr.horizon_days || 9;
+  const jointRows = api.comparison?.joint_stress_test?.regret_by_option;
+  const jointStress = Array.isArray(jointRows) && jointRows.length ? jointRows : null;
   const options = api.options.map((o) => {
     const sb = o.science_indirect_breakdown || {};
     const opp = o.opportunity_cost || {};
@@ -350,7 +352,8 @@ function computeS1Economics() {
       compEur: sb.comprehensive_indirect_eur,
       uncertaintyRange: sb.uncertainty_range_eur || null,
       mc: o.monte_carlo || null,
-      winProb: o.win_probability ?? null,
+      winProb: jointStress ? (jointStress.find((r) => r.code === o.code)?.lowest_share ?? null) : (o.win_probability ?? null),
+      winProbJoint: Boolean(jointStress),
       transportOnlyEur: o.transport_only_eur ?? null,
       compSavedVsNoAction: o.comprehensive_saved_vs_no_action_eur ?? null,
       hospBreached: o.hospital_constraint_breached ?? null,
@@ -1228,6 +1231,24 @@ function downloadComparisonCsv() {
       ...(st.switching_method_en ? [["Switching value method", tr(st.switching_method_bg, st.switching_method_en)]] : []),
     );
   }
+  const js = comp.joint_stress_test;
+  if (js && Array.isArray(js.regret_by_option) && js.regret_by_option.length) {
+    rows.push(
+      [],
+      ["Table 4c: Joint Stress Test (all assumptions drawn together inside team bands, full re-run)", js.status],
+      ["Base lower-cost option", js.base_winner_code ?? ""],
+      ["Draws evaluated", js.evaluated, "Seed", js.seed],
+      ["Lowest P90-regret option", js.robust_code ?? ""],
+      ["Option", "Lowest Share", "Mean Regret (EUR)", "P50 Regret (EUR)", "P90 Regret (EUR)", "Max Regret (EUR)"],
+      ...js.regret_by_option.map((r) => [
+        r.code, r.lowest_share, value(r.mean_regret_eur), value(r.p50_regret_eur), value(r.p90_regret_eur), value(r.max_regret_eur),
+      ]),
+      ["Driver", "Spearman Rho", "Favours Base When"],
+      ...(js.drivers || []).map((d) => [d.parameter, d.spearman_rho, d.favours_base_when]),
+      ["Joint stress statement", tr(js.statement_bg, js.statement_en)],
+      ["Joint stress method", tr(js.method_bg, js.method_en)],
+    );
+  }
   rows.push(
     [],
     ["Table 5: Assumptions and Provenance"],
@@ -1475,6 +1496,47 @@ function rankingStressHtml(comp) {
     </div>`;
 }
 
+function jointStressHtml(comp) {
+  const js = comp && comp.joint_stress_test;
+  if (!js || !Array.isArray(js.regret_by_option) || !js.regret_by_option.length) return "";
+  const optLabel = (code) => {
+    const row = (comp.decision_criteria?.options || []).find((o) => o.code === code);
+    return row ? tr(row.label_bg, row.label_en) : code;
+  };
+  const pct = (s) => `${Math.round(Number(s) * 100)}%`;
+  const rho = (d) => `${d.spearman_rho > 0 ? "+" : ""}${Number(d.spearman_rho).toFixed(2)}`;
+  const rows = js.regret_by_option.map((r) => `
+      <tr data-code="${esc(r.code)}"${r.code === js.robust_code ? ' class="robust"' : ""}>
+        <td>${esc(optLabel(r.code))}${r.code === js.base_winner_code ? ` <span class="muted">(${tr("водещ при базовите стойности", "central-value leader")})</span>` : ""}</td>
+        <td>${pct(r.lowest_share)}</td>
+        <td>${fmtEur(r.mean_regret_eur)}</td>
+        <td${r.code === js.robust_code ? ' class="txt-ok"' : ""}>${fmtEur(r.p90_regret_eur)}</td>
+        <td>${fmtEur(r.max_regret_eur)}</td>
+      </tr>`).join("");
+  const drivers = (js.drivers || []).filter((d) => Math.abs(d.spearman_rho) >= 0.1).slice(0, 4)
+    .map((d) => `${esc(tr(d.label_bg, d.label_en))} (ρ ${rho(d)})`).join(", ");
+  const head = js.status === "holds_in_all_draws"
+    ? tr(`водещият вариант е най-нисък във всички ${js.evaluated} тегления`, `leader is lowest in all ${js.evaluated} draws`)
+    : tr(`водещият вариант е най-нисък в ${pct(js.held_share)} от ${js.evaluated} тегления`, `leader is lowest in ${pct(js.held_share)} of ${js.evaluated} draws`);
+  return `
+    <div class="econ-box joint-stress" data-status="${esc(js.status || "")}">
+      <b>${tr("Съвместен стрес тест (всички допускания заедно)", "Joint stress test (all assumptions together)")}: ${head}</b>
+      <table class="dc-table">
+        <thead><tr>
+          <th>${tr("Вариант", "Option")}</th>
+          <th>${tr("Най-нисък в", "Lowest in")}</th>
+          <th>${tr("Средно съжаление", "Mean regret")}</th>
+          <th>${tr("Съжаление P90", "P90 regret")}</th>
+          <th>${tr("Макс. съжаление", "Max regret")}</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      ${drivers ? `<p class="econ-note">${tr("Най-голямо влияние върху разликата (рангова корелация на Спирман):", "Most influential on the margin (Spearman rank correlation):")} ${drivers}</p>` : ""}
+      <p class="econ-note">${esc(tr(js.statement_bg || "", js.statement_en || ""))}</p>
+      <p class="econ-note muted">${esc(tr(js.method_bg || "", js.method_en || ""))}</p>
+    </div>`;
+}
+
 function delayCurveSvg(econ) {
   const curves = econ.options.filter((o) => o.timeline && o.timeline.length >= 2);
   if (!curves.length) return "";
@@ -1599,7 +1661,7 @@ function slide4SpreadsheetHtml() {
               <small>${tr("Моделиран пълен разход", "Total modelled cost")}</small>
               <b>${o.compEur == null ? missingCostLabel : fmtEur(o.compEur)}</b>
               ${o.mc
-                ? `<div class="sub-range">MC P10–90: ${fmtShortEur(o.mc.p10_eur)} – ${fmtShortEur(o.mc.p90_eur)}${o.winProb != null ? ` · <b>${Math.round(o.winProb * 100)}%</b> ${tr("най-нисък", "lowest")}` : ""}</div>`
+                ? `<div class="sub-range">MC P10–90: ${fmtShortEur(o.mc.p10_eur)} – ${fmtShortEur(o.mc.p90_eur)}${o.winProb != null ? ` · <b>${Math.round(o.winProb * 100)}%</b> ${o.winProbJoint ? tr("най-нисък в съвместния тест", "lowest in joint test") : tr("най-нисък", "lowest")}` : ""}</div>`
                 : (o.uncertaintyRange ? `<div class="sub-range">${tr("Диапазон:", "Range:")} ${fmtShortEur(o.uncertaintyRange.low)} – ${fmtShortEur(o.uncertaintyRange.high)}</div>` : "")}
               <small>${tr("Обходи C1:", "Detour C1:")} ${o.c1Ph == null ? (trafficUnknown ? tr("нужен трафик", "needs traffic") : tr("неизв.", "Unknown")) : `${fmt(o.c1Ph)} ${tr("ч.ч.", "p-h")}`}</small>
               <span class="why-hint">${tr("Защо това число?", "Why this number?")}</span>
@@ -1628,6 +1690,7 @@ function slide4SpreadsheetHtml() {
       )}</p>
       ${decisionCriteriaHtml(comp)}
       ${rankingStressHtml(comp)}
+      ${jointStressHtml(comp)}
       ${delayCurveSvg(econ)}
       <div class="econ-box">
         <b>${tr("Резултат за избрания ред:", "Summary for selected option:")} ${optTitle}</b>
@@ -2071,7 +2134,7 @@ function whyCardHtml(metricKey, cost, econ) {
       `AADT ${p.journeys ?? "unknown"} veh/d (user/case study), occ ${p.occ}, VOT ${p.vot} EUR/h (EC/EIB-BG), isolation ${p.isoEurDayRate} EUR/d (assumed placeholder), VOC ${p.vocEurKm} EUR/km, CO₂ ${p.co2GPerKm} g/km @ ${p.carbonEurTonne} EUR/t, logistics ${p.logEurPersonDay} EUR/d, season ×${p.season} (resilience-live API + user)`,
     );
     const rangeBase = o.mc
-      ? `MC P10–P90: ${fmtEur(o.mc.p10_eur)} – ${fmtEur(o.mc.p90_eur)}${o.winProb != null ? ` (${Math.round(o.winProb * 100)}% ${tr("най-нисък", "lowest")})` : ""}`
+      ? `MC P10–P90: ${fmtEur(o.mc.p10_eur)} – ${fmtEur(o.mc.p90_eur)}${o.winProb != null ? ` (${Math.round(o.winProb * 100)}% ${o.winProbJoint ? tr("най-нисък в съвместния тест", "lowest in joint test") : tr("най-нисък", "lowest")})` : ""}`
       : (o.uncertaintyRange ? `P10–P90: ${fmtEur(o.uncertaintyRange.low)} – ${fmtEur(o.uncertaintyRange.high)}` : "—");
     const trOnly = o.transportOnlyEur == null ? "—" : fmtEur(o.transportOnlyEur);
     const range = `${rangeBase} · ${tr("Само транспорт (0 € изол.):", "Transport-only (0 EUR iso):")} ${trOnly} · ${tr(

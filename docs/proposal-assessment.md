@@ -188,6 +188,25 @@ margin exactly. With isolation at 10 EUR the critical switch is Road A traffic
 parameters because it filtered on `"ties"` while the engine emits `"tie"`;
 this is fixed. The 10 EUR case is a sensitivity input, not an estimate.
 
+### Later follow-up: joint stress test and regret (24 Nov 2026)
+
+One-at-a-time tests miss combinations. The existing comparison Monte Carlo
+looked like a joint test, but it rescales stored results with shared factors:
+one factor multiplies both value of time and the isolation rate, and one scales
+every repair duration. Their ratio, which drives the 9.58 EUR switch, therefore
+never varies, and at isolation 10 EUR it reports a near 50/50 split. A new joint
+stress test draws every stressed assumption independently inside its band and
+re-runs the full comparison for each draw (up to 200 draws, seed 42, about
+0.15 s). At 10 EUR the bypass is cheapest in 64 % of draws, not about 50 %, and
+choosing it has the lower 90th-percentile regret (51,110 against 93,841 EUR for
+A first). Regret (cost above the best option in the same draw) is the decision
+measure: it asks how much a choice could cost if the assumptions are wrong,
+which a share of wins does not. Where the central-value leader and the
+lowest-regret option differ, the statement, UI, CSV Table 4c and reviewer
+checklist say so and quote both figures. Shares still describe the team bands,
+not probabilities, and draws are independent; correlated assumptions remain
+open.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

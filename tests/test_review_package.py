@@ -78,6 +78,17 @@ def test_compare_checklist_names_parameters_that_reverse_the_ranking(client):
     assert checklist["critical_switching_value"] == crit and crit["parameter"] == "journeys_a"
     assert f"above {crit['value']}" in items["switching_value"]["check_en"]
     assert f"над {crit['value']}" in items["switching_value"]["check_bg"]
+    assert "joint_stress" not in items and checklist["joint_stress"] is None  # mc_draws=0 skips the joint test
+
+
+def test_compare_checklist_flags_lower_regret_alternative(client):
+    pkg = _package(client, "compare", {"daily_isolation_eur_per_person": 9.0, "journeys_a": 2500, "mc_draws": 60})
+    checklist = pkg["review_checklist"]
+    item = {i["id"]: i for i in checklist["items"]}["joint_stress"]
+    assert checklist["joint_stress"]["robust_code"] == "bypass_b_then_a" and not checklist["joint_stress"]["robust_matches_base"]
+    assert "(bypass_b_then_a) has a lower 90th-percentile regret" in item["check_en"]
+    assert "по-ниско съжаление" in item["check_bg"] and item["evidence"] == "$.comparison.joint_stress_test"
+    assert pkg["decision"]["lowest_p90_regret_code"] == "bypass_b_then_a"
 
 def test_scenario_checklist_is_tamper_checked_and_signoff_is_reported(client):
     pkg = _package(client, "scenario", {"crossings": ["X045", "X027"], "hours": 48, "journeys": 2500,

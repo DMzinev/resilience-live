@@ -199,6 +199,40 @@ def test_switching_values_locate_where_the_ranking_changes():
     assert near["critical_switch"]["parameter"] == "journeys_a" and near["critical_switch"]["side"] == "high"
 
 
+def test_joint_stress_test_redraws_all_assumptions_and_reports_regret():
+    base = costs.compare_repair_options(mc_draws=60)["comparison"]
+    js = base["joint_stress_test"]
+    assert js["method"] == "joint_band_draws_full_rerun" and js["seed"] == 42 and js["evaluated"] == 60
+    assert js["status"] == "holds_in_all_draws" and js["held_share"] == 1.0 and js["min_margin_eur"] > 0
+    assert js["robust_code"] == js["base_winner_code"] == base["lower_cost_code"] and js["robust_matches_base"]
+    leader = next(r for r in js["regret_by_option"] if r["code"] == js["base_winner_code"])
+    assert leader["max_regret_eur"] == 0 and leader["lowest_share"] == 1.0
+    assert js == costs.compare_repair_options(mc_draws=60)["comparison"]["joint_stress_test"]  # seeded, reproducible
+
+    # The legacy comparison Monte Carlo scales value of time and isolation by one shared factor, so it cannot vary
+    # their ratio; full joint re-runs can, and here they disagree with the legacy share.
+    near = costs.compare_repair_options(daily_isolation_eur_per_person=10.0, mc_draws=200)
+    jn = near["comparison"]["joint_stress_test"]
+    assert jn["status"] == "changes_in_some_draws" and set(jn["winner_shares"]) == {"bypass_b_then_a", "first_a"}
+    regret = {r["code"]: r for r in jn["regret_by_option"]}
+    assert jn["robust_code"] == "bypass_b_then_a"
+    assert regret["bypass_b_then_a"]["p90_regret_eur"] < regret["first_a"]["p90_regret_eur"]
+    legacy = {o["code"]: o["win_probability"] for o in near["options"]}
+    assert abs(legacy["bypass_b_then_a"] - regret["bypass_b_then_a"]["lowest_share"]) > 0.05
+    assert {d["parameter"] for d in jn["drivers"][:2]} & {"journeys_a", "daily_isolation_eur_per_person"}
+    assert "90th-percentile regret" in jn["statement_en"] and "съжаление" in jn["statement_bg"]
+
+    split = costs.compare_repair_options(daily_isolation_eur_per_person=9.0, journeys_a=2500, mc_draws=60)["comparison"]
+    js2 = split["joint_stress_test"]
+    assert split["lower_cost_code"] == "first_a" and js2["robust_code"] == "bypass_b_then_a"
+    assert not js2["robust_matches_base"] and "lower 90th-percentile regret (" in js2["statement_en"]
+    assert "than the central-value leader" in js2["statement_en"]
+
+    assert costs.compare_repair_options(mc_draws=0)["comparison"]["joint_stress_test"]["status"] == "not_applicable"
+    assert costs._spearman([1, 2, 3, 4], [10, 20, 30, 40]) == 1.0
+    assert costs._spearman([1, 2, 3], [5, 5, 5]) is None
+
+
 def test_hospital_isolation_warning_preserves_unknown_inputs():
     missing_duration = costs.compare_repair_options(repair_days_b=None, mc_draws=0)
     assert [o["hospital_constraint_breached"] for o in missing_duration["options"]] == [None, None, None, True]

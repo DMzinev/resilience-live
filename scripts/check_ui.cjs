@@ -18,6 +18,7 @@ async function main() {
   const unknownComparison = await post("/v1/costs/compare", { journeys_a: null });
   const unpricedComparison = await post("/v1/costs/compare", { daily_isolation_eur_per_person: null, mc_draws: 0 });
   const reversingComparison = await post("/v1/costs/compare", { daily_isolation_eur_per_person: 10, mc_draws: 0 });
+  const splitComparison = await post("/v1/costs/compare", { daily_isolation_eur_per_person: 9, journeys_a: 2500, mc_draws: 60 });
   const dynComparison = await post("/v1/costs/compare", { region: "burgas_south", crossing_a: "X027", crossing_b: "X045", mc_draws: 0 });
   const editedComparison = await post("/v1/costs/compare", {
     repair_days_a: 4, repair_days_b: 7, bypass_days_b: 2, bypass_setup_eur: 45000,
@@ -291,6 +292,22 @@ async function main() {
     assert(reversingSheet.includes('data-status="reverses"') && reversingSheet.includes(`→ ${context.esc(language === "en" ? "A first" : "Първо А")}`) && firstReversal.winner_code === "first_a", `${language}: missing ranking reversal`);
     const revCrit = reversingComparison.comparison.ranking_stress_test.critical_switch;
     assert(revCrit && revCrit.within_band && reversingSheet.includes(`<span class="txt-confirmed">≥ ${Number(revCrit.value).toLocaleString(context.locale(), { maximumFractionDigits: 2 })}`), `${language}: in-band switching value not highlighted`);
+    const joint = comparison.comparison.joint_stress_test;
+    assert(joint && joint.status === "holds_in_all_draws" && sheet.includes('class="econ-box joint-stress" data-status="holds_in_all_draws"'), `${language}: missing joint stress block`);
+    assert(sheet.includes(language === "en" ? "Joint stress test (all assumptions together)" : "Съвместен стрес тест (всички допускания заедно)"), `${language}: missing joint stress heading`);
+    assert(sheet.includes(context.esc(language === "en" ? joint.statement_en : joint.statement_bg)), `${language}: missing joint stress statement`);
+    assert(sheet.includes(`<b>100%</b> ${language === "en" ? "lowest in joint test" : "най-нисък в съвместния тест"}`), `${language}: cards do not use the joint share`);
+    if (language === "bg") assert(!sheet.includes("Joint stress") && !sheet.includes("lowest in joint") && !sheet.includes("P90 regret"), "bg: English joint stress text leaked");
+    context.SCEN_STATE.compare = splitComparison;
+    const splitJoint = splitComparison.comparison.joint_stress_test;
+    const splitSheet = context.slide4SpreadsheetHtml();
+    assert(splitJoint.robust_code === "bypass_b_then_a" && !splitJoint.robust_matches_base && splitComparison.comparison.lower_cost_code === "first_a", "split comparison lacks a lower-regret alternative");
+    assert(splitSheet.includes('<tr data-code="bypass_b_then_a" class="robust">') && splitSheet.includes('data-status="changes_in_some_draws"'), `${language}: lower-regret option not highlighted`);
+    assert(splitSheet.includes(context.esc(language === "en" ? splitJoint.statement_en : splitJoint.statement_bg)), `${language}: missing split joint statement`);
+    context.SELECTED_OPT = 1;
+    context.downloadComparisonCsv();
+    assert(context.downloadedCsv.includes('"Table 4c: Joint Stress Test (all assumptions drawn together inside team bands, full re-run)","changes_in_some_draws"'), `${language}: missing joint stress export`);
+    assert(context.downloadedCsv.includes('"Lowest P90-regret option","bypass_b_then_a"') && context.downloadedCsv.includes('"Option","Lowest Share","Mean Regret (EUR)"'), `${language}: missing joint regret export`);
     context.SCEN_STATE.compare = comparison;
 
     context.SCEN_STATE.compare = unpricedComparison;

@@ -1383,7 +1383,7 @@ def _ranking_stress_test(
 
     Inputs move one at a time to the low/high edge of the same team bands the Monte Carlo samples, clamped to
     validated input ranges, while every other input stays at its base value. Joint variation is covered by
-    win_probabilities; this test names reversing conditions and is not a probability.
+    _joint_stress_test; this test names reversing conditions and is not a probability.
     """
     result: dict[str, Any] = {
         "method": "one_at_a_time_band_endpoints",
@@ -1608,6 +1608,250 @@ def _ranking_stress_test(
         result["statement_bg"] += (
             " Нито едно допускане самостоятелно не променя класирането в тестваните точки на валидния си входен диапазон."
         )
+    return result
+
+
+_JOINT_STRESS_MAX_DRAWS = 200
+
+
+def _spearman(xs: list[float], ys: list[float]) -> float | None:
+    """Spearman rank correlation with average ranks for ties; None when either series is constant."""
+    n = len(xs)
+    if n < 3:
+        return None
+
+    def _ranks(v: list[float]) -> list[float]:
+        order = sorted(range(n), key=lambda i: v[i])
+        r = [0.0] * n
+        i = 0
+        while i < n:
+            j = i
+            while j + 1 < n and v[order[j + 1]] == v[order[i]]:
+                j += 1
+            for k in range(i, j + 1):
+                r[order[k]] = (i + j) / 2 + 1
+            i = j + 1
+        return r
+
+    rx, ry = _ranks(xs), _ranks(ys)
+    mx, my = sum(rx) / n, sum(ry) / n
+    sxx = sum((a - mx) ** 2 for a in rx)
+    syy = sum((b - my) ** 2 for b in ry)
+    if sxx <= 0 or syy <= 0:
+        return None
+    return sum((a - mx) * (b - my) for a, b in zip(rx, ry)) / math.sqrt(sxx * syy)
+
+
+def _joint_stress_test(
+    base_args: dict[str, Any],
+    base_code: str | None,
+    base_status: str,
+    bypass_available: bool,
+    corridor: dict[str, Any] | None,
+    draws: int,
+) -> dict[str, Any]:
+    """Re-run the full comparison with every stressed assumption drawn together inside its team band.
+
+    Unlike win_probabilities, which rescales stored cost components with shared factors (value of time and the
+    isolation rate move together, and both repair durations scale together), each draw here re-runs the engine with
+    independent triangular draws, so trade-offs between those inputs can change the ranking. The draws describe the
+    team bands; they are not calibrated probabilities. Regret is each option's comprehensive EUR minus the lowest
+    option's in the same draw: the extra cost of having chosen that option if those inputs turn out to be true.
+    """
+    result: dict[str, Any] = {
+        "method": "joint_band_draws_full_rerun",
+        "method_en": (
+            "All stressed assumptions are drawn together, independently and triangularly inside their team bands "
+            "(mode at the base value, clamped to valid input ranges), and the full comparison is re-run for each draw. "
+            "Regret is an option's cost minus the lowest cost in the same draw. Shares describe the uncalibrated team "
+            "bands, not probabilities, and the draws assume the inputs are independent."
+        ),
+        "method_bg": (
+            "Всички изследвани допускания се изтеглят едновременно, независимо и по триъгълно разпределение в рамките "
+            "на диапазоните на екипа (с връх в базовата стойност и в границите на валидните входни стойности), като "
+            "цялото сравнение се изчислява наново за всяко теглене. Съжалението е разходът на даден вариант минус "
+            "най-ниският разход в същото теглене. Дяловете описват некалибрираните диапазони на екипа, а не "
+            "вероятности, и тегленията приемат, че входните данни са независими."
+        ),
+        "base_winner_code": base_code,
+        "status": "not_applicable",
+        "draws": 0,
+        "evaluated": 0,
+        "seed": assumptions.MONTE_CARLO_SEED,
+        "parameters": [],
+        "held_share": None,
+        "tie_share": None,
+        "winner_shares": {},
+        "regret_by_option": [],
+        "robust_code": None,
+        "robust_matches_base": None,
+        "drivers": [],
+        "min_margin_eur": None,
+        "statement_en": "Joint stress test not run: it needs a single lower-cost option and Monte Carlo draws.",
+        "statement_bg": "Съвместният стрес тест не е изпълнен: нужни са единствен вариант с по-нисък разход и тегления Монте Карло.",
+    }
+    n_draws = min(int(draws or 0), _JOINT_STRESS_MAX_DRAWS)
+    if base_status != "conditional_comparison" or base_code is None or n_draws <= 0:
+        return result
+
+    params: list[dict[str, Any]] = []
+    for name, band, label_en, label_bg, unit_en, unit_bg in _STRESS_PARAMS:
+        base_val = base_args.get(name)
+        if base_val is None:
+            continue
+        if name in ("bypass_days_b", "bypass_setup_eur") and not bypass_available:
+            continue
+        if name == "bypass_setup_eur" and base_val <= 0:
+            continue
+        spec = assumptions.INPUT_BOUNDS[name]
+        lo, hi = float(spec["min"]), float(spec["max"])
+        if spec.get("exclusive_min"):
+            lo += 0.01
+        params.append({
+            "parameter": name, "label_en": label_en, "label_bg": label_bg, "unit_en": unit_en, "unit_bg": unit_bg,
+            "base_value": base_val, "factor_band": list(band), "lo": lo, "hi": hi,
+        })
+    if not params:
+        return result
+
+    rng = random.Random(assumptions.MONTE_CARLO_SEED)
+    drawn: dict[str, list[float]] = {p["parameter"]: [] for p in params}
+    advantage: list[float] = []
+    costs_by_code: dict[str, list[float]] = {}
+    winners: dict[str, int] = {}
+    held = tied = evaluated = 0
+    for _ in range(n_draws):
+        kw = dict(base_args)
+        for p in params:
+            factor = rng.triangular(p["factor_band"][0], p["factor_band"][1], 1.0)
+            kw[p["parameter"]] = round(min(p["hi"], max(p["lo"], float(p["base_value"]) * factor)), 4)
+        if kw.get("bypass_days_b") is not None and kw.get("repair_days_b") is not None:
+            kw["bypass_days_b"] = min(kw["bypass_days_b"], kw["repair_days_b"])
+        try:
+            res = compare_repair_options(**kw, mc_draws=0, _stress=False, _corridor=corridor)
+        except ValueError:
+            continue
+        comp = res["comparison"]
+        if comp["status"] not in ("conditional_comparison", "tie"):
+            continue
+        vals: dict[str, float] = {}
+        for o in res.get("options") or []:
+            if o.get("option") in (1, 2, 3) and o.get("available"):
+                v = (o.get("science_indirect_breakdown") or {}).get("comprehensive_indirect_eur")
+                if v is not None:
+                    vals[o["code"]] = float(v)
+        if base_code not in vals or len(vals) < 2:
+            continue
+        evaluated += 1
+        best = min(vals.values())
+        for code, v in vals.items():
+            costs_by_code.setdefault(code, []).append(v - best)
+        advantage.append(min(v for c, v in vals.items() if c != base_code) - vals[base_code])
+        for p in params:
+            drawn[p["parameter"]].append(kw[p["parameter"]])
+        if comp["status"] == "tie":
+            tied += 1
+        else:
+            winners[comp["lower_cost_code"]] = winners.get(comp["lower_cost_code"], 0) + 1
+            if comp["lower_cost_code"] == base_code:
+                held += 1
+    result["draws"] = n_draws
+    result["evaluated"] = evaluated
+    result["parameters"] = [{k: p[k] for k in ("parameter", "label_en", "label_bg", "factor_band")} for p in params]
+    if evaluated == 0:
+        result["statement_en"] = "Joint stress test not run: no draw produced a valid comparison."
+        result["statement_bg"] = "Съвместният стрес тест не е изпълнен: нито едно теглене не даде валидно сравнение."
+        return result
+
+    regret_rows = []
+    for code, regrets in costs_by_code.items():
+        if len(regrets) != evaluated:
+            continue
+        regret_rows.append({
+            "code": code,
+            "lowest_share": round(winners.get(code, 0) / evaluated, 3),
+            "mean_regret_eur": _round_half_up(sum(regrets) / evaluated),
+            "p50_regret_eur": _round_half_up(percentile(regrets, 50)),
+            "p90_regret_eur": _round_half_up(percentile(regrets, 90)),
+            "max_regret_eur": _round_half_up(max(regrets)),
+        })
+    regret_rows.sort(key=lambda r: (r["p90_regret_eur"], r["mean_regret_eur"], r["code"]))
+    drivers = []
+    for p in params:
+        rho = _spearman(drawn[p["parameter"]], advantage)
+        if rho is not None:
+            drivers.append({
+                "parameter": p["parameter"], "label_en": p["label_en"], "label_bg": p["label_bg"],
+                "spearman_rho": round(rho, 2), "favours_base_when": "higher" if rho > 0 else "lower",
+            })
+    drivers.sort(key=lambda d: (-abs(d["spearman_rho"]), d["parameter"]))
+    held_share = round(held / evaluated, 3)
+    robust = regret_rows[0]["code"] if regret_rows else None
+    result.update({
+        "held_share": held_share,
+        "tie_share": round(tied / evaluated, 3),
+        "winner_shares": {c: round(n / evaluated, 3) for c, n in sorted(winners.items())},
+        "regret_by_option": regret_rows,
+        "robust_code": robust,
+        "robust_matches_base": robust == base_code if robust is not None else None,
+        "drivers": drivers,
+        "status": "holds_in_all_draws" if held == evaluated else "changes_in_most_draws" if held_share < 0.5 else "changes_in_some_draws",
+    })
+
+    w_en, w_bg = _DECISION_LABELS.get(base_code, (base_code, base_code))
+    pct = lambda s: f"{s * 100:.0f}%"  # noqa: E731
+    k = len(params)
+    en = (
+        f"Joint stress test ({evaluated} draws, all {k} assumptions varied together inside their team bands): "
+        f"{w_en} is lowest in {pct(held_share)} of draws"
+    )
+    bg = (
+        f"Съвместен стрес тест ({evaluated} тегления, всички {k} допускания се променят едновременно в диапазоните "
+        f"на екипа): „{w_bg}“ е с най-нисък разход в {pct(held_share)} от тегленията"
+    )
+    others = [(c, s) for c, s in result["winner_shares"].items() if c != base_code and s > 0]
+    if others:
+        en += "; otherwise " + ", ".join(f"{_DECISION_LABELS.get(c, (c, c))[0]} {pct(s)}" for c, s in others)
+        bg += "; в останалите — " + ", ".join(f"„{_DECISION_LABELS.get(c, (c, c))[1]}“ {pct(s)}" for c, s in others)
+    if tied:
+        en += f"; tied in {pct(result['tie_share'])}"
+        bg += f"; равенство в {pct(result['tie_share'])}"
+    base_row = next((r for r in regret_rows if r["code"] == base_code), None)
+    min_margin = _round_half_up(min(advantage))
+    result["min_margin_eur"] = min_margin
+    en += "."
+    bg += "."
+    if held == evaluated:
+        en += f" Its smallest margin over the next option in any draw is {min_margin:,} EUR."
+        bg += f" Най-малката му разлика спрямо следващия вариант в което и да е теглене е {min_margin:,} €."
+    elif base_row is not None:
+        en += (
+            f" Choosing {w_en} costs at most {base_row['p90_regret_eur']:,} EUR more than the best option in 90% of draws "
+            f"(mean {base_row['mean_regret_eur']:,} EUR)."
+        )
+        bg += (
+            f" Изборът на „{w_bg}“ струва най-много {base_row['p90_regret_eur']:,} € повече от най-добрия вариант в 90% "
+            f"от тегленията (средно {base_row['mean_regret_eur']:,} €)."
+        )
+    if robust is not None and robust != base_code:
+        r_en, r_bg = _DECISION_LABELS.get(robust, (robust, robust))
+        r_p90 = regret_rows[0]["p90_regret_eur"]
+        en += f" {r_en} has a lower 90th-percentile regret ({r_p90:,} EUR) than the central-value leader."
+        bg += (
+            f" „{r_bg}“ има по-ниско съжаление при 90-ия процентил ({r_p90:,} €) от водещия вариант при "
+            "базовите стойности."
+        )
+    elif robust is not None and held < evaluated:
+        en += f" {w_en} also has the lowest 90th-percentile regret."
+        bg += f" „{w_bg}“ има и най-ниското съжаление при 90-ия процентил."
+    top = [d for d in drivers if abs(d["spearman_rho"]) >= 0.1][:2]
+    if top and held < evaluated:
+        en += " Most influential on the margin: " + ", ".join(f"{d['label_en']} (ρ {d['spearman_rho']:+.2f})" for d in top) + "."
+        bg += " Най-голямо влияние върху разликата: " + ", ".join(f"{d['label_bg']} (ρ {d['spearman_rho']:+.2f})" for d in top) + "."
+    en += " Shares describe the team bands, not calibrated probabilities."
+    bg += " Дяловете описват диапазоните на екипа, а не калибрирани вероятности."
+    result["statement_en"] = en
+    result["statement_bg"] = bg
     return result
 
 
@@ -2340,18 +2584,21 @@ def compare_repair_options(
         stock_depletion_threshold_days, stock_depletion_multiplier, tie_tolerance_eur,
     )
 
+    stress_args = {
+        "journeys_a": journeys_a, "occupancy": occupancy, "seasonal_multiplier": seasonal_multiplier,
+        "value_of_time_eur": value_of_time_eur, "daily_isolation_eur_per_person": daily_isolation_eur_per_person,
+        "repair_days_a": repair_days_a, "repair_days_b": repair_days_b, "bypass_days_b": bypass_days_b,
+        "voc_eur_per_km": voc_eur_per_km, "co2_g_per_km": co2_g_per_km, "carbon_eur_per_tonne": carbon_eur_per_tonne,
+        "emergency_logistics_eur_per_person_day": emergency_logistics_eur_per_person_day,
+        "region": region, "crossing_a": crossing_a, "crossing_b": crossing_b,
+        "stock_depletion_threshold_days": stock_depletion_threshold_days,
+        "stock_depletion_multiplier": stock_depletion_multiplier, "bypass_setup_eur": bypass_setup_eur,
+    }
     ranking_stress_test = _ranking_stress_test(
-        {
-            "journeys_a": journeys_a, "occupancy": occupancy, "seasonal_multiplier": seasonal_multiplier,
-            "value_of_time_eur": value_of_time_eur, "daily_isolation_eur_per_person": daily_isolation_eur_per_person,
-            "repair_days_a": repair_days_a, "repair_days_b": repair_days_b, "bypass_days_b": bypass_days_b,
-            "voc_eur_per_km": voc_eur_per_km, "co2_g_per_km": co2_g_per_km, "carbon_eur_per_tonne": carbon_eur_per_tonne,
-            "emergency_logistics_eur_per_person_day": emergency_logistics_eur_per_person_day,
-            "region": region, "crossing_a": crossing_a, "crossing_b": crossing_b,
-            "stock_depletion_threshold_days": stock_depletion_threshold_days,
-            "stock_depletion_multiplier": stock_depletion_multiplier, "bypass_setup_eur": bypass_setup_eur,
-        },
-        lower_code, comp_status, bypass_available, corridor, tie_tolerance_eur,
+        stress_args, lower_code, comp_status, bypass_available, corridor, tie_tolerance_eur,
+    ) if _stress else None
+    joint_stress_test = _joint_stress_test(
+        stress_args, lower_code, comp_status, bypass_available, corridor, mc_draws,
     ) if _stress else None
 
     settlements = [
@@ -2494,6 +2741,7 @@ def compare_repair_options(
             "switching_vs_winner": switching_vs_winner,
             "decision_criteria": decision_criteria,
             "ranking_stress_test": ranking_stress_test,
+            "joint_stress_test": joint_stress_test,
             "bypass_max_affordable_eur": bypass_max_affordable_eur,
             "win_probabilities": win_probabilities,
             "mc_draws": mc_draws if win_probabilities else 0,

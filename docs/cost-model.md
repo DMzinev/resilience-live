@@ -162,6 +162,26 @@ for compatibility and must not be interpreted as confirmed displacement.
   since setup cost is additive. Only tested points are searched, so a ranking that flips and
   flips back between them can be missed. Switching values describe the model, not probabilities;
   they say how wrong one assumption must be before the advice changes.
+- **`comparison.joint_stress_test` — all assumptions moved together, with regret.** The one-at-a-time
+  test cannot show combinations. This test draws every stressed assumption at once, each from an
+  independent triangular distribution over its team band (mode at the base value, clamped to the
+  input bounds, bypass days capped at Road B repair days), and re-runs the full comparison for each
+  draw: `min(mc_draws, 200)` draws, seed 42, so results are reproducible and `mc_draws=0` gives
+  `not_applicable`. It reports the share of draws in which each option is cheapest (`held_share`
+  for the central-value leader, `winner_shares`), each option's **regret** (its cost minus the
+  cheapest option's cost in the same draw: mean, P50, P90, max), the option with the lowest P90
+  regret (`robust_code`, a minimax-regret style choice) and Spearman rank correlations between each
+  assumption and the leader's margin (`drivers`). `min_margin_eur` is the leader's smallest margin
+  over any draw; negative means it lost that draw. UI cards prefer this share ("lowest in joint
+  test") and CSV Table 4c exports it. The legacy per-option `win_probability` is kept for API
+  compatibility but rescales stored components with **shared** factors (one factor for value of time
+  and isolation, one for all repair days), so it cannot vary their ratio. At isolation 10 EUR it
+  gives about 50/50, while full joint re-runs give 64 % bypass / 36 % A first; the bypass also has
+  the lower P90 regret (51,110 vs 93,841 EUR). At isolation 9 EUR with Road A traffic 2,500 the
+  central-value leader is A first (52 % of draws), but the bypass has a slightly lower P90 regret
+  (69,184 vs 71,552 EUR); the statement quotes both figures so the reader can judge whether the
+  difference matters. Independence between assumptions is itself an assumption, and shares
+  describe the team bands, not calibrated probabilities.
 - **`hospital_constraint_breached`** is a legacy any-isolation warning, not a restoration deadline
   or an option-eligibility filter. It is true for a positive modelled population isolated for any
   positive duration, false when both inputs are known and either is zero, and null when population or
@@ -220,7 +240,11 @@ uploaded flood polygons or live incidents. The file holds:
   protected by `checklist_sha256`. It names the unverified and user-supplied
   assumptions and the data gaps. For compare runs it also lists the parameters
   that tie or reverse the ranking inside their stress band, the smallest
-  switching value (`critical_switching_value`), and the decision caveats. For
+  switching value (`critical_switching_value`), the joint stress summary
+  (`joint_stress`: status, draws, seed, leader share, lowest-P90-regret option;
+  flagged when that option differs from the leader), and the decision caveats.
+  The `decision` summary adds `joint_stress_status` and
+  `lowest_p90_regret_code`. For
   scenarios it adds the traffic source and the Monte Carlo draws and seed.
 - `reviewer_signoff`: blank fields (reviewer, organisation, date, outcome
   `accepted`, `accepted_with_caveats` or `rejected`, notes) for the reviewer to

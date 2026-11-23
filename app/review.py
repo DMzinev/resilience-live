@@ -131,10 +131,13 @@ def decision_summary(kind: str, response: dict[str, Any]) -> dict[str, Any]:
     if kind == "compare":
         comp = response.get("comparison") or {}
         stress = comp.get("ranking_stress_test") or {}
+        joint = comp.get("joint_stress_test") or {}
         return {
             "lower_cost_code": comp.get("lower_cost_code"),
             "status": comp.get("status"),
             "ranking_stress_status": stress.get("status"),
+            "joint_stress_status": joint.get("status"),
+            "lowest_p90_regret_code": joint.get("robust_code"),
             "comprehensive_indirect_eur": {
                 o.get("code"): (o.get("science_indirect_breakdown") or {}).get("comprehensive_indirect_eur")
                 for o in response.get("options") or []
@@ -280,6 +283,34 @@ def review_checklist(kind: str, response: dict[str, Any]) -> dict[str, Any]:
                 "местните данни държат тази входна стойност от страната на базата спрямо този праг.",
                 "$.comparison.ranking_stress_test.critical_switch",
             ))
+        joint = comp.get("joint_stress_test") if isinstance(comp.get("joint_stress_test"), dict) else {}
+        joint_summary = None
+        if joint.get("regret_by_option"):
+            joint_summary = {
+                k: joint.get(k) for k in ("status", "evaluated", "seed", "held_share", "robust_code", "robust_matches_base")
+            }
+            share = joint.get("held_share")
+            share_txt = f"{share * 100:.0f}%" if isinstance(share, (int, float)) else "?"
+            robust_note_en = (
+                "" if joint.get("robust_matches_base") else
+                f" Another option ({joint.get('robust_code')}) has a lower 90th-percentile regret; justify the choice."
+            )
+            robust_note_bg = (
+                "" if joint.get("robust_matches_base") else
+                f" Друг вариант ({joint.get('robust_code')}) има по-ниско съжаление при 90-ия процентил; обосновете избора."
+            )
+            items.append(_check(
+                "joint_stress",
+                f"Joint stress test '{joint.get('status')}': the lower-cost option stays lowest in {share_txt} of "
+                f"{joint.get('evaluated')} draws (seed {joint.get('seed')}). Check that the team bands and the "
+                f"independence assumption fit local conditions, and report regret, not only the central ranking."
+                + robust_note_en,
+                f"Съвместен стрес тест '{joint.get('status')}': вариантът с по-нисък разход остава най-нисък в "
+                f"{share_txt} от {joint.get('evaluated')} тегления (начално число {joint.get('seed')}). Проверете дали "
+                "диапазоните на екипа и допускането за независимост отговарят на местните условия и докладвайте "
+                "съжалението, а не само централното класиране." + robust_note_bg,
+                "$.comparison.joint_stress_test",
+            ))
         criteria = comp.get("decision_criteria") or {}
         caveats = [c for c in criteria.get("caveats") or [] if isinstance(c, str)]
         if caveats:
@@ -292,6 +323,7 @@ def review_checklist(kind: str, response: dict[str, Any]) -> dict[str, Any]:
         checklist.update(
             decision_sensitive_parameters=sensitive,
             critical_switching_value=crit,
+            joint_stress=joint_summary,
             caveats=caveats,
             caveats_bg=[c for c in criteria.get("caveats_bg") or [] if isinstance(c, str)],
         )

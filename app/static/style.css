@@ -362,6 +362,7 @@ input[type="file"] { max-width:100%; min-width:0; }
 .tier-tag { font-size:10.5px; font-weight:700; margin-right:4px; color:var(--paper); }
 .txt-suspected { color:var(--suspected); }
 .txt-ok { color:var(--ok); }
+.joint-stress tr.robust td:first-child { font-weight:600; }
 .txt-warn { color:var(--cell-warn); }
 .bar-fill.fill-ok { background:var(--ok); }
 .bar-fill.fill-confirmed { background:var(--confirmed); }

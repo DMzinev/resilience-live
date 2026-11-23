@@ -145,7 +145,12 @@ defensible.
 Delivered: a one-at-a-time ranking stress test at the team band edges, plus
 switching values for each assumption over its full valid input range, with the
 smallest one named as the critical switch (see `docs/cost-model.md`,
-`ranking_stress_test`). Still open: joint (multi-assumption) stress tests.
+`ranking_stress_test`), and a joint stress test that draws all assumptions
+together inside their bands, re-runs the full comparison per draw, and reports
+each option's share of draws, regret and the lowest-P90-regret option
+(`joint_stress_test`). Still open: correlated draws between assumptions (for
+example, season raising traffic and population together) and calibrated bands
+from local data.
 
 ### E. Reproducibility and analyst review
 
