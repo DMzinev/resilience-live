@@ -77,6 +77,24 @@ interim track is evaluated there, so Option 3 is now marked unavailable with
 null values and an empty timeline. Options 1–2, rankings and criteria are
 unchanged, and the Tsarevo fixture bypass is unaffected.
 
+### Later follow-up: bilingual comparison evidence (24 Nov 2026)
+
+The comparison now supplies aligned Bulgarian data-gap and bypass-access caveat
+lists alongside the canonical English fields. The Bulgarian UI uses these lists
+and Bulgarian digit grouping; numerical results and the CSV's canonical English
+data gaps remain unchanged. Non-lowest verdicts no longer put the selected
+option's isolation days next to the lowest-cost comparator, where they could be
+misread as that comparator's duration. S1 history also translates its explicit
+unknown geometry, timing and vehicle-restriction labels without changing sources.
+
+This supports the baseline's evidence and explanation principles, not a new
+economic method or additional historical evidence. Release verification caught
+an outdated renderer assertion requiring English "unknown" in the Bulgarian
+history. It now checks each translated field and retains source-link checks;
+comparison checks execute the application's actual list-localization helper.
+The scenario model-details drawer still contains English briefing and data-gap
+text; this batch does not claim complete Bulgarian localization.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

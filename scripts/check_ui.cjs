@@ -83,10 +83,6 @@ async function main() {
     fmt: n => n == null ? "–" : Math.round(n).toLocaleString(context.LANG === "bg" ? "bg-BG" : "en-GB"),
     esc: s => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"),
     tr: (bg, en) => context.LANG === "bg" ? bg : en,
-    trList: (bg, en) => {
-      const base = Array.isArray(en) ? en : [];
-      return context.LANG === "bg" && Array.isArray(bg) && bg.length === base.length ? bg : base;
-    },
     local: iso => (iso ? new Date(iso).toISOString().slice(0, 16) : "–"),
     ago: iso => (iso ? "5m ago" : "never"),
   };
@@ -100,6 +96,7 @@ async function main() {
   };
   vm.createContext(context);
   vm.runInContext(
+    section("const trList =", "let NET =") +
     section("function activeS1Preset()", "// Coordinates fallback") +
     section("function computeS1Economics()", "const map =") +
     section("function downloadComparisonCsv()", "function downloadRepairPlanCsv()") +
@@ -280,7 +277,16 @@ async function main() {
     // F1: Sourced S1 history phases card in BG/EN with explicit statuses, unknown fields, and zero EUR loss figures
     const hist = context.s1HistoryHtml();
     assert(hist.includes("assumed") && hist.includes("established") && hist.includes("announced"), `${language}: missing S1 phase status pills`);
-    assert(hist.includes("unknown") && hist.includes("bta.bg") && hist.includes("bnt.bg"), `${language}: missing S1 phase sources or unknown fields`);
+    assert(hist.includes("bta.bg") && hist.includes("bnt.bg"), `${language}: missing S1 phase sources`);
+    const unknownFields = [
+      ["geometry: unknown", "геометрия: неизвестна"],
+      ["exact hours: unknown", "точни часове: неизвестни"],
+      ["vehicle restrictions: unknown", "ограничения за МПС: неизвестни"],
+    ];
+    for (const [en, bg] of unknownFields) {
+      assert(hist.includes(language === "en" ? en : bg), `${language}: missing S1 phase field: ${en}`);
+      if (language === "bg") assert(!hist.includes(en), `bg: English S1 phase field leaked: ${en}`);
+    }
     assert(!hist.includes("€"), `${language}: S1 history card must not display € historical loss`);
 
     // E1: Minimal "Why this number" breakdown (formula, quantities, rates & owner, method range, data gaps) for c1, c3 & opt1
