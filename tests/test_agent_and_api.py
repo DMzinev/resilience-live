@@ -185,6 +185,7 @@ def test_map_route_respects_closed_facilities_and_local_access():
     assert overlay["interim_route"]["to"] == "Local clinic"
     assert overlay["interim_route"]["minutes"] == 0
     assert overlay["interim_route"]["passability"] == "open_in_selected_bound"
+    assert overlay["interim_route"]["label_bg"] == "Моделиран достъп от Ахтопол до Local clinic (0.0 мин)"
     assert overlay["interim_route_note"] is None
 
 

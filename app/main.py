@@ -589,6 +589,7 @@ def _build_map_overlay(base_net: network.Network, net: network.Network, region: 
                 "minutes": mins,
                 "passability": "open_in_selected_bound",
                 "label": f"Modelled access from Ahtopol to {target_name} ({mins} min)",
+                "label_bg": f"Моделиран достъп от Ахтопол до {target_name} ({mins} мин)",
                 "coords": coords,
             }
         elif fp.closed_facilities or flood_extent.extract_polygon_rings(fp.geometry or {}):
@@ -609,6 +610,7 @@ def _build_map_overlay(base_net: network.Network, net: network.Network, region: 
                         "minutes": m4,
                         "passability": "4x4_tracks_only",
                         "label": f"Interim 4x4 forestry track bypass from Ahtopol to {t4} ({m4} min; impassable to standard buses/sedans)",
+                        "label_bg": f"Временен обход по горски път 4x4 от Ахтопол до {t4} ({m4} мин; непроходим за автобуси и леки автомобили)",
                         "coords": coords4,
                     }
             except ValueError:

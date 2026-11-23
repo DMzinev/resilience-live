@@ -52,6 +52,21 @@ const trList = (bg, en) => {
   const base = Array.isArray(en) ? en : [];
   return LANG === "bg" && Array.isArray(bg) && bg.length === base.length ? bg : base;
 };
+// Display-only Bulgarian labels for stable API codes (tiers, statuses, owners, units); unknown values pass through.
+const BG_TERMS = {
+  "Life-critical": "Жизненоважни", Essential: "Основни", "Community / economic": "Общностни / икономически",
+  Modelled: "Моделирано", "Partial (modelled)": "Частично (моделирано)", Assumed: "Допускане", Unknown: "Неизвестно",
+  team: "екип", source: "източник", user: "потребител",
+  crossing_traffic: "трафик по мост", journeys: "въведен трафик", road_class_default: "типов трафик по клас път", unknown: "неизвестен",
+  ok: "наред", degraded: "частично", stale: "остарели", error: "грешка", pending: "изчакване", not_configured: "не е конфигуриран",
+  "Road agency (DATEX II)": "Пътна агенция (DATEX II)", "Flood extent (GFM / CEMS)": "Обхват на наводнение (GFM / CEMS)",
+  "OSM population tags": "OSM данни за население",
+  minutes: "минути", dimensionless: "безразмерно", metres: "метра", people: "души", multiplier: "множител",
+  "people/vehicle": "души/автомобил", "vehicles/day": "автомобила/ден", "1/min": "1/мин", draws: "извадки", integer: "цяло число",
+  "multiplier range": "диапазон на множителя", "EUR/person-hour": "€/човекочас", "EUR/person/day": "€/човек/ден",
+  "EUR/vehicle-km": "€/авт.-км", "gCO2/vehicle-km": "gCO2/авт.-км", "EUR/tCO2": "€/tCO2",
+};
+const trTerm = (s) => (LANG === "bg" && typeof s === "string" && Object.prototype.hasOwnProperty.call(BG_TERMS, s) ? BG_TERMS[s] : s);
 
 let NET = null, SNAP = null, SNAP_STALE = false, SNAP_ERROR = null, SNAP_FETCHED_AT = null;
 let S1_PHASES = null, S1_PHASES_ERROR = null;
@@ -923,7 +938,7 @@ function paintScenarioOverlay() {
       weight: SELECTED_OPT === 3 ? 5 : 4,
       dashArray: is4x4 ? "8 5" : null,
       opacity: 0.95,
-    }).bindTooltip(esc(ov.interim_route.label)).addTo(scenarioLayer);
+    }).bindTooltip(esc(tr(ov.interim_route.label_bg || ov.interim_route.label, ov.interim_route.label))).addTo(scenarioLayer);
     bounds.push(rline.getBounds());
   }
 
@@ -1962,7 +1977,8 @@ function whyCardHtml(metricKey, cost, econ) {
   const durH = a.duration_hours ?? "—";
   const season = a.seasonal_multiplier ?? 1;
   const draws = a.monte_carlo_draws ?? "—";
-  const owners = [...new Set((a.report || []).map((r) => r.owner).filter(Boolean))].join(", ") || "resilience-live API";
+  const owners = [...new Set((a.report || []).map((r) => r.owner).filter(Boolean))].map(trTerm).join(", ") || "resilience-live API";
+  const hU = tr("ч", "h");
 
   if (metricKey === "c1") {
     const od = c1.od;
@@ -1981,17 +1997,17 @@ function whyCardHtml(metricKey, cost, econ) {
       tr("C1 — Загуба от обходи (ч.ч.)", "C1 — Detour delay (p-h)"),
       tr("∑ (пренасочени пътувания/д × доп. време × период/24 × заетост); прекъснатите пътувания не се вливат в C1.", "Sum(rerouted trips/day × extra travel time × hours/24 × occupancy); missed trips remain separate from C1."),
       qty,
-      `${tr("Трафик", "Traffic")}: ${c1.traffic_input_source || c1.traffic_source || "unknown"} · ${tr("заетост", "occ")} ${c1.occupancy ?? 1.5} · ${durH} h · ${owners}`,
+      `${tr("Трафик", "Traffic")}: ${trTerm(c1.traffic_input_source || c1.traffic_source || "unknown")} · ${tr("заетост", "occ")} ${c1.occupancy ?? 1.5} · ${durH} ${hU} · ${owners}`,
       rng,
     );
   }
   if (metricKey === "c2") {
-    const tierStr = Object.values(c2.tiers || {}).map((t) => `${t.label}: ${fmt(t.people_losing_access)}`).join(", ") || "—";
+    const tierStr = Object.values(c2.tiers || {}).map((t) => `${trTerm(t.label)}: ${fmt(t.people_losing_access)}`).join(", ") || "—";
     const weightedLabel = c2.label === "Partial (modelled)" ? tr("тегловно (частично)", "weighted (partial)") : tr("тегловно", "weighted");
     return buildCard(
       tr("C2 — Достъп до болница (>30 мин)", "C2 — Access loss (>30 min)"),
       tr("Брой жители в селища над прага за достъп по отворения OSM граф × сезонен множител.", "Sum of residents whose fastest open OSM route crosses access thresholds × seasonal multiplier."),
-      `T1 (>30m): ${fmt(c2.life_critical_people)} · ${weightedLabel} ${fmt(c2.weighted_people)} (${tierStr})`,
+      `T1 (>30 ${tr("мин", "min")}): ${fmt(c2.life_critical_people)} · ${weightedLabel} ${fmt(c2.weighted_people)} (${tierStr})`,
       `${tr("Сезон", "Season")} ×${season} · OSM + ${owners}`,
       `P10–P90: ${fmt(c2.p10)}–${fmt(c2.p90)} (P50 ${fmt(c2.p50)}, ${draws} MC)${c2.sensitivity_partial ? tr(" · частичен обхват", " · partial coverage") : ""}`,
     );
@@ -2002,9 +2018,9 @@ function whyCardHtml(metricKey, cost, econ) {
     return buildCard(
       tr("C3 — Експозиция на изолация", "C3 — Isolation exposure"),
       tr("Изолирани жители × сезонен множител × часове прекъсване (календарна експозиция вкл. нощи; отделно от C1).", "Disconnected residents × seasonal multiplier × closure hours (wall-clock exposure incl. nights; separate from C1)."),
-      `${fmt(c3.people_isolated)} × ${durH} h = ${fmt(c3.person_hours)} ${tr("души × часове", "people × hours")} (${places}${unkS})`,
-      `${tr("Сезон", "Season")} ×${season} · ${durH} h · OSM + ${owners}`,
-      `${tr("База", "Base")} (${durH} h): ${fmt(c3.person_hours)} · P50 ${fmt(c3.p50)}, P10–P90 ${fmt(c3.p10)}–${fmt(c3.p90)} (${draws} MC)`,
+      `${fmt(c3.people_isolated)} × ${durH} ${hU} = ${fmt(c3.person_hours)} ${tr("души × часове", "people × hours")} (${places}${unkS})`,
+      `${tr("Сезон", "Season")} ×${season} · ${durH} ${hU} · OSM + ${owners}`,
+      `${tr("База", "Base")} (${durH} ${hU}): ${fmt(c3.person_hours)} · P50 ${fmt(c3.p50)}, P10–P90 ${fmt(c3.p10)}–${fmt(c3.p90)} (${draws} MC)`,
     );
   }
   if (metricKey === "c4") {
@@ -2012,8 +2028,8 @@ function whyCardHtml(metricKey, cost, econ) {
     return buildCard(
       tr("C4 — Затворени обекти", "C4 — Service outage"),
       tr("Затворени обществени/здравни обекти в обхвата × часове прекъсване.", "Closed public/health facilities in footprint × closure hours."),
-      `${fmt(c4.facilities_closed)} × ${durH} h = ${fmt(c4.service_hours)} ${tr("обекточаса", "service-h")} (${facs})`,
-      `${durH} h · OSM/CEMS + ${owners}`,
+      `${fmt(c4.facilities_closed)} × ${durH} ${hU} = ${fmt(c4.service_hours)} ${tr("обекточаса", "service-h")} (${facs})`,
+      `${durH} ${hU} · OSM/CEMS + ${owners}`,
       `P10–P90: ${fmt(c4.p10)}–${fmt(c4.p90)} (P50 ${fmt(c4.p50)}, ${draws} MC)`,
     );
   }
@@ -2140,7 +2156,7 @@ function costCardsHtml(cost, brief, compact = true) {
     <div class="kpis">
       <div class="kpi wide kpi-why" data-action="why" data-why="c1" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c1"}">
         <b>${isUnknownTraffic || isSeveredC1 ? esc(c1DetailText) : `${esc(c1DetailText)} ${tr("ч.ч.", "p-h")}`}</b>
-        <small>${tr("Показател B / C1, диапазон P10–P90:", "Indicator B / C1, P10–P90:")} ${isSeveredC1 || isUnknownTraffic ? "—" : `${fmt(c1.p10)}–${fmt(c1.p90)}`} <span class="label">${esc(c1.label)}</span></small>
+        <small>${tr("Показател B / C1, диапазон P10–P90:", "Indicator B / C1, P10–P90:")} ${isSeveredC1 || isUnknownTraffic ? "—" : `${fmt(c1.p10)}–${fmt(c1.p90)}`} <span class="label">${esc(trTerm(c1.label))}</span></small>
         <span class="why-hint">${tr("Защо това число?", "Why this number?")}</span>
       </div>
       <div class="kpi wide kpi-why" data-action="why" data-why="c3" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c3"}">
@@ -2149,13 +2165,13 @@ function costCardsHtml(cost, brief, compact = true) {
         <span class="why-hint">${tr("Защо това число?", "Why this number?")}</span>
       </div>
       ${c4.facilities_closed ? `<div class="kpi wide kpi-why" data-action="why" data-why="c4" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c4"}"><b>${fmt(c4.service_hours)}</b><small>C4: ${fmt(c4.facilities_closed)} ${tr("обекта", "facilities")}</small><span class="why-hint">${tr("Защо това число?", "Why this number?")}</span></div>` : ""}
-      <div class="kpi kpi-why" data-action="why" data-why="c2" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c2"}"><b>${fmt(c2.life_critical_people)}</b><small>C2 T1 (&gt;30m)</small><span class="why-hint">${tr("Защо?", "Why?")}</span></div>
+      <div class="kpi kpi-why" data-action="why" data-why="c2" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c2"}"><b>${fmt(c2.life_critical_people)}</b><small>C2 T1 (&gt;30 ${tr("мин", "m")})</small><span class="why-hint">${tr("Защо?", "Why?")}</span></div>
       <div class="kpi kpi-why" data-action="why" data-why="c5" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c5"}"><b>${fmt(c5.population_displaced)}</b><small>${tr("C5 Жители в полигона (модел)", "C5 Residents in footprint (modelled)")}</small><span class="why-hint">${tr("Защо?", "Why?")}</span></div>
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>
     ${/^c[1-5]$/.test(WHY_KEY || "") ? whyCardHtml(WHY_KEY, cost, null) : ""}
     ${partialTrafficHtml}${partialPopulationHtml}${unservedBadgeHtml}${odLineHtml}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
-    ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(ov.interim_route.label)}</div>` : ""}
+    ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(tr(ov.interim_route.label_bg || ov.interim_route.label, ov.interim_route.label))}</div>` : ""}
     ${ov.interim_route_note ? `<div class="card txt-warn">${esc(tr("Няма моделиран маршрут до отворен жизненоважен обект в избраната мрежа. Алтернативата 4x4 не е оценена за полигонни заливания или затворени обекти.", ov.interim_route_note))}</div>` : ""}
     ${brief ? `<div class="card">
       <b>${tr("Обяснима обосновка", "Deterministic Briefing")}</b>
@@ -2165,12 +2181,12 @@ function costCardsHtml(cost, brief, compact = true) {
     </div>` : ""}
     <div class="table-wrap">
       <table><tr><th>${tr("Ниво", "Tier")}</th><th>${tr("Праг", "Threshold")}</th><th>${tr("Над прага", "Lose access")}</th><th>${tr("Изолирани", "Isolated")}</th></tr>
-        ${tiers.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.threshold_min} min</td><td>${t.people_losing_access == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_losing_access)}${t.unknown_access_population_settlements?.length ? tr(" (частично)", " (partial)") : ""}</td><td>${t.people_isolated == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_isolated)}${t.unknown_population_settlements?.length ? tr(" (частично)", " (partial)") : ""}</td></tr>`).join("")}
+        ${tiers.map((t) => `<tr><td>${esc(trTerm(t.label))}</td><td>${t.threshold_min} ${tr("мин", "min")}</td><td>${t.people_losing_access == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_losing_access)}${t.unknown_access_population_settlements?.length ? tr(" (частично)", " (partial)") : ""}</td><td>${t.people_isolated == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_isolated)}${t.unknown_population_settlements?.length ? tr(" (частично)", " (partial)") : ""}</td></tr>`).join("")}
       </table>
     </div>
     <div class="assump-list">
       <table><tr><th>${tr("Параметър", "Parameter")}</th><th>${tr("Стойност", "Value")}</th><th>${tr("Източник", "Source")}</th></tr>
-        ${assumpRows.map((a) => `<tr><td><code>${esc(a.name)}</code></td><td>${esc(typeof a.value === "object" ? JSON.stringify(a.value) : a.value)} ${esc(a.unit || "")}</td><td class="muted">${esc(a.owner)}</td></tr>`).join("")}
+        ${assumpRows.map((a) => `<tr><td><code>${esc(a.name)}</code></td><td>${esc(typeof a.value === "object" ? JSON.stringify(a.value) : trTerm(a.value))} ${esc(trTerm(a.unit || ""))}</td><td class="muted">${esc(trTerm(a.owner))}</td></tr>`).join("")}
       </table>
     </div>`;
 
@@ -2188,9 +2204,9 @@ function costCardsHtml(cost, brief, compact = true) {
 // ---------------------------------------------------------------- panels
 const evHtml = (e) => {
   const href = safeUrl(e.ref);
-  return `<div class="ev ${esc(e.confidence)}"><b>${esc(e.source)}</b> (${esc(e.kind.replace(/_/g, " "))})
-  <span class="label">${esc(e.confidence)}</span>${e.stale ? ' <span class="label">stale</span>' : ""}${e.trigger ? ` <span class="label" title="wording that triggered the hazard gate">“${esc(e.trigger)}”</span>` : ""}<br>
-  ${esc(e.note)}<br><span class="muted">${local(e.observed_at)}${e.valid_until ? ", valid until " + local(e.valid_until) : ""}${href ? ` <a href="${esc(href)}" target="_blank" rel="noopener noreferrer">source</a>` : ""}</span></div>`;
+  return `<div class="ev ${esc(e.confidence)}"><b>${esc(trTerm(e.source))}</b> (${esc(e.kind.replace(/_/g, " "))})
+  <span class="label">${esc(e.confidence === "operator" ? tr("оператор", "operator") : statusLabel(e.confidence))}</span>${e.stale ? ` <span class="label">${tr("остарял", "stale")}</span>` : ""}${e.trigger ? ` <span class="label" title="${tr("формулировка, задействала филтъра за опасност", "wording that triggered the hazard gate")}">“${esc(e.trigger)}”</span>` : ""}<br>
+  ${esc(e.note)}<br><span class="muted">${local(e.observed_at)}${e.valid_until ? tr(", валидно до ", ", valid until ") + local(e.valid_until) : ""}${href ? ` <a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${tr("източник", "source")}</a>` : ""}</span></div>`;
 };
 
 function panelFeedShell(innerHtml) {
@@ -2342,7 +2358,7 @@ function renderIncidents() {
     ${tr("Сателитната маска маркира риск (Предполагаемо). Пълно затваряне става Потвърдено при запис от АПИ или проверка от терен.", "Satellite masks flag risk (Suspected). Full closure requires official road-agency confirmation or field verification.")}
   </div>`;
   const card = (i, closed) => `<div class="card"><div class="top"><b>${esc(i.name)}</b><span class="pill st-${esc(i.status)}">${esc(statusLabel(i.status))}</span></div>
-    <span class="muted">${esc(i.crossing)}, opened ${local(i.opened_at)}${i.failed_at ? ", failed " + local(i.failed_at) : ""}${closed ? ", closed " + local(i.closed_at) : ""}</span>
+    <span class="muted">${esc(i.crossing)}, ${tr("открит", "opened")} ${local(i.opened_at)}${i.failed_at ? tr(", неуспешен ", ", failed ") + local(i.failed_at) : ""}${closed ? tr(", приключен ", ", closed ") + local(i.closed_at) : ""}</span>
     <div><b>${esc(i.rule)}</b></div>${(i.evidence || []).map(evHtml).join("")}${closed ? "" : opsButtons(i.crossing)}</div>`;
   el.innerHTML = panelFeedShell(intro +
     (s.incidents.length ? s.incidents.map((i) => card(i, false)).join("") : `<p class="muted">${tr("Няма отворени инциденти.", "No open incidents.")}</p>`) +
@@ -2362,12 +2378,12 @@ function renderSources() {
     ${SNAP.sources.map((h) => {
       const warnList = Array.isArray(h.warnings) && h.warnings.length ? h.warnings.map(esc).join("; ") : "";
       const detail = h.last_error ? esc(h.last_error) : warnList;
-      return `<tr><td><b>${esc(h.source)}</b></td>
-      <td><span class="dot ${dotCls[h.status] || "dot-normal"}" aria-hidden="true"></span>${esc(h.status.replace("_", " "))}</td>
+      return `<tr><td><b>${esc(trTerm(h.source))}</b></td>
+      <td><span class="dot ${dotCls[h.status] || "dot-normal"}" aria-hidden="true"></span>${esc(LANG === "bg" ? trTerm(h.status) : h.status.replace("_", " "))}</td>
       <td>${ago(h.last_ok)}</td><td class="num">${h.signals} (${h.matched})</td></tr>
       ${detail ? `<tr><td colspan="4" class="muted">${detail}</td></tr>` : ""}`;
     }).join("")}</table></div>
-    <p class="muted op-only">Database: ${esc(SNAP.database.kind)} (${SNAP.database.ok ? "ok" : "fallback"}). Snapshot v${SNAP.version}, <a href="/v1/raw" target="_blank" rel="noopener">/v1/raw</a>.</p>`);
+    <p class="muted op-only">${tr("База данни", "Database")}: ${esc(SNAP.database.kind)} (${SNAP.database.ok ? tr("наред", "ok") : tr("резервен режим", "fallback")}). ${tr("Снимка", "Snapshot")} v${SNAP.version}, <a href="/v1/raw" target="_blank" rel="noopener">/v1/raw</a>.</p>`);
 }
 
 function renderLog() {

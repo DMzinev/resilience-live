@@ -111,6 +111,13 @@ ungrounded figure in that position would have passed validation. The number
 pattern now extracts it, with a regression test. Hyphenated ranges are still
 not extracted; that remains a known limitation.
 
+A follow-up scan of the Bulgarian rendering found further English labels:
+service tiers, result labels, parameter units and owners, traffic-source codes,
+hour/minute units, interim-route labels, feed statuses and incident/evidence
+captions. These now render in Bulgarian from stable API codes; API payloads and
+CSV exports remain canonical English. Settlement names, OSM road-class keys and
+the licence attribution stay as published.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

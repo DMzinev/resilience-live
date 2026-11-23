@@ -263,7 +263,7 @@ async function main() {
     const needsLabel = language === "en" ? "Needs traffic data" : "Нужни са данни за трафик";
     const unkCards = context.costCardsHtml(unknownTrafficCost, unknownTrafficCost.brief, false);
     assert(unkCards.includes(needsLabel), `${language}: missing unknown traffic label in scenario cards`);
-    assert(!unkCards.includes("0 €"), `${language}: scenario cards rendered 0 € for unknown traffic`);
+    assert(!/(?<![\d.,\u00a0\u202f])0 €/.test(unkCards), `${language}: scenario cards rendered 0 € for unknown traffic`);
     context.SCEN_STATE.compare = unknownComparison;
     const unkSheet = context.slide4SpreadsheetHtml();
     assert(unkSheet.includes(needsLabel), `${language}: missing unknown traffic label in comparison sheet`);
@@ -316,11 +316,29 @@ async function main() {
 
     // Feed status dots including expired stale feeds in renderSources()
     context.renderSources();
-    assert(sourcesEl.innerHTML.includes('<span class="dot dot-reported" aria-hidden="true"></span>stale'), `${language}: stale source should map to dot-reported`);
-    assert(sourcesEl.innerHTML.includes('<span class="dot dot-suspected" aria-hidden="true"></span>degraded'), `${language}: degraded source should map to dot-suspected`);
-    assert(sourcesEl.innerHTML.includes('<span class="dot dot-confirmed" aria-hidden="true"></span>error'), `${language}: error source should map to dot-confirmed`);
-    assert(sourcesEl.innerHTML.includes('<span class="dot dot-off" aria-hidden="true"></span>not configured'), `${language}: not_configured source should map to dot-off`);
-    assert(sourcesEl.innerHTML.includes('<span class="dot dot-ok" aria-hidden="true"></span>ok'), `${language}: ok source should map to dot-ok`);
+    const st = (bg, en) => (language === "en" ? en : bg);
+    assert(sourcesEl.innerHTML.includes(`<span class="dot dot-reported" aria-hidden="true"></span>${st("остарели", "stale")}`), `${language}: stale source should map to dot-reported`);
+    assert(sourcesEl.innerHTML.includes(`<span class="dot dot-suspected" aria-hidden="true"></span>${st("частично", "degraded")}`), `${language}: degraded source should map to dot-suspected`);
+    assert(sourcesEl.innerHTML.includes(`<span class="dot dot-confirmed" aria-hidden="true"></span>${st("грешка", "error")}`), `${language}: error source should map to dot-confirmed`);
+    assert(sourcesEl.innerHTML.includes(`<span class="dot dot-off" aria-hidden="true"></span>${st("не е конфигуриран", "not configured")}`), `${language}: not_configured source should map to dot-off`);
+    assert(sourcesEl.innerHTML.includes(`<span class="dot dot-ok" aria-hidden="true"></span>${st("наред", "ok")}`), `${language}: ok source should map to dot-ok`);
+    assert(sourcesEl.innerHTML.includes(st("Пътна агенция (DATEX II)", "Road agency (DATEX II)")), `${language}: localized source name`);
+
+    // Stable API codes (tiers, labels, owners, units, interim route) render in the selected language.
+    context.DETAIL_DRAWER_OPEN = false;
+    const termCards = context.costCardsHtml(unknownTrafficCost, null, false);
+    const route = unknownTrafficCost.map_overlay.interim_route;
+    assert(route && route.label_bg, "missing Bulgarian interim route label");
+    assert(termCards.includes(context.esc(st(route.label_bg, route.label))), `${language}: interim route label not localized`);
+    for (const term of [["Жизненоважни", "Life-critical"], ["Общностни / икономически", "Community / economic"], ["души/автомобил", "people/vehicle"], ["€/човек/ден", "EUR/person/day"], ["екип", "team"]]) {
+      assert(termCards.includes(context.esc(st(...term))), `${language}: missing term ${term[1]}`);
+    }
+    if (language === "bg") {
+      for (const leak of ["Life-critical", "Community / economic", "people/vehicle", "multiplier range", "Modelled access from", "> min<"]) {
+        assert(!termCards.includes(context.esc(leak)), `bg: English term leaked: ${leak}`);
+      }
+      assert(!context.whyCardHtml("c3", partialCost, null).includes(" h "), "bg: English hour unit leaked in why-card");
+    }
 
     console.log(`PASS ${language}: cost-card, comparison, CSV export, unknown-traffic, stale/retry, S1-phases, E1-why & renderSources renderers`);
   }
