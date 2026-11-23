@@ -122,6 +122,9 @@ async function main() {
     assert(unsupportedCards.includes(language === "en" ? "no baseline OD path" : "няма базов OD маршрут"), `${language}: missing unsupported path explanation`);
     const partialCards = context.costCardsHtml(partialCost, null, false);
     assert(partialCards.includes(language === "en" ? "Partial estimate:" : "Частична оценка:"), `${language}: missing partial traffic warning`);
+    const partialTiers = structuredClone(cost);
+    partialTiers.components.C2_access_loss.label = "Partial (modelled)";
+    assert(context.whyCardHtml("c2", partialTiers, null).includes(language === "en" ? "weighted (partial)" : "тегловно (частично)"), `${language}: missing partial weighted access label`);
     const sheet = context.slide4SpreadsheetHtml();
     assert(sheet.includes(language === "en" ? "Case-study fixture" : "Казус-образец (фиксирани данни)"), `${language}: missing fixture badge`);
     const baselineMatch = sheet.match(/<div class="baseline-row">([\s\S]*?)<\/div>/);

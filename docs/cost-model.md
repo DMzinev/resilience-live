@@ -79,6 +79,11 @@ the same calculation.
 
 > Праговете и теглата са **допускания на екипа**, не са проверени по нормативен източник.
 
+When a service tier has no mapped facilities, its access loss is unknown, not
+zero. The weighted total is unknown if no tier is mapped, and is labelled
+partial when it includes only mapped tiers. C2's sensitivity range refers to
+the life-critical tier, not the weighted total.
+
 ### C3 — изолация
 
 Хора × часове без достъп до мрежата. **C1 и C3 никога не се събират.**
@@ -98,6 +103,19 @@ the same calculation.
 - Варират се продължителност, фактор на населението, фактор на скоростта, трафик и запълване.
 - Резултат: **P10 / P50 / P90** — „диапазон на чувствителност към допусканията“, а **не** статистически доверителен интервал.
 - Когато продължителността има P10 и P90 (напр. от CEMS), тегленията са триъгълно разпределение с граници P10 и P90 и мода базовата стойност. Затова изходният P10–P90 е по-тесен от входния.
+- Unknown traffic suppresses the C1 range, not otherwise available C2–C5
+  ranges. An unmapped life-critical tier leaves C2 and C3 ranges unknown.
+  Without duration, time-integrated ranges remain unknown, but C2 and the C3
+  isolated-population range can still be calculated.
+
+## Run identifiers
+
+The scenario `run_id` fingerprints the network version, assumptions and
+effective scenario inputs, including duration bounds, geometry, affected
+facilities and displaced places. Generation and observation timestamps are
+excluded. `code_version` is reported separately, so a matching `run_id` alone
+does not establish identical software or outputs; compare the full manifest.
+The identifier is a reproducibility aid, not proof of data accuracy.
 
 ## Етикети
 

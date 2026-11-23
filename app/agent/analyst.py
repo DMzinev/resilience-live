@@ -147,16 +147,27 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
         parts.append(
             f"C1 detour delay: P50 {c1['p50']} person-hours (P10 {c1['p10']} to P90 {c1['p90']}; assumption sensitivity)."
         )
+    elif c1["person_hours"] is not None:
+        parts.append(f"C1 detour delay: {c1['person_hours']} person-hours (base estimate; sensitivity range unavailable).")
     else:
-        parts.append("C1 detour delay is unknown because daily traffic volume is not supplied.")
+        parts.append("C1 detour delay is unknown; inspect traffic, duration and model coverage.")
+    if c1.get("status") == "partial_traffic":
+        parts.append("C1 is a partial estimate: some affected flows are excluded because traffic or OD coverage is incomplete.")
 
     if c3["people_isolated"] is not None:
         if c3["p50"] is not None:
             parts.append(
                 f"C3 wall-clock isolation: {c3['people_isolated']} people (P50 {c3['p50']} people x hours, P10 {c3['p10']} to P90 {c3['p90']}; assumption sensitivity)."
             )
+        elif c3["person_hours"] is not None:
+            parts.append(
+                f"C3 isolation: {c3['people_isolated']} people cut off; "
+                f"base exposure {c3['person_hours']} people x hours (sensitivity range unavailable)."
+            )
         else:
             parts.append(f"C3 isolation: {c3['people_isolated']} people cut off (duration unknown).")
+    else:
+        parts.append("C3 isolation is unknown because no life-critical facilities are mapped.")
 
     if c2["life_critical_people"] is not None:
         parts.append(f"C2 life-critical access loss: {c2['life_critical_people']} people.")

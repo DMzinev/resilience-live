@@ -154,6 +154,7 @@ def _evaluate_single_tier(
             "people_isolated": None,
             "isolation_person_hours": None,
             "disconnected_settlements": [],
+            "unknown_population_settlements": [],
             "note": f"No {spec['label']} facilities in bundled network extract.",
         }
 
@@ -218,6 +219,8 @@ def _run_monte_carlo_draws(
     eff_journeys: float | None,
     eff_occupancy: float | None,
     max_detour: float | None,
+    c1_known: bool,
+    c2_known: bool,
 ) -> tuple[list[float], list[float], list[float], list[float], list[float], list[float]]:
     c1_s: list[float] = []
     c2_s: list[float] = []
@@ -225,25 +228,34 @@ def _run_monte_carlo_draws(
     c3_ph_s: list[float] = []
     c4_s: list[float] = []
     c5_s: list[float] = []
-    if dur_hours is None or draws <= 0:
+    if draws <= 0:
         return c1_s, c2_s, c3_pop_s, c3_ph_s, c4_s, c5_s
 
     use_tri = p10_h is not None and p90_h is not None and p90_h >= p10_h > 0
     for _ in range(draws):
-        d_h = rng.triangular(p10_h, p90_h, dur_hours) if use_tri else dur_hours * rng.uniform(*assumptions.DURATION_FACTOR_BOUNDS)
+        d_h = None if dur_hours is None else (
+            rng.triangular(p10_h, p90_h, dur_hours) if use_tri
+            else dur_hours * rng.uniform(*assumptions.DURATION_FACTOR_BOUNDS)
+        )
         pop_factor = rng.uniform(*assumptions.POPULATION_FACTOR_BOUNDS)
         spd = rng.uniform(*assumptions.SPEED_FACTOR_BOUNDS)
 
-        iso_pop_draw = float(c3_people or 0) * pop_factor
-        c3_pop_s.append(iso_pop_draw)
-        c3_ph_s.append(iso_pop_draw * d_h)
-        c2_s.append(sum(
-            pop * pop_factor for pop, tb, ts in t1_place_times
-            if tb is not None and (tb / spd) <= t1_thresh and (ts is None or (ts / spd) > t1_thresh)
-        ))
-        c4_s.append(float(c4_count) * d_h)
-        c5_s.append(displaced_pop * pop_factor * d_h / 24.0)
+        if c3_people is not None:
+            iso_pop_draw = float(c3_people) * pop_factor
+            c3_pop_s.append(iso_pop_draw)
+            if d_h is not None:
+                c3_ph_s.append(iso_pop_draw * d_h)
+        if c2_known:
+            c2_s.append(sum(
+                pop * pop_factor for pop, tb, ts in t1_place_times
+                if tb is not None and (tb / spd) <= t1_thresh and (ts is None or (ts / spd) > t1_thresh)
+            ))
+        if d_h is not None:
+            c4_s.append(float(c4_count) * d_h)
+            c5_s.append(displaced_pop * pop_factor * d_h / 24.0)
 
+        if not c1_known or d_h is None:
+            continue
         if not edge_set or (eff_journeys is not None and eff_occupancy is not None and max_detour is None):
             c1_s.append(0.0)
         elif eff_journeys is not None and eff_occupancy is not None and max_detour is not None:
@@ -557,10 +569,10 @@ def evaluate(
         if (c1_method == "od_gravity" and od_res is not None)
         else max_detour
     )
-    mc_draws_active = 0 if ((unk_crossings or unsupported_closed_traffic) and c1_ph is None) else draws
     c1_samples, c2_samples, c3_pop_samples, c3_ph_samples, c4_samples, c5_samples = _run_monte_carlo_draws(
-        random.Random(seed), mc_draws_active, dur_hours, p10_h, p90_h, c3_people, t1_place_times,
+        random.Random(seed), draws, dur_hours, p10_h, p90_h, c3_people, t1_place_times,
         t1_thresh, c4_count, displaced_pop, edge_set, mc_journeys, eff_occupancy, mc_detour,
+        c1_ph is not None, c2_people is not None,
     )
 
     def _range(samples: list[float], ndigits: int = 0) -> dict[str, int | float | None]:
@@ -592,11 +604,11 @@ def evaluate(
             "label": "Assumed",
         }
 
+    known_tiers = [row for row in tier_results.values() if row["people_losing_access"] is not None]
     weighted_access_loss = sum(
         row["people_losing_access"] * row["weight"]
-        for row in tier_results.values()
-        if row["people_losing_access"] is not None
-    )
+        for row in known_tiers
+    ) if known_tiers else None
 
     duration_cost_band: dict[str, Any] | None = None
     if p10_h is not None and p90_h is not None and dur_hours is not None and dur_hours > 0:
@@ -630,6 +642,8 @@ def evaluate(
             "closed_edges": sorted(edge_set),
             "affected_crossings": sorted(footprint.affected_crossings),
             "hours": dur_hours,
+            "duration_p10_hours": p10_h,
+            "duration_p90_hours": p90_h,
             "journeys": journeys,
             "crossing_traffic": dict(sorted(norm_ct.items())) if norm_ct else None,
             "occupancy": eff_occupancy,
@@ -639,6 +653,16 @@ def evaluate(
             "thresholds": dict(sorted(thresholds.items())) if thresholds else None,
             "draws": draws,
             "seed": seed,
+            "footprint": {
+                "source": footprint.source,
+                "confidence": footprint.confidence,
+                "geometry": footprint.geometry,
+                "buffer_m": footprint.buffer_m,
+                "closed_facilities": footprint.closed_facilities,
+                "displaced_places": footprint.displaced_places,
+                "notes": footprint.notes,
+                "data_gaps": footprint.data_gaps,
+            },
         },
         network_version=str(getattr(net, "version", "unknown")),
         hazard_sources=[
@@ -727,9 +751,9 @@ def evaluate(
                 "p10": c2_range["p10"],
                 "p50": c2_range["p50"],
                 "p90": c2_range["p90"],
-                "weighted_people": round(weighted_access_loss),
+                "weighted_people": round(weighted_access_loss) if weighted_access_loss is not None else None,
                 "tiers": tier_results,
-                "label": "Modelled",
+                "label": "Unknown" if not known_tiers else ("Partial (modelled)" if len(known_tiers) < len(tier_results) else "Modelled"),
             },
             "C3_isolation": {
                 "people_isolated": c3_people,
@@ -742,7 +766,7 @@ def evaluate(
                 "p90": c3_ph_range["p90"],
                 "disconnected_settlements": t1["disconnected_settlements"],
                 "unknown_population_settlements": t1["unknown_population_settlements"],
-                "label": "Modelled",
+                "label": "Modelled" if c3_people is not None else "Unknown",
                 "note": "Wall-clock exposure (includes nights); reported separately from C1 detour time and never treated as infinite.",
             },
             "C4_service_outage": {

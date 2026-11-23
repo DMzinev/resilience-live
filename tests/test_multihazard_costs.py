@@ -131,6 +131,54 @@ def test_acceptance_3_missing_inputs_reported_unknown_never_safe_or_zero():
     assert res_x["data_gaps"]
 
 
+def test_missing_service_tiers_are_unknown_not_zero():
+    base = network.load()
+    without_life_critical = network.Network({
+        **base.data,
+        "hospitals": [],
+        "services": [s for s in base.data["services"] if s["tier"] != "life_critical"],
+    })
+    fp = flood.from_closures(without_life_critical, ["X045"], duration_hours=24.0)
+    result = costs.evaluate(without_life_critical, fp, journeys=1000, draws=20)
+    c2 = result["components"]["C2_access_loss"]
+    c3 = result["components"]["C3_isolation"]
+    assert c2["life_critical_people"] is None
+    assert c2["p10"] is None and c2["p50"] is None and c2["p90"] is None
+    assert c2["weighted_people"] is not None and c2["label"] == "Partial (modelled)"
+    assert c3["people_isolated"] is None and c3["person_hours"] is None
+    assert c3["people_p50"] is None and c3["p50"] is None
+    assert c3["unknown_population_settlements"] == []
+    assert c3["label"] == "Unknown"
+    assert result["components"]["C4_service_outage"]["p50"] is not None
+    assert result["components"]["C5_displacement"]["p50"] is not None
+
+    without_services = network.Network({**base.data, "hospitals": [], "services": []})
+    result = costs.evaluate(without_services, hours=24, journeys=1000, draws=20)
+    c2 = result["components"]["C2_access_loss"]
+    assert c2["weighted_people"] is None and c2["label"] == "Unknown"
+
+
+def test_unknown_traffic_does_not_disable_other_sensitivity_ranges():
+    net = network.load()
+    fp = flood.from_closures(net, ["X045"], duration_hours=24.0)
+    result = costs.evaluate(net, fp, crossing_traffic={"X027": 2500}, draws=30)
+    components = result["components"]
+    assert components["C1_detour_delay"]["person_hours"] is None
+    assert components["C1_detour_delay"]["p50"] is None
+    for key in ("C2_access_loss", "C3_isolation", "C4_service_outage", "C5_displacement"):
+        assert components[key]["p50"] is not None
+
+
+def test_unknown_duration_keeps_population_sensitivity_but_not_time_ranges():
+    net = network.load()
+    fp = flood.from_closures(net, ["X045"], duration_hours=None)
+    components = costs.evaluate(net, fp, journeys=1000, draws=30)["components"]
+    assert components["C2_access_loss"]["p50"] is not None
+    assert components["C3_isolation"]["people_p50"] is not None
+    for key in ("C1_detour_delay", "C3_isolation", "C4_service_outage", "C5_displacement"):
+        assert components[key]["p50"] is None
+
+
 def test_acceptance_5_s2_emsr738_end_to_end_with_nsi_2021_and_cems_duration():
     emsr_payload = json.loads((ROOT / "data" / "replay" / "emsr738_fire.json").read_text(encoding="utf-8"))
     assert emsr_payload["duration_hours"] == 72.0

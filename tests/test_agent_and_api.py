@@ -6,8 +6,9 @@ import time
 import httpx
 import pytest
 
-from app import network
+from app import costs, network
 from app.agent import analyst, tools, validator
+from app.hazard_adapters import flood
 
 
 def _grounded_fixture():
@@ -32,6 +33,32 @@ def _grounded_fixture():
         ),
     }
     return good, tool_outputs
+
+
+def test_deterministic_brief_distinguishes_base_partial_and_unknown_results():
+    net = network.load()
+    cases = [
+        (["X027"], {"journeys": 1000, "draws": 0}, "base estimate; sensitivity range unavailable"),
+        (["X027", "X045"], {"crossing_traffic": {"X027": 2500}, "draws": 10}, "partial estimate"),
+        (["X024"], {"crossing_traffic": {"X024": 2500}, "draws": 10}, "inspect traffic, duration and model coverage"),
+    ]
+    for crossings, kwargs, expected in cases:
+        fp = flood.from_closures(net, crossings, duration_hours=24)
+        scenario = costs.evaluate(net, fp, **kwargs)
+        outputs = {"scenario": scenario, "data_gaps": scenario["data_gaps"]}
+        brief = analyst._deterministic_brief(outputs)
+        assert expected in brief["narrative"]
+        assert "because daily traffic volume is not supplied" not in brief["narrative"]
+        assert "duration unknown" not in brief["narrative"]
+        assert validator.validate_response(brief, outputs)
+
+    no_services = network.Network({**net.data, "hospitals": [], "services": []})
+    fp = flood.from_closures(no_services, ["X027"], duration_hours=24)
+    scenario = costs.evaluate(no_services, fp, journeys=1000, draws=10)
+    outputs = {"scenario": scenario, "data_gaps": scenario["data_gaps"]}
+    brief = analyst._deterministic_brief(outputs)
+    assert "C3 isolation is unknown because no life-critical facilities are mapped" in brief["narrative"]
+    assert validator.validate_response(brief, outputs)
 
 
 def test_core_adversarial_validator_cases():

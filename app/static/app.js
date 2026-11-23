@@ -1883,10 +1883,11 @@ function whyCardHtml(metricKey, cost, econ) {
   }
   if (metricKey === "c2") {
     const tierStr = Object.values(c2.tiers || {}).map((t) => `${t.label}: ${fmt(t.people_losing_access)}`).join(", ") || "—";
+    const weightedLabel = c2.label === "Partial (modelled)" ? tr("тегловно (частично)", "weighted (partial)") : tr("тегловно", "weighted");
     return buildCard(
       tr("C2 — Достъп до болница (>30 мин)", "C2 — Access loss (>30 min)"),
       tr("Брой жители в селища над прага за достъп по отворения OSM граф × сезонен множител.", "Sum of residents whose fastest open OSM route crosses access thresholds × seasonal multiplier."),
-      `T1 (>30m): ${fmt(c2.life_critical_people)} · ${tr("тегловно", "weighted")} ${fmt(c2.weighted_people)} (${tierStr})`,
+      `T1 (>30m): ${fmt(c2.life_critical_people)} · ${weightedLabel} ${fmt(c2.weighted_people)} (${tierStr})`,
       `${tr("Сезон", "Season")} ×${season} · OSM + ${owners}`,
       `P10–P90: ${fmt(c2.p10)}–${fmt(c2.p90)} (P50 ${fmt(c2.p50)}, ${draws} MC)`,
     );

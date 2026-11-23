@@ -2,12 +2,31 @@
 from __future__ import annotations
 
 import hashlib
+from copy import deepcopy
 from pathlib import Path
 
 from app import costs, network
 from app.hazard_adapters import flood
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_run_id_includes_footprint_impacts_and_duration_bounds():
+    net = network.load()
+    fp = flood.from_closures(net, ["X027"], duration_hours=24)
+    changed_facilities = deepcopy(fp)
+    changed_facilities.closed_facilities.append(net.data["services"][0])
+    changed_displacement = deepcopy(fp)
+    changed_displacement.displaced_places.append(net.data["places"][0])
+    changed_duration = deepcopy(fp)
+    changed_duration.duration_hours.p10_hours = 12
+    changed_duration.duration_hours.p90_hours = 48
+    runs = [costs.evaluate(net, item, journeys=1000, draws=10) for item in
+            (fp, changed_facilities, changed_displacement, changed_duration)]
+    assert len({r["run"]["run_id"] for r in runs}) == 4
+    assert runs[0]["components"]["C4_service_outage"]["facilities_closed"] != runs[1]["components"]["C4_service_outage"]["facilities_closed"]
+    assert runs[0]["components"]["C5_displacement"]["population_displaced"] != runs[2]["components"]["C5_displacement"]["population_displaced"]
+    assert costs.evaluate(net, deepcopy(changed_duration), journeys=1000, draws=10)["run"]["run_id"] == runs[3]["run"]["run_id"]
 
 
 def test_b1_run_manifest_determinism_and_fields(client, monkeypatch):
