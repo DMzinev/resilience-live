@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import random
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -935,6 +936,20 @@ def _round_half_up(value: float) -> int:
     return int(math.floor(value + 0.5))
 
 
+_BG_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+
+
+def _bg_number_grouping(obj: Any, bg: bool = False) -> Any:
+    """Use Bulgarian thousands grouping (no-break space) in *_bg text, leaving English/numeric fields untouched."""
+    if isinstance(obj, dict):
+        return {k: _bg_number_grouping(v, bg or (isinstance(k, str) and k.endswith("_bg"))) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_bg_number_grouping(v, bg) for v in obj]
+    if bg and isinstance(obj, str):
+        return _BG_THOUSANDS.sub("\u00a0", obj)
+    return obj
+
+
 def _science_breakdown(
     c1_eur: int | None,
     iso_eur: int | None,
@@ -1105,8 +1120,8 @@ def _rank_compare_options(
             o["is_lower_cost"] = False
             d_low = int(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] - min_val)
             o["difference_from_lowest_eur"] = d_low
-            o["verdict_en"] = f"+{d_low:,} EUR vs lowest ({o['hospital_cut_days']:g}d cut off)"
-            o["verdict_bg"] = f"+{d_low:,} € спрямо най-ниския ({o['hospital_cut_days']:g}д без болница)"
+            o["verdict_en"] = f"+{d_low:,} EUR vs lowest under these assumptions"
+            o["verdict_bg"] = f"+{d_low:,} € спрямо най-ниския при тези допускания"
         o["verdict"] = o["verdict_en"]
     return "conditional_comparison", lower_opt, lower_code, min_val, runner_diff, label_en, label_bg, cand_vals, diffs_by_code
 
@@ -1165,10 +1180,14 @@ def _decision_criteria(
         "statement_en": "Insufficient data to compare money and access loss separately.",
         "statement_bg": "Недостатъчни данни за отделно сравнение на разходи и загуба на достъп.",
         "caveats": [],
+        "caveats_bg": [],
     }
     if bypass_available:
         result["caveats"].append(
             "Interim bypass access assumes the 4x4 track is passable and suitable high-clearance vehicles are available."
+        )
+        result["caveats_bg"].append(
+            "Временният достъп по обхода предполага, че 4×4 трасето е проходимо и има подходящи високопроходими превозни средства."
         )
     if not rows or any(r["non_isolation_eur"] is None or r["isolated_person_days"] is None for r in rows):
         return result
@@ -1387,6 +1406,12 @@ def compare_repair_options(
         raise ValueError("region must not be blank; provide a valid region with crossing_a and crossing_b, or omit all three for the default Tsarevo case study.")
     dynamic_mode = any(x is not None for x in (region_clean, crossing_a, crossing_b))
     data_gaps: list[str] = []
+    data_gaps_bg: list[str] = []
+
+    def _gap(en: str, bg: str) -> None:
+        data_gaps.append(en)
+        data_gaps_bg.append(bg)
+
     joint_interaction: dict[str, Any] | None = None
     if dynamic_mode:
         if region_clean and (not crossing_a or not crossing_b):
@@ -1405,16 +1430,25 @@ def compare_repair_options(
         case_study_meta = corridor["case_study"]
         joint_interaction = corridor["joint_closure_interaction"]
         if joint_interaction["synergy_extra_isolated_pop"] > 0:
-            data_gaps.append(
-                f"Joint A+B closure isolates +{joint_interaction['synergy_extra_isolated_pop']:,} extra residents "
-                "beyond single-crossing totals; single-corridor comparison treats isolated population on B independently."
+            extra = joint_interaction["synergy_extra_isolated_pop"]
+            _gap(
+                f"Joint A+B closure isolates +{extra:,} extra residents "
+                "beyond single-crossing totals; single-corridor comparison treats isolated population on B independently.",
+                f"Едновременното затваряне на А+Б изолира още +{extra:,} жители извън сбора за отделните прелези; "
+                "сравнението по коридори разглежда изолираното население по Б независимо.",
             )
         if detour_min_a is None:
-            data_gaps.append(f"Crossing {crossing_a} is severed (no alternate route in extract); Road A detour cost is unknown, not zero.")
+            _gap(
+                f"Crossing {crossing_a} is severed (no alternate route in extract); Road A detour cost is unknown, not zero.",
+                f"Прелез {crossing_a} е прекъснат (няма алтернативен маршрут в извлечението); разходът за обход по Път А е неизвестен, не нула.",
+            )
         if not bypass_available:
-            data_gaps.append(
-                f"No 4x4 interim bypass track extract evaluated for region '{region_clean or 'burgas_south'}'; "
-                "Option 3 is not modelled (values withheld and excluded from ranking)."
+            region_label = region_clean or "burgas_south"
+            _gap(
+                f"No 4x4 interim bypass track extract evaluated for region '{region_label}'; "
+                "Option 3 is not modelled (values withheld and excluded from ranking).",
+                f"Няма оценено извлечение на временен 4×4 обход за регион '{region_label}'; "
+                "Вариант 3 не е моделиран (стойностите са скрити и изключени от класирането).",
             )
     else:
         detour_min_a = _ROAD_A_DETOUR_MIN
@@ -1422,7 +1456,10 @@ def compare_repair_options(
         base_iso_pop_b = _BASE_ISOLATED_POP_B
         settlements_src = _COMPARE_SETTLEMENTS
         bypass_available = True
-        data_gaps.append("case-study fixture, not computed from your inputs")
+        _gap(
+            "case-study fixture, not computed from your inputs",
+            "казус-образец с фиксирани мрежови входни данни, не е изчислен от вашата мрежа",
+        )
         case_study_meta = {
             "id": "tsarevo_s1_x027_x045",
             "name": "Tsarevo, X027 & X045",
@@ -1459,8 +1496,9 @@ def compare_repair_options(
     }
     missing_fields = [k for k, v in required_map.items() if v is None]
     if missing_fields:
-        data_gaps.append(
-            f"Missing required input(s) for conditional option comparison: {', '.join(missing_fields)}."
+        _gap(
+            f"Missing required input(s) for conditional option comparison: {', '.join(missing_fields)}.",
+            f"Липсващи задължителни входни данни за условното сравнение: {', '.join(missing_fields)}.",
         )
 
     horizon_days = (repair_days_a + repair_days_b) if (repair_days_a is not None and repair_days_b is not None) else None
@@ -2086,7 +2124,7 @@ def compare_repair_options(
         }],
     )
 
-    return {
+    return _bg_number_grouping({
         "run": comp_run_manifest,
         "case_study": case_study_meta,
         "joint_closure_interaction": joint_interaction,
@@ -2112,6 +2150,7 @@ def compare_repair_options(
             "mc_seed": assumptions.MONTE_CARLO_SEED,
         },
         "data_gaps": data_gaps,
+        "data_gaps_bg": data_gaps_bg,
         "parameters": {
             "journeys_a": journeys_a,
             "occupancy": occupancy,
@@ -2185,4 +2224,4 @@ def compare_repair_options(
             "carbon_eur_per_tonne": carbon_eur_per_tonne if carbon_eur_per_tonne is not None else assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE,
             "emergency_logistics_eur_per_person_day": emergency_logistics_eur_per_person_day if emergency_logistics_eur_per_person_day is not None else assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY,
         }),
-    }
+    })

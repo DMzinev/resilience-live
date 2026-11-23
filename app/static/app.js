@@ -47,6 +47,11 @@ const local = (iso) => (iso ? new Date(iso).toLocaleString(locale(), { day: "2-d
 
 let LANG = sessionStorage.getItem("rw_lang") || "bg"; // "bg" | "en"
 const tr = (bg, en) => (LANG === "bg" ? bg : en);
+// API lists stay canonical English; parallel *_bg lists are shown only when they align item-for-item.
+const trList = (bg, en) => {
+  const base = Array.isArray(en) ? en : [];
+  return LANG === "bg" && Array.isArray(bg) && bg.length === base.length ? bg : base;
+};
 
 let NET = null, SNAP = null, SNAP_STALE = false, SNAP_ERROR = null, SNAP_FETCHED_AT = null;
 let S1_PHASES = null, S1_PHASES_ERROR = null;
@@ -266,6 +271,7 @@ function computeS1Economics() {
       comparison: null,
       caseStudy: null,
       dataGaps: [],
+      dataGapsBg: [],
       options: [],
       settlements: S1_SETTLEMENTS.map((s) => ({ ...s, scaledPop: null, dailyIsoEur: null })),
     };
@@ -378,6 +384,7 @@ function computeS1Economics() {
     comparison: api.comparison,
     caseStudy: api.case_study,
     dataGaps: api.data_gaps || [],
+    dataGapsBg: api.data_gaps_bg || null,
     options,
     settlements,
   };
@@ -1315,7 +1322,7 @@ function decisionCriteriaHtml(comp) {
         <td>${esc(modeLabel(o.access_mode))}</td>
         <td>${dc.status === "insufficient_data" ? "—" : (pareto.has(o.code) ? tr("да", "yes") : tr("доминиран", "dominated"))}</td>
       </tr>`).join("");
-  const caveats = (dc.caveats || []).map(esc).join(" ");
+  const caveats = trList(dc.caveats_bg, dc.caveats).map(esc).join(" ");
   return `
     <div class="econ-box decision-criteria" data-status="${esc(dc.status || "")}">
       <b>${tr("Решение без парична оценка на изолацията", "Decision without monetising isolation")}</b>
@@ -1428,7 +1435,7 @@ function slide4SpreadsheetHtml() {
       <div class="muted fs-12 mt-4">
         ${tr("Сравнение на трите реда за действие: кое спестява най-много разходи и кога се връща достъпът до болница.", "Comparing the three repair sequences: which reduces total cost and how quickly hospital access returns.")}
       </div>
-      ${econ.dataGaps.length ? `<div class="callout warn mt-8">${econ.dataGaps.map(esc).join(" ")}</div>` : ""}
+      ${econ.dataGaps.length ? `<div class="callout warn mt-8">${trList(econ.dataGapsBg, econ.dataGaps).map(esc).join(" ")}</div>` : ""}
       <div class="presets" aria-label="${tr("Бързи сценарии", "Quick scenario presets")}">
         <button type="button" class="chip ${preset === "standard" ? "active" : ""}" data-action="preset" data-preset="standard">${tr("Стандарт", "Standard")}</button>
         <button type="button" class="chip ${preset === "summer" ? "active" : ""}" data-action="preset" data-preset="summer">${tr("Летен пик ×2.5", "Summer peak ×2.5")}</button>
@@ -1706,9 +1713,9 @@ function s1HistoryHtml() {
     const srcLabel = tr(p.source_label_bg || p.source_label_en || "Източник", p.source_label_en || p.source_label_bg || "Source");
     const retrievedDate = String(p.retrieved_at || "").slice(0, 10);
     const unkFields = [
-      p.geometry === "unknown" ? tr("геометрия: unknown", "geometry: unknown") : "",
-      p.exact_hours === "unknown" ? tr("точни часове: unknown", "exact hours: unknown") : "",
-      p.vehicle_restrictions === "unknown" ? tr("ограничения МПС: unknown", "vehicle restrictions: unknown") : "",
+      p.geometry === "unknown" ? tr("геометрия: неизвестна", "geometry: unknown") : "",
+      p.exact_hours === "unknown" ? tr("точни часове: неизвестни", "exact hours: unknown") : "",
+      p.vehicle_restrictions === "unknown" ? tr("ограничения за МПС: неизвестни", "vehicle restrictions: unknown") : "",
     ].filter(Boolean);
     return `<div class="econ-item">
       <div class="top">
@@ -1889,7 +1896,7 @@ function bindScenarioControls() {
 function whyCardHtml(metricKey, cost, econ) {
   if (!metricKey) return "";
   const gapsList = [...new Set([
-    ...((econ && econ.dataGaps) || []),
+    ...(econ ? trList(econ.dataGapsBg, econ.dataGaps) : []),
     ...((cost && cost.data_gaps) || []),
   ])];
   const gapsTxt = gapsList.length ? gapsList.join(" · ") : tr("Няма отбелязани за това изчисление", "None reported for this run");
@@ -2391,7 +2398,7 @@ function dynCompareHtml() {
       ${tr("Обход по Път А:", "Road A detour:")} <b>${cs.road_a_detour_min == null ? tr("прекъснат", "severed") : `+${cs.road_a_detour_min} ${tr("мин", "min")}`}</b> ·
       ${tr("Изолирани при Б:", "Isolated on B:")} <b>${fmt(cs.base_isolated_population_b || 0)}</b>${ji ? ` · ${tr("Заедно А+Б изол.:", "Joint A+B isolated:")} <b>${fmt(ji.isolated_pop_joint_ab)}</b>${ji.synergy_extra_isolated_pop > 0 ? ` (+${fmt(ji.synergy_extra_isolated_pop)} ${tr("синергия", "synergy")})` : ""}` : ""}
     </div>
-    ${(d.data_gaps || []).length ? `<div class="econ-note txt-reported">${d.data_gaps.map(esc).join(" ")}</div>` : ""}
+    ${(d.data_gaps || []).length ? `<div class="econ-note txt-reported">${trList(d.data_gaps_bg, d.data_gaps).map(esc).join(" ")}</div>` : ""}
     ${opts.map((o) => {
       const rng = o.science_indirect_breakdown?.uncertainty_range_eur;
       const tot = o.science_indirect_breakdown?.comprehensive_indirect_eur;

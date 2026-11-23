@@ -48,6 +48,28 @@ def test_dynamic_comparison_withholds_unavailable_bypass_values():
     assert fixture["cost_of_delay"]["road_b_bypass_24h"]["eur_per_day"] > 0
 
 
+def test_comparison_caveats_have_aligned_bulgarian_text_and_unambiguous_verdicts():
+    cyrillic = lambda s: any("\u0400" <= ch <= "\u04ff" for ch in s)
+    dyn = costs.compare_repair_options(region="burgas_south", crossing_a="X005", crossing_b="X045", mc_draws=0, journeys_a=None)
+    fixture = costs.compare_repair_options(mc_draws=0)
+    for result in (dyn, fixture):
+        assert len(result["data_gaps_bg"]) == len(result["data_gaps"]) > 0
+        assert all(cyrillic(g) for g in result["data_gaps_bg"])
+        dc = result["comparison"]["decision_criteria"]
+        assert len(dc["caveats_bg"]) == len(dc["caveats"])
+        assert all(cyrillic(c) for c in dc["caveats_bg"])
+    assert any("journeys_a" in g for g in dyn["data_gaps_bg"])
+    assert any("Option 3 is not modelled" in g for g in dyn["data_gaps"])
+    assert fixture["comparison"]["decision_criteria"]["caveats_bg"]
+    # A non-lowest verdict must not attach that option's isolation days to the "lowest" comparator.
+    loser = next(o for o in fixture["options"] if o["option"] in (1, 2, 3) and not o["is_lower_cost"])
+    assert loser["verdict_en"].endswith("vs lowest under these assumptions")
+    assert loser["verdict_bg"].endswith("спрямо най-ниския при тези допускания")
+    # Bulgarian text uses Bulgarian digit grouping; English and numeric fields are unchanged.
+    assert "," in loser["verdict_en"] and "," not in loser["verdict_bg"] and "\u00a0" in loser["verdict_bg"]
+    assert isinstance(loser["difference_from_lowest_eur"], int)
+
+
 def test_decision_criteria_separate_access_from_assumed_isolation_value():
     base = costs.compare_repair_options()
     zero = costs.compare_repair_options(daily_isolation_eur_per_person=0.0)

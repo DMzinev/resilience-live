@@ -83,6 +83,10 @@ async function main() {
     fmt: n => n == null ? "–" : Math.round(n).toLocaleString(context.LANG === "bg" ? "bg-BG" : "en-GB"),
     esc: s => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"),
     tr: (bg, en) => context.LANG === "bg" ? bg : en,
+    trList: (bg, en) => {
+      const base = Array.isArray(en) ? en : [];
+      return context.LANG === "bg" && Array.isArray(bg) && bg.length === base.length ? bg : base;
+    },
     local: iso => (iso ? new Date(iso).toISOString().slice(0, 16) : "–"),
     ago: iso => (iso ? "5m ago" : "never"),
   };
@@ -164,6 +168,14 @@ async function main() {
     assert(popupEl.innerHTML.includes(language === "en" ? "life-critical services" : "жизненоважни услуги"), `${language}: popup mislabels life-critical access as hospitals only`);
     const sheet = context.slide4SpreadsheetHtml();
     assert(sheet.includes(language === "en" ? "Case-study fixture" : "Казус-образец (фиксирани данни)"), `${language}: missing fixture badge`);
+    const shownGaps = language === "en" ? comparison.data_gaps : comparison.data_gaps_bg;
+    const shownCaveats = language === "en" ? comparison.comparison.decision_criteria.caveats : comparison.comparison.decision_criteria.caveats_bg;
+    for (const text of [...shownGaps, ...shownCaveats]) assert(sheet.includes(context.esc(text)), `${language}: missing localized comparison caveat`);
+    if (language === "bg") {
+      for (const text of [...comparison.data_gaps, ...comparison.comparison.decision_criteria.caveats]) {
+        assert(!sheet.includes(context.esc(text)), "bg: English comparison caveat leaked into Bulgarian view");
+      }
+    }
     const baselineMatch = sheet.match(/<div class="baseline-row">([\s\S]*?)<\/div>/);
     const optCards = sheet.split('<div class="opt-card ').slice(1);
     for (const option of comparison.options) {
