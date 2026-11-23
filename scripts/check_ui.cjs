@@ -17,6 +17,7 @@ async function main() {
   const comparison = await post("/v1/costs/compare", {});
   const unknownComparison = await post("/v1/costs/compare", { journeys_a: null });
   const unpricedComparison = await post("/v1/costs/compare", { daily_isolation_eur_per_person: null, mc_draws: 0 });
+  const reversingComparison = await post("/v1/costs/compare", { daily_isolation_eur_per_person: 10, mc_draws: 0 });
   const editedComparison = await post("/v1/costs/compare", {
     repair_days_a: 4, repair_days_b: 7, bypass_days_b: 2, bypass_setup_eur: 45000,
     stock_depletion_threshold_days: 3, stock_depletion_multiplier: 2, mc_draws: 0,
@@ -102,6 +103,7 @@ async function main() {
     fmt: n => n == null ? "–" : Math.round(n).toLocaleString(context.LANG === "bg" ? "bg-BG" : "en-GB"),
     esc: s => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"),
     tr: (bg, en) => context.LANG === "bg" ? bg : en,
+    locale: () => (context.LANG === "bg" ? "bg-BG" : "en-GB"),
     local: iso => (iso ? new Date(iso).toISOString().slice(0, 16) : "–"),
     ago: iso => (iso ? "5m ago" : "never"),
   };
@@ -227,6 +229,17 @@ async function main() {
     context.SCEN_STATE.compare = hostileDc;
     assert(!context.slide4SpreadsheetHtml().includes("<img src=x>"), `${language}: decision statement not escaped`);
     context.SCEN_STATE.compare = comparison;
+    const stress = comparison.comparison.ranking_stress_test;
+    assert(stress && stress.status === "stable" && stress.tested_endpoints > 0, "default comparison lacks a stable ranking stress test");
+    assert(sheet.includes('class="econ-box ranking-stress" data-status="stable"'), `${language}: missing ranking stress block`);
+    assert(sheet.includes(context.esc(language === "en" ? stress.statement_en : stress.statement_bg)), `${language}: missing ranking stress statement`);
+    for (const row of stress.rows) assert(sheet.includes(context.esc(language === "en" ? row.label_en : row.label_bg)), `${language}: missing stress row ${row.parameter}`);
+    if (language === "bg") assert(!sheet.includes(context.esc(stress.statement_en)) && !sheet.includes("Ranking stress test"), "bg: English stress test leaked");
+    context.SCEN_STATE.compare = reversingComparison;
+    const reversingSheet = context.slide4SpreadsheetHtml();
+    const firstReversal = reversingComparison.comparison.ranking_stress_test.reversals[0];
+    assert(reversingSheet.includes('data-status="reverses"') && reversingSheet.includes(`→ ${context.esc(language === "en" ? "A first" : "Първо А")}`) && firstReversal.winner_code === "first_a", `${language}: missing ranking reversal`);
+    context.SCEN_STATE.compare = comparison;
 
     context.SCEN_STATE.compare = unpricedComparison;
     const unpricedSheet = context.slide4SpreadsheetHtml();
@@ -243,6 +256,7 @@ async function main() {
       const option = editedComparison.options.find(o => o.option === selected);
       assert(csv.startsWith("\uFEFF"), "CSV must preserve Bulgarian text");
       assert(csv.includes('"Table 4: Separate Monetary and Access Criteria"'), `${language}: missing decision export`);
+      assert(csv.includes('"Table 4b: Ranking Stress Test (one assumption at a time, team uncertainty band edges)"'), `${language}: missing stress export`);
       assert(csv.includes('"Stock Depletion Surcharge (EUR)","Bypass Setup Cost (EUR)","Any Hospital Isolation"'), `${language}: missing ledger terms`);
       assert(csv.includes(csvLine(["Run manifest (JSON)", JSON.stringify(editedComparison.run)])), `${language}: missing exact run provenance`);
       assert(csv.includes(csvLine(["Parameters (JSON)", JSON.stringify(editedComparison.parameters)])), `${language}: missing exact assumptions`);

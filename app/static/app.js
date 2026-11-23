@@ -1182,6 +1182,19 @@ function downloadComparisonCsv() {
       ...(dc.caveats || []).map((c) => ["Access caveat", c]),
     );
   }
+  const st = comp.ranking_stress_test;
+  if (st && Array.isArray(st.rows) && st.rows.length) {
+    const endCols = (e) => [value(e?.value), e?.outcome || "not_tested", e?.winner_code ?? "", value(e?.margin_eur)];
+    rows.push(
+      [],
+      ["Table 4b: Ranking Stress Test (one assumption at a time, team uncertainty band edges)", st.status],
+      ["Base lower-cost option", st.base_winner_code ?? ""],
+      ["Parameter", "Base Value", "Factor Band", "Low Value", "Low Outcome", "Low Winner", "Low Margin (EUR)", "High Value", "High Outcome", "High Winner", "High Margin (EUR)"],
+      ...st.rows.map((r) => [r.parameter, value(r.base_value), (r.factor_band || []).join("-"), ...endCols(r.low), ...endCols(r.high)]),
+      ["Stress statement", tr(st.statement_bg, st.statement_en)],
+      ["Stress method", tr(st.method_bg, st.method_en)],
+    );
+  }
   rows.push(
     [],
     ["Table 5: Assumptions and Provenance"],
@@ -1373,6 +1386,47 @@ function decisionCriteriaHtml(comp) {
     </div>`;
 }
 
+function rankingStressHtml(comp) {
+  const st = comp && comp.ranking_stress_test;
+  if (!st || !Array.isArray(st.rows) || !st.rows.length) return "";
+  const optLabel = (code) => {
+    const row = (comp.decision_criteria?.options || []).find((o) => o.code === code);
+    return row ? tr(row.label_bg, row.label_en) : code;
+  };
+  const num = (v) => Number(v).toLocaleString(locale(), { maximumFractionDigits: 2 });
+  const cell = (end) => {
+    if (!end || end.outcome === "not_tested") return `<td class="muted">${tr("на границата", "at bound")}</td>`;
+    const val = `${esc(num(end.value))}`;
+    if (end.outcome === "holds") return `<td>${val} · ${tr("запазва се", "holds")}</td>`;
+    if (end.outcome === "tie") return `<td class="txt-reported">${val} · ${tr("равенство", "tie")}</td>`;
+    return `<td class="txt-confirmed">${val} · <b>→ ${esc(optLabel(end.winner_code))}</b></td>`;
+  };
+  const rows = st.rows.map((r) => `
+      <tr data-outcome="${[r.low?.outcome, r.high?.outcome].includes("reverses") ? "reverses" : "holds"}">
+        <td>${esc(tr(r.label_bg, r.label_en))} <span class="muted">(${esc(num(r.base_value))} ${esc(tr(r.unit_bg, r.unit_en))})</span></td>
+        ${cell(r.low)}${cell(r.high)}
+      </tr>`).join("");
+  const head = st.status === "reverses"
+    ? tr(`Класирането се обръща в ${st.reversals.length} от ${st.tested_endpoints} проверки`, `Ranking reverses at ${st.reversals.length} of ${st.tested_endpoints} checks`)
+    : st.status === "near_tie"
+      ? tr(`Равенство в ${st.tie_endpoints} от ${st.tested_endpoints} проверки`, `Tie at ${st.tie_endpoints} of ${st.tested_endpoints} checks`)
+      : tr(`Класирането се запазва в ${st.held_endpoints} от ${st.tested_endpoints} проверки`, `Ranking holds at ${st.held_endpoints} of ${st.tested_endpoints} checks`);
+  return `
+    <div class="econ-box ranking-stress" data-status="${esc(st.status || "")}">
+      <b>${tr("Стрес тест на класирането (по едно допускане)", "Ranking stress test (one assumption at a time)")}: ${head}</b>
+      <table class="dc-table">
+        <thead><tr>
+          <th>${tr("Допускане (база)", "Assumption (base)")}</th>
+          <th>${tr("Долна граница", "Low edge")}</th>
+          <th>${tr("Горна граница", "High edge")}</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <p class="econ-note">${esc(tr(st.statement_bg || "", st.statement_en || ""))}</p>
+      <p class="econ-note muted">${esc(tr(st.method_bg || "", st.method_en || ""))}</p>
+    </div>`;
+}
+
 function delayCurveSvg(econ) {
   const curves = econ.options.filter((o) => o.timeline && o.timeline.length >= 2);
   if (!curves.length) return "";
@@ -1524,6 +1578,7 @@ function slide4SpreadsheetHtml() {
         "Cards, banner and verdict use the same comprehensive cost: time, isolation, fuel, CO₂ and logistics. This is a hypothetical repair plan, not a historical ledger. C1 here uses maximum detour × traffic; the cards below use assumed OD shares — different methods, not observed losses."
       )}</p>
       ${decisionCriteriaHtml(comp)}
+      ${rankingStressHtml(comp)}
       ${delayCurveSvg(econ)}
       <div class="econ-box">
         <b>${tr("Резултат за избрания ред:", "Summary for selected option:")} ${optTitle}</b>
@@ -2432,6 +2487,7 @@ function dynCompareHtml() {
       ${tr("Изолирани при Б:", "Isolated on B:")} <b>${fmt(cs.base_isolated_population_b || 0)}</b>${ji ? ` · ${tr("Заедно А+Б изол.:", "Joint A+B isolated:")} <b>${fmt(ji.isolated_pop_joint_ab)}</b>${ji.synergy_extra_isolated_pop > 0 ? ` (+${fmt(ji.synergy_extra_isolated_pop)} ${tr("синергия", "synergy")})` : ""}` : ""}
     </div>
     ${(d.data_gaps || []).length ? `<div class="econ-note txt-reported">${trList(d.data_gaps_bg, d.data_gaps).map(esc).join(" ")}</div>` : ""}
+    ${comp.ranking_stress_test?.tested_endpoints ? `<div class="econ-note ranking-stress-note" data-status="${esc(comp.ranking_stress_test.status)}">${esc(tr(comp.ranking_stress_test.statement_bg || "", comp.ranking_stress_test.statement_en || ""))}</div>` : ""}
     ${opts.map((o) => {
       const rng = o.science_indirect_breakdown?.uncertainty_range_eur;
       const tot = o.science_indirect_breakdown?.comprehensive_indirect_eur;

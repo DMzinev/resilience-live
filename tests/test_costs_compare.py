@@ -139,6 +139,35 @@ def test_decision_criteria_do_not_require_an_isolation_price(client):
         assert sb["non_isolation_eur"] == option["transport_only_eur"] + sb["emergency_logistics_eur"]
 
 
+def test_ranking_stress_test_names_single_assumption_reversals():
+    base = costs.compare_repair_options(mc_draws=0)["comparison"]
+    st = base["ranking_stress_test"]
+    assert st["status"] == "stable" and st["base_winner_code"] == base["lower_cost_code"] == "bypass_b_then_a"
+    rows = {r["parameter"]: r for r in st["rows"]}
+    assert (rows["repair_days_b"]["low"]["value"], rows["repair_days_b"]["high"]["value"]) == (4.5, 7.5)
+    assert rows["seasonal_multiplier"]["low"]["outcome"] == "not_tested"  # x0.8 is clamped to the 1.0 input floor
+    assert "bypass_setup_eur" not in rows and st["tested_endpoints"] == st["held_endpoints"] == 17
+    edge = costs.compare_repair_options(repair_days_b=7.5, mc_draws=0)["comparison"]
+    assert rows["repair_days_b"]["high"]["margin_eur"] == edge["difference_vs_runner_up_eur"]
+
+    near = costs.compare_repair_options(daily_isolation_eur_per_person=10.0, mc_draws=0)["comparison"]["ranking_stress_test"]
+    assert near["status"] == "reverses"
+    assert ("daily_isolation_eur_per_person", "low") in {(r["parameter"], r["side"]) for r in near["reversals"]}
+    assert all(r["winner_code"] == "first_a" for r in near["reversals"])
+    assert costs.compare_repair_options(daily_isolation_eur_per_person=8.0, mc_draws=0)["comparison"]["lower_cost_code"] == "first_a"
+    assert "Isolation cost 8 EUR/person-day → A first" in near["statement_en"]
+    assert "Разход за изолация 8 €/човеко-ден → Първо А" in near["statement_bg"]
+
+    priced = costs.compare_repair_options(bypass_setup_eur=45000, mc_draws=0)["comparison"]["ranking_stress_test"]
+    assert {"bypass_days_b", "bypass_setup_eur"} <= {r["parameter"] for r in priced["rows"]}
+    dyn = costs.compare_repair_options(region="burgas_south", crossing_a="X027", crossing_b="X045", mc_draws=0)
+    assert not {"bypass_days_b", "bypass_setup_eur"} & {r["parameter"] for r in dyn["comparison"]["ranking_stress_test"]["rows"]}
+
+    tie = costs.compare_repair_options(journeys_a=0, daily_isolation_eur_per_person=0, emergency_logistics_eur_per_person_day=0, mc_draws=0)
+    assert tie["comparison"]["ranking_stress_test"]["status"] == "not_applicable"
+    assert tie["comparison"]["ranking_stress_test"]["rows"] == []
+
+
 def test_hospital_isolation_warning_preserves_unknown_inputs():
     missing_duration = costs.compare_repair_options(repair_days_b=None, mc_draws=0)
     assert [o["hospital_constraint_breached"] for o in missing_duration["options"]] == [None, None, None, True]

@@ -128,6 +128,15 @@ audit-log actors render in Bulgarian. A drift test checks that the rule codes in
 `fusion.py`, the labels in `i18n_bg.py`, the adapters' evidence kinds and the
 frontend map stay in sync.
 
+The A/B repair comparison now carries a ranking stress test (startup plan §4.D,
+"show conditions that reverse the ranking"). Each of up to ten assumptions is
+moved alone to the edges of its team uncertainty band (the same bands as the
+Monte Carlo), clamped to the input bounds, and the comparison is re-run. Every
+endpoint is reported as holding, tying or reversing, with the new leader and
+its margin. Endpoints are not probabilities and the bands are not calibrated.
+Bypass inputs are only stressed when a bypass is evaluated. The result appears
+under the decision criteria in both languages and is exported as CSV Table 4b.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

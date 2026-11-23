@@ -1283,6 +1283,180 @@ def _decision_criteria(
     return result
 
 
+# (input, factor band, label EN, label BG, unit EN, unit BG); bands match the Monte Carlo team bands.
+_STRESS_PARAMS: tuple[tuple[str, tuple[float, float], str, str, str, str], ...] = (
+    ("value_of_time_eur", (0.80, 1.20), "Value of time", "Стойност на времето", "EUR/person-hour", "€/човекочас"),
+    ("daily_isolation_eur_per_person", (0.80, 1.20), "Isolation cost", "Разход за изолация", "EUR/person-day", "€/човеко-ден"),
+    ("emergency_logistics_eur_per_person_day", (0.80, 1.20), "Relief logistics cost", "Разход за спешна логистика", "EUR/person-day", "€/човеко-ден"),
+    ("journeys_a", assumptions.TRAFFIC_FACTOR_BOUNDS, "Road A daily traffic", "Дневен трафик по Път А", "vehicles/day", "автомобила/ден"),
+    ("occupancy", assumptions.OCCUPANCY_JITTER_BOUNDS, "Vehicle occupancy", "Заетост на автомобилите", "people/vehicle", "души/автомобил"),
+    ("seasonal_multiplier", assumptions.POPULATION_FACTOR_BOUNDS, "Seasonal population multiplier", "Сезонен множител на населението", "x", "x"),
+    ("repair_days_a", assumptions.DURATION_FACTOR_BOUNDS, "Road A repair duration", "Продължителност на ремонта на Път А", "days", "дни"),
+    ("repair_days_b", assumptions.DURATION_FACTOR_BOUNDS, "Road B repair duration", "Продължителност на ремонта на Път Б", "days", "дни"),
+    ("bypass_days_b", assumptions.DURATION_FACTOR_BOUNDS, "Days until the 4x4 bypass opens", "Дни до отваряне на 4×4 обхода", "days", "дни"),
+    ("bypass_setup_eur", (0.85, 1.25), "Bypass setup cost", "Разход за изграждане на обхода", "EUR", "€"),
+)
+
+
+def _stress_value_text(v: float) -> str:
+    return f"{v:,.0f}" if abs(v - round(v)) < 1e-9 else f"{v:,.2f}"
+
+
+def _ranking_stress_test(
+    base_args: dict[str, Any],
+    base_code: str | None,
+    base_status: str,
+    bypass_available: bool,
+    corridor: dict[str, Any] | None,
+    tie_tolerance_eur: float,
+) -> dict[str, Any]:
+    """Screen which single assumption, moved to the edge of its uncertainty band, reverses the ranking.
+
+    Inputs move one at a time to the low/high edge of the same team bands the Monte Carlo samples, clamped to
+    validated input ranges, while every other input stays at its base value. Joint variation is covered by
+    win_probabilities; this test names reversing conditions and is not a probability.
+    """
+    result: dict[str, Any] = {
+        "method": "one_at_a_time_band_endpoints",
+        "method_en": (
+            "Each assumption is moved alone to the low and high edge of its team uncertainty band (the bands used by the "
+            "Monte Carlo), clamped to valid input ranges; this screens for reversing conditions and is not a probability."
+        ),
+        "method_bg": (
+            "Всяко допускане се премества самостоятелно до долната и горната граница на диапазона си на несигурност "
+            "(същите диапазони като в Монте Карло), в рамките на валидните входни стойности; това открива условия за "
+            "обръщане на класирането и не е вероятност."
+        ),
+        "base_winner_code": base_code,
+        "status": "not_applicable",
+        "tested_endpoints": 0,
+        "held_endpoints": 0,
+        "tie_endpoints": 0,
+        "reversals": [],
+        "closest_margin": None,
+        "rows": [],
+        "statement_en": "Stress test not run: the base comparison has no single lower-cost option.",
+        "statement_bg": "Стрес тестът не е изпълнен: базовото сравнение няма единствен вариант с по-нисък разход.",
+    }
+    if base_status != "conditional_comparison" or base_code is None:
+        return result
+
+    reversals: list[dict[str, Any]] = []
+    ties: list[dict[str, Any]] = []
+    closest: dict[str, Any] | None = None
+    tested = held = 0
+    for name, band, label_en, label_bg, unit_en, unit_bg in _STRESS_PARAMS:
+        base_val = base_args.get(name)
+        if base_val is None:
+            continue
+        if name in ("bypass_days_b", "bypass_setup_eur") and not bypass_available:
+            continue
+        if name == "bypass_setup_eur" and base_val <= 0:
+            continue
+        spec = assumptions.INPUT_BOUNDS[name]
+        lo, hi = float(spec["min"]), float(spec["max"])
+        if name == "bypass_days_b" and base_args.get("repair_days_b") is not None:
+            hi = min(hi, float(base_args["repair_days_b"]))
+        if name == "repair_days_b" and base_args.get("bypass_days_b") is not None:
+            lo = max(lo, float(base_args["bypass_days_b"]))
+        row: dict[str, Any] = {
+            "parameter": name, "label_en": label_en, "label_bg": label_bg, "unit_en": unit_en, "unit_bg": unit_bg,
+            "base_value": base_val, "factor_band": list(band),
+        }
+        for side, factor in (("low", band[0]), ("high", band[1])):
+            val = round(min(hi, max(lo, float(base_val) * factor)), 4)
+            end: dict[str, Any] = {"value": val, "winner_code": None, "margin_eur": None, "outcome": "not_tested"}
+            row[side] = end
+            if abs(val - float(base_val)) < 1e-9:
+                continue
+            try:
+                res = compare_repair_options(**{**base_args, name: val}, mc_draws=0, _stress=False, _corridor=corridor)
+            except ValueError:
+                continue
+            comp = res["comparison"]
+            if comp["status"] not in ("conditional_comparison", "tie"):
+                continue
+            tested += 1
+            end["margin_eur"] = comp["difference_vs_runner_up_eur"]
+            hit = {
+                "parameter": name, "side": side, "value": val, "label_en": label_en, "label_bg": label_bg,
+                "unit_en": unit_en, "unit_bg": unit_bg, "margin_eur": end["margin_eur"],
+            }
+            if comp["status"] == "tie":
+                end["outcome"] = "tie"
+                ties.append(hit)
+            elif comp["lower_cost_code"] == base_code:
+                end["outcome"] = "holds"
+                end["winner_code"] = base_code
+                held += 1
+                if end["margin_eur"] is not None and (closest is None or end["margin_eur"] < closest["margin_eur"]):
+                    closest = hit
+            else:
+                end["outcome"] = "reverses"
+                end["winner_code"] = comp["lower_cost_code"]
+                reversals.append({**hit, "winner_code": comp["lower_cost_code"]})
+        result["rows"].append(row)
+
+    result.update({
+        "tested_endpoints": tested, "held_endpoints": held, "tie_endpoints": len(ties),
+        "reversals": reversals, "closest_margin": closest,
+        "status": "reverses" if reversals else "near_tie" if ties else "stable" if tested else "not_applicable",
+    })
+    if not tested:
+        result["statement_en"] = "Stress test not run: no assumption could be moved within its valid range."
+        result["statement_bg"] = "Стрес тестът не е изпълнен: нито едно допускане не може да се промени във валидния диапазон."
+        return result
+    w_en, w_bg = _DECISION_LABELS.get(base_code, (base_code, base_code))
+    side_en = {"low": "low edge", "high": "high edge"}
+    side_bg = {"low": "долна граница", "high": "горна граница"}
+    if reversals:
+        en_items = []
+        bg_items = []
+        for r in reversals:
+            n_en, n_bg = _DECISION_LABELS.get(r["winner_code"], (r["winner_code"], r["winner_code"]))
+            v = _stress_value_text(r["value"])
+            en_items.append(f"{r['label_en']} {v} {r['unit_en']} → {n_en}")
+            bg_items.append(f"{r['label_bg']} {v} {r['unit_bg']} → {n_bg}")
+        result["statement_en"] = (
+            f"{w_en} stays lowest at {held} of {tested} tested endpoints. The ranking reverses at: " + "; ".join(en_items) + "."
+        )
+        result["statement_bg"] = (
+            f"{w_bg} остава с най-нисък разход в {held} от {tested} тествани крайни точки. Класирането се обръща при: "
+            + "; ".join(bg_items) + "."
+        )
+    elif ties:
+        en_items = [f"{t['label_en']} {_stress_value_text(t['value'])} {t['unit_en']}" for t in ties]
+        bg_items = [f"{t['label_bg']} {_stress_value_text(t['value'])} {t['unit_bg']}" for t in ties]
+        result["statement_en"] = (
+            f"{w_en} is not beaten at any of {tested} tested endpoints, but the leading options tie within "
+            f"{tie_tolerance_eur:g} EUR at: " + "; ".join(en_items) + "."
+        )
+        result["statement_bg"] = (
+            f"{w_bg} не е изпреварен в нито една от {tested} тествани крайни точки, но водещите варианти са равни "
+            f"(разлика до {tie_tolerance_eur:g} €) при: " + "; ".join(bg_items) + "."
+        )
+    else:
+        result["statement_en"] = (
+            f"{w_en} stays lowest at all {tested} tested endpoints when one assumption at a time moves to the edge of its "
+            "uncertainty band."
+        )
+        result["statement_bg"] = (
+            f"{w_bg} остава с най-нисък разход във всички {tested} тествани крайни точки при промяна на по едно "
+            "допускане до границата на диапазона му на несигурност."
+        )
+    if closest is not None:
+        v = _stress_value_text(closest["value"])
+        result["statement_en"] += (
+            f" Smallest remaining margin: {closest['margin_eur']:,} EUR ({closest['label_en']}, "
+            f"{side_en[closest['side']]}: {v} {closest['unit_en']})."
+        )
+        result["statement_bg"] += (
+            f" Най-малка запазена разлика: {closest['margin_eur']:,} € ({closest['label_bg']}, "
+            f"{side_bg[closest['side']]}: {v} {closest['unit_bg']})."
+        )
+    return result
+
+
 def _dynamic_corridor_inputs(region: str, crossing_a: str, crossing_b: str) -> dict[str, Any]:
     if crossing_a == crossing_b:
         raise ValueError("crossing_a and crossing_b must be distinct crossings.")
@@ -1386,6 +1560,8 @@ def compare_repair_options(
     stock_depletion_multiplier: float = 1.0,
     bypass_setup_eur: float = 0.0,
     mc_draws: int = 200,
+    _stress: bool = True,
+    _corridor: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compare Road A vs Road B repair sequences with conditional objective ranking.
 
@@ -1415,6 +1591,7 @@ def compare_repair_options(
         data_gaps_bg.append(bg)
 
     joint_interaction: dict[str, Any] | None = None
+    corridor: dict[str, Any] | None = None
     if dynamic_mode:
         if region_clean and (not crossing_a or not crossing_b):
             raise ValueError(
@@ -1423,7 +1600,7 @@ def compare_repair_options(
             )
         if not crossing_a or not crossing_b:
             raise ValueError("Provide both crossing_a and crossing_b for dynamic regional A/B comparison.")
-        corridor = _dynamic_corridor_inputs(region_clean or "burgas_south", crossing_a, crossing_b)
+        corridor = _corridor if _corridor is not None else _dynamic_corridor_inputs(region_clean or "burgas_south", crossing_a, crossing_b)
         detour_min_a = corridor["detour_min_a"]
         detour_km_a = corridor["detour_km_a"]
         base_iso_pop_b = corridor["base_iso_pop_b"]
@@ -2007,6 +2184,20 @@ def compare_repair_options(
         stock_depletion_threshold_days, stock_depletion_multiplier, tie_tolerance_eur,
     )
 
+    ranking_stress_test = _ranking_stress_test(
+        {
+            "journeys_a": journeys_a, "occupancy": occupancy, "seasonal_multiplier": seasonal_multiplier,
+            "value_of_time_eur": value_of_time_eur, "daily_isolation_eur_per_person": daily_isolation_eur_per_person,
+            "repair_days_a": repair_days_a, "repair_days_b": repair_days_b, "bypass_days_b": bypass_days_b,
+            "voc_eur_per_km": voc_eur_per_km, "co2_g_per_km": co2_g_per_km, "carbon_eur_per_tonne": carbon_eur_per_tonne,
+            "emergency_logistics_eur_per_person_day": emergency_logistics_eur_per_person_day,
+            "region": region, "crossing_a": crossing_a, "crossing_b": crossing_b,
+            "stock_depletion_threshold_days": stock_depletion_threshold_days,
+            "stock_depletion_multiplier": stock_depletion_multiplier, "bypass_setup_eur": bypass_setup_eur,
+        },
+        lower_code, comp_status, bypass_available, corridor, tie_tolerance_eur,
+    ) if _stress else None
+
     settlements = [
         {
             **s,
@@ -2146,6 +2337,7 @@ def compare_repair_options(
             "switching_isolation_eur_per_person_day_opt1_vs_opt3": switching_iso,
             "switching_vs_winner": switching_vs_winner,
             "decision_criteria": decision_criteria,
+            "ranking_stress_test": ranking_stress_test,
             "bypass_max_affordable_eur": bypass_max_affordable_eur,
             "win_probabilities": win_probabilities,
             "mc_draws": mc_draws if win_probabilities else 0,
