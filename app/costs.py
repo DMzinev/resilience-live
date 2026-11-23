@@ -903,7 +903,11 @@ def evaluate(
                 "vehicle_occupancy (C1)",
             ],
             "report": assumptions.assumptions_report({
-                "seasonal_multiplier": seasonal_multiplier,
+                **assumptions.supplied_overrides(
+                    seasonal_multiplier=(seasonal_multiplier, assumptions.SEASONAL_MULTIPLIER_DEFAULT),
+                    occupancy=(occupancy, assumptions.DEFAULT_OCCUPANCY),
+                    value_of_time=(value_of_time, assumptions.DEFAULT_VALUE_OF_TIME_EUR),
+                ),
                 "draws": draws,
                 "seed": seed,
             }),
@@ -2410,14 +2414,16 @@ def compare_repair_options(
             "+ excess CO2 + assumed settlement isolation cost + civil-protection relief logistics. "
             "C1 detour person-hours and C3 wall-clock isolation person-hours are never summed as raw hours."
         ),
-        "assumptions": assumptions.assumptions_report({
-            "seasonal_multiplier": seasonal_multiplier if seasonal_multiplier is not None else assumptions.SEASONAL_MULTIPLIER_DEFAULT,
-            "occupancy": occupancy if occupancy is not None else assumptions.DEFAULT_OCCUPANCY,
-            "value_of_time": value_of_time_eur if value_of_time_eur is not None else assumptions.DEFAULT_VALUE_OF_TIME_EUR,
-            "daily_isolation_eur_per_person": daily_isolation_eur_per_person if daily_isolation_eur_per_person is not None else assumptions.DEFAULT_DAILY_ISOLATION_COST_EUR,
-            "voc_eur_per_km": voc_eur_per_km if voc_eur_per_km is not None else assumptions.DEFAULT_VEHICLE_OPERATING_COST_EUR_KM,
-            "co2_g_per_km": co2_g_per_km if co2_g_per_km is not None else assumptions.DEFAULT_CO2_G_PER_VEH_KM,
-            "carbon_eur_per_tonne": carbon_eur_per_tonne if carbon_eur_per_tonne is not None else assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE,
-            "emergency_logistics_eur_per_person_day": emergency_logistics_eur_per_person_day if emergency_logistics_eur_per_person_day is not None else assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY,
-        }),
+        "assumptions": assumptions.assumptions_report(assumptions.supplied_overrides(
+            seasonal_multiplier=(seasonal_multiplier, assumptions.SEASONAL_MULTIPLIER_DEFAULT),
+            occupancy=(occupancy, assumptions.DEFAULT_OCCUPANCY),
+            value_of_time=(value_of_time_eur, assumptions.DEFAULT_VALUE_OF_TIME_EUR),
+            daily_isolation_eur_per_person=(daily_isolation_eur_per_person, assumptions.DEFAULT_DAILY_ISOLATION_COST_EUR),
+            voc_eur_per_km=(voc_eur_per_km, assumptions.DEFAULT_VEHICLE_OPERATING_COST_EUR_KM),
+            co2_g_per_km=(co2_g_per_km, assumptions.DEFAULT_CO2_G_PER_VEH_KM),
+            carbon_eur_per_tonne=(carbon_eur_per_tonne, assumptions.DEFAULT_CARBON_PRICE_EUR_PER_TONNE),
+            emergency_logistics_eur_per_person_day=(
+                emergency_logistics_eur_per_person_day, assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY,
+            ),
+        )),
     })

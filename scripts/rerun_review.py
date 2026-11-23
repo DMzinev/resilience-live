@@ -51,6 +51,13 @@ def _print_report(report: dict) -> None:
     print(f"Code version   : package {report.get('package_code_version')} / verifier {report.get('verifier_code_version')}")
     print(f"Integrity      : {'OK' if report.get('integrity_ok') else 'FAILED'} "
           f"(sha256 {str(report.get('expected_output_sha256'))[:16]})")
+    if report.get("checklist_ok") is not None:
+        print(f"Checklist      : {report.get('checklist_items')} checks, "
+              f"{'intact' if report['checklist_ok'] else 'EDITED'}")
+    signoff = report.get("reviewer_signoff")
+    if signoff:
+        print(f"Sign-off       : {signoff.get('outcome') or 'no outcome'} by {signoff.get('reviewer') or '?'} "
+              f"({signoff.get('reviewed_at') or 'undated'}; not covered by the digest)")
     print(f"Verdict        : {str(report.get('verdict')).upper()} - {report.get('reason')}")
     if "decision_reproduced" in report:
         print(f"Decision       : {'reproduced' if report['decision_reproduced'] else 'CHANGED'} "

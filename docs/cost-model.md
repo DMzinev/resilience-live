@@ -192,13 +192,28 @@ The identifier is a reproducibility aid, not proof of data accuracy.
 `POST /v1/review/package` (`kind`: `compare` or `scenario`) runs the request
 without caches and returns one JSON file. The UI button "Review package /
 Пакет за проверка" next to the comparison CSV downloads it for the inputs that
-are currently on screen. The file holds:
+are currently on screen. The same button appears under the assumptions table
+of the S1, S2 and single-crossing scenario reports; it is not offered for
+uploaded flood polygons or live incidents. The file holds:
 
 - the validated request with all defaults filled in
 - the full response, including the run manifest, assumptions and data gaps
 - a decision summary (for compare: the lower-cost option, the access criterion,
   the ranking stress-test status and the comprehensive EUR per option)
 - `output_sha256`, a SHA-256 of the canonical response JSON
+- `review_checklist`: bilingual checks derived only from the stored response,
+  protected by `checklist_sha256`. It names the unverified and user-supplied
+  assumptions and the data gaps. For compare runs it also lists the parameters
+  that tie or reverse the ranking inside their stress band, and the decision
+  caveats. For scenarios it adds the traffic source and the Monte Carlo draws
+  and seed.
+- `reviewer_signoff`: blank fields (reviewer, organisation, date, outcome
+  `accepted`, `accepted_with_caveats` or `rejected`, notes) for the reviewer to
+  complete. No digest covers them, so they record a review but do not prove it.
+
+An assumption counts as user-supplied only when its value differs from the
+documented default. The API fills defaults before the engine runs, so a value
+equal to the default stays labelled as the unverified team assumption.
 
 The digest excludes only `run.generated_at` and `run.hazard_sources[*].retrieved_at`,
 because these timestamps change on every run. The digest is a checksum that
@@ -219,7 +234,7 @@ field path; long strings are shown around the first differing character.
 |---|---|---|
 | `match` | Every stored field is reproduced exactly | 0 |
 | `mismatch` | The rerun differs; the report names the fields and whether the decision changed | 1 |
-| `tampered` | The stored response no longer matches its own digest | 1 |
+| `tampered` | The stored response no longer matches its own digest, or the checklist was edited or removed | 1 |
 | `not_reproducible_offline` | The scenario depends on live incident state | 2 |
 | invalid input | The file is malformed or its request is no longer valid (HTTP 422) | 2 |
 

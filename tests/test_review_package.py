@@ -63,6 +63,46 @@ def test_scenario_verify_reruns_without_cache(client):
     assert report["differing_fields"] == 0
 
 
+def test_compare_checklist_names_parameters_that_reverse_the_ranking(client):
+    pkg = _package(client, "compare", {"daily_isolation_eur_per_person": 10, "mc_draws": 0})
+    checklist = pkg["review_checklist"]
+    items = {i["id"]: i for i in checklist["items"]}
+    assert {"rerun", "inputs", "unverified_assumptions", "user_supplied_inputs", "data_gaps",
+            "ranking_stress", "caveats"} <= set(items)
+    assert "'reverses'" in items["ranking_stress"]["check_en"] and "'reverses'" in items["ranking_stress"]["check_bg"]
+    sensitive = {p["parameter"]: p for p in checklist["decision_sensitive_parameters"]}
+    assert sensitive["daily_isolation_eur_per_person"]["low_outcome"] == "reverses"
+    assert checklist["caveats"] == pkg["response"]["comparison"]["decision_criteria"]["caveats"]
+    assert checklist["user_supplied_inputs"] == ["economic.default_daily_isolation_cost_eur"]  # defaults stay team-owned
+
+
+def test_scenario_checklist_is_tamper_checked_and_signoff_is_reported(client):
+    pkg = _package(client, "scenario", {"crossings": ["X045", "X027"], "hours": 48, "journeys": 2500,
+                                        "occupancy": 1.5, "traffic_mode": "user"})
+    checklist = pkg["review_checklist"]
+    items = {i["id"]: i for i in checklist["items"]}
+    assert {"rerun", "inputs", "unverified_assumptions", "data_gaps", "uncertainty"} <= set(items)
+    assert "(journeys)" in items["inputs"]["check_en"] and "(journeys)" in items["inputs"]["check_bg"]
+    assert checklist["data_gaps"] == pkg["response"]["data_gaps"]
+    assert len(checklist["data_gaps_bg"]) == len(checklist["data_gaps"]) > 0
+    assert checklist["user_supplied_inputs"] == [] and "user_supplied_inputs" not in items  # 1.0 is the default
+    assert pkg["reviewer_signoff"]["outcome"] is None
+
+    pkg["reviewer_signoff"].update(reviewer="A. Reviewer", outcome="accepted_with_caveats")
+    report = client.post("/v1/review/verify", json=pkg).json()
+    assert report["verdict"] == "match" and report["checklist_ok"] is True, report
+    assert report["reviewer_signoff"]["outcome"] == "accepted_with_caveats"
+
+    pkg["review_checklist"]["data_gaps"] = []
+    report = client.post("/v1/review/verify", json=pkg).json()
+    assert report["verdict"] == "tampered" and report["checklist_ok"] is False
+    del pkg["review_checklist"]
+    assert client.post("/v1/review/verify", json=pkg).json()["verdict"] == "tampered"
+
+    pkg["reviewer_signoff"]["outcome"] = "approved"
+    assert client.post("/v1/review/verify", json=pkg).status_code == 422
+
+
 def test_invalid_packages_are_rejected(client):
     assert client.post("/v1/review/verify", json={"schema": "other"}).status_code == 422
     assert client.post("/v1/review/verify", content=b"not json",
@@ -85,6 +125,7 @@ def test_cli_reruns_package_offline(client, tmp_path):
                         encoding="utf-8", env=env, cwd=tmp_path, timeout=180)
     assert ok.returncode == 0, ok.stdout + ok.stderr
     assert "Verdict        : MATCH" in ok.stdout
+    assert "checks, intact" in ok.stdout
 
     tampered = subprocess.run([sys.executable, script, str(bad)], capture_output=True, text=True,
                               encoding="utf-8", env=env, cwd=tmp_path, timeout=180)

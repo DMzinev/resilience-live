@@ -150,6 +150,15 @@ CEMS_ATTRIBUTION = "© European Union, Copernicus Emergency Management Service"
 OSM_ATTRIBUTION = "© OpenStreetMap contributors (ODbL)"
 
 
+def supplied_overrides(**values: tuple[Any, Any]) -> dict[str, Any]:
+    """Keep only (value, default) pairs whose value differs from the documented default.
+
+    API models fill defaults before the engine runs, so presence alone cannot show a user choice; a value
+    equal to the default stays labelled as the unverified team assumption it is.
+    """
+    return {k: v for k, (v, default) in values.items() if v is not None and v != default}
+
+
 def assumptions_report(overrides: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Return every assumed constant with its current value, unit, owner, and provenance."""
     ov = overrides or {}

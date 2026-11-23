@@ -158,6 +158,19 @@ async function main() {
     assert(cards.includes(context.esc(language === "en" ? cost.brief.narrative : cost.brief.narrative_bg)), `${language}: missing localized briefing narrative`);
     for (const a of cost.brief.priority_actions) assert(cards.includes(context.esc(language === "en" ? a.action : a.action_bg)), `${language}: missing localized priority action`);
     for (const g of (language === "en" ? cost.data_gaps : cost.data_gaps_bg)) assert(cards.includes(context.esc(g)), `${language}: missing localized data gap`);
+    assert(!cards.includes('data-kind="scenario"'), `${language}: scenario review button shown without a stored request`);
+    context.SCEN_STATE.cost = cost;
+    context.SCEN_STATE.costRequest = { region: "emsr738", event_id: "EMSR738", hours: null, traffic_mode: "road_class_default", seasonal_multiplier: 1 };
+    const reviewCards = context.costCardsHtml(cost, cost.brief, false);
+    assert(reviewCards.includes('data-action="reviewPackage" data-kind="scenario"') && reviewCards.includes(language === "en" ? ">Review package</button>" : ">Пакет за проверка</button>"), `${language}: missing scenario review package button`);
+    assert(!context.costCardsHtml(structuredClone(cost), cost.brief, false).includes('data-kind="scenario"'), `${language}: scenario review button shown for a result that is not the stored run`);
+    context.reviewPkg = { schema: "resilience-live/review-package@1", run_id: "99ff00aa11bb22cc", request: context.SCEN_STATE.costRequest };
+    const scenBtn = { textContent: "Review package", disabled: false, title: "" };
+    await context.downloadReviewPackage(scenBtn, "scenario");
+    assert(context.postedReview.kind === "scenario" && context.postedReview.request === context.SCEN_STATE.costRequest, `${language}: scenario review package must post the displayed scenario request`);
+    assert(context.downloadedName === "resilience-review-99ff00aa11bb.json", `${language}: wrong scenario review package name ${context.downloadedName}`);
+    context.SCEN_STATE.cost = undefined;
+    context.SCEN_STATE.costRequest = undefined;
     if (language === "bg") {
       assert(!cards.includes(context.esc(cost.brief.narrative)) && !cards.includes(">low<") && !cards.includes(">medium<"), "bg: English briefing leaked");
     }

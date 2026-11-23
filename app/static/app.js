@@ -684,7 +684,7 @@ const ACTIONS = {
   showCap: (d) => showCap(d.id),
   downloadCap: (d) => downloadCapXml(d.id),
   csv: () => downloadComparisonCsv(),
-  reviewPackage: (_, el) => downloadReviewPackage(el),
+  reviewPackage: (d, el) => downloadReviewPackage(el, d.kind === "scenario" ? "scenario" : "compare"),
   repairCsv: () => downloadRepairPlanCsv(),
   copyLink: (_, el) => copyShareLink(el),
   print: () => window.print(),
@@ -1085,8 +1085,8 @@ function downloadCapXml(id) {
   downloadTextFile(`resilience-cap-${String(id).replace(/[^a-zA-Z0-9_-]/g, "")}.xml`, "application/xml;charset=utf-8;", xml);
 }
 
-async function downloadReviewPackage(btn) {
-  const request = SCEN_STATE.compareRequest;
+async function downloadReviewPackage(btn, kind = "compare") {
+  const request = kind === "scenario" ? SCEN_STATE.costRequest : SCEN_STATE.compareRequest;
   if (!request) return;
   const prev = btn ? btn.textContent : "";
   const flash = (text) => {
@@ -1096,7 +1096,7 @@ async function downloadReviewPackage(btn) {
   };
   if (btn) btn.disabled = true;
   try {
-    const pkg = await postJson("/v1/review/package", { kind: "compare", request });
+    const pkg = await postJson("/v1/review/package", { kind, request });
     const id = String(pkg.run_id || "run").replace(/[^a-f0-9]/gi, "").slice(0, 12) || "run";
     downloadTextFile(`resilience-review-${id}.json`, "application/json;charset=utf-8;", JSON.stringify(pkg, null, 2));
     flash(tr("Изтеглено", "Downloaded"));
@@ -1539,7 +1539,7 @@ function slide4SpreadsheetHtml() {
         <div class="flex-actions">
           <button type="button" class="ghost" data-action="copyLink" title="${tr("Копирай споделяем линк към сценария", "Copy shareable scenario link")}">${tr("Копирай линк", "Copy link")}</button>
           <button type="button" class="ghost" data-action="csv" title="${tr("Изтегли сравнението, критериите и допусканията в CSV", "Export comparison, decision criteria and assumptions to CSV")}">CSV</button>
-          <button type="button" class="ghost" data-action="reviewPackage" title="${tr("Пакет за независима проверка: входове, резултат и SHA-256; повтаря се с scripts/rerun_review.py", "Independent review package: inputs, output and SHA-256; rerun with scripts/rerun_review.py")}">${tr("Пакет за проверка", "Review package")}</button>
+          <button type="button" class="ghost" data-action="reviewPackage" title="${tr("Пакет за независима проверка: входове, резултат, SHA-256 и списък за проверка; повтаря се с scripts/rerun_review.py", "Independent review package: inputs, output, SHA-256 and reviewer checklist; rerun with scripts/rerun_review.py")}">${tr("Пакет за проверка", "Review package")}</button>
           <button type="button" class="ghost" data-action="print" title="${tr("Печат или PDF отчет", "Print or save PDF brief")}">${tr("Печат", "Print")}</button>
         </div>
       </div>
@@ -1719,6 +1719,7 @@ async function selectMode(mode) {
   if (mode === "live") {
     SCEN_STATE.loading = false;
     SCEN_STATE.cost = null;
+    SCEN_STATE.costRequest = null;
     SCEN_STATE.brief = null;
     try {
       await loadNetwork("burgas_south", true);
@@ -1781,6 +1782,7 @@ async function runSelectedScenario(seqOverride) {
       if (ACTIVE_REGION !== targetRegion) await loadNetwork(targetRegion, true);
       if (mySeq !== scenReqSeq) return;
       SCEN_STATE.cost = cached.cost;
+      SCEN_STATE.costRequest = payload;
       SCEN_STATE.brief = cached.brief;
       SCEN_STATE.costAt = new Date().toISOString();
       return;
@@ -1794,6 +1796,7 @@ async function runSelectedScenario(seqOverride) {
     if (mySeq !== scenReqSeq) return;
     SCEN_CACHE[cacheKey] = { cost: costJson, brief: briefJson };
     SCEN_STATE.cost = costJson;
+    SCEN_STATE.costRequest = payload;
     SCEN_STATE.brief = briefJson;
     SCEN_STATE.costAt = new Date().toISOString();
   } catch (err) {
@@ -2285,7 +2288,8 @@ function costCardsHtml(cost, brief, compact = true) {
       <table><tr><th>${tr("Параметър", "Parameter")}</th><th>${tr("Стойност", "Value")}</th><th>${tr("Източник", "Source")}</th></tr>
         ${assumpRows.map((a) => `<tr><td><code>${esc(a.name)}</code></td><td>${esc(typeof a.value === "object" ? JSON.stringify(a.value) : trTerm(a.value))} ${esc(trTerm(a.unit || ""))}</td><td class="muted">${esc(trTerm(a.owner))}</td></tr>`).join("")}
       </table>
-    </div>`;
+    </div>
+    ${SCEN_STATE.costRequest && cost === SCEN_STATE.cost ? `<div class="mt-8"><button type="button" class="ghost" data-action="reviewPackage" data-kind="scenario" title="${tr("Пакет за независима проверка на този сценарий: входове, резултат, SHA-256 и списък за проверка; повтаря се с scripts/rerun_review.py", "Independent review package for this scenario: inputs, output, SHA-256 and reviewer checklist; rerun with scripts/rerun_review.py")}">${tr("Пакет за проверка", "Review package")}</button></div>` : ""}`;
 
   if (compact && ACTIVE_MODE === "s1") {
     return `${slide4SpreadsheetHtml()}
@@ -2612,7 +2616,7 @@ function renderAnalystTab() {
     try {
       const cost = await postJson("/v1/costs/scenario", { ...payload, include_brief: true });
       if (mySeq !== scenReqSeq) return;
-      SCEN_STATE.cost = cost; SCEN_STATE.brief = cost.brief;
+      SCEN_STATE.cost = cost; SCEN_STATE.costRequest = payload; SCEN_STATE.brief = cost.brief;
       SCEN_STATE.costAt = new Date().toISOString();
     } catch (err) { if (mySeq === scenReqSeq) SCEN_STATE.error = err.message; }
     finally { if (mySeq === scenReqSeq) { SCEN_STATE.loading = false; paintScenarioOverlay(); renderSituation(); renderAnalystTab(); } }
@@ -2639,6 +2643,7 @@ function renderAnalystTab() {
       if (ACTIVE_REGION !== "burgas_south") await loadNetwork("burgas_south", false);
       if (mySeq !== scenReqSeq) return;
       SCEN_STATE.cost = res;
+      SCEN_STATE.costRequest = null;
       SCEN_STATE.brief = null;
       SCEN_STATE.costAt = new Date().toISOString();
     } catch (err) {
@@ -2940,7 +2945,7 @@ async function loadRepair(force = false) {
     if (mySeq !== repairReqSeq) return;
     ACTIVE_MODE = "repair";
     ACTIVE_REGION = REPAIR_REGION;
-    SCEN_STATE.cost = null; SCEN_STATE.brief = null;
+    SCEN_STATE.cost = null; SCEN_STATE.costRequest = null; SCEN_STATE.brief = null;
     map.closePopup();
     if (networkLayer) { networkLayer.remove(); networkLayer = null; }
     if (settlementLayer) { settlementLayer.remove(); settlementLayer = null; }

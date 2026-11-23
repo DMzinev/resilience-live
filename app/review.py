@@ -7,6 +7,10 @@ digest of the canonical response. Anyone with the repository can rerun it offlin
 The digest is an integrity checksum, not a signature: it shows whether the stored output was edited
 after export and whether a rerun reproduces it, not who produced it. Only wall-clock provenance
 timestamps are excluded from the digest; every number, label and data gap is covered.
+
+Each package also carries a reviewer checklist derived from the stored response (unverified and
+user-supplied assumptions, data gaps, ranking stress test and caveats), protected by its own
+checksum, and a blank ``reviewer_signoff`` block that the reviewer completes and that no digest covers.
 """
 from __future__ import annotations
 
@@ -148,6 +152,167 @@ def decision_summary(kind: str, response: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _check(check_id: str, en: str, bg: str, evidence: str) -> dict[str, str]:
+    return {"id": check_id, "check_en": en, "check_bg": bg, "evidence": evidence}
+
+
+def review_checklist(kind: str, response: dict[str, Any]) -> dict[str, Any]:
+    """Reviewer checklist derived only from the stored response, so it lists what this run relies on."""
+    raw = response.get("assumptions")
+    rows = raw if isinstance(raw, list) else (raw or {}).get("report") or []
+    rows = [r for r in rows if isinstance(r, dict)]
+    unverified = sorted({r.get("name") for r in rows if "unverified" in str(r.get("provenance_status") or "")} - {None})
+    supplied = sorted({r.get("name") for r in rows if r.get("provenance_status") == "user_supplied"} - {None})
+    gaps = [g for g in response.get("data_gaps") or [] if isinstance(g, str)]
+    assumptions_path = "$.assumptions" if isinstance(raw, list) else "$.assumptions.report"
+
+    items = [_check(
+        "rerun",
+        "Rerun this package offline with scripts/rerun_review.py and confirm the verdict is MATCH; "
+        "record any differing fields.",
+        "Изпълнете пакета повторно офлайн със scripts/rerun_review.py и потвърдете резултат MATCH; "
+        "опишете всички различаващи се полета.",
+        "$.digest",
+    )]
+    if kind == "compare":
+        items.append(_check(
+            "inputs",
+            "Confirm the stored inputs (journeys, occupancy, repair and bypass days, cost rates) against "
+            "operator, municipal or contractor records.",
+            "Сверете съхранените входни данни (пътувания, заетост, дни за ремонт и обход, ценови ставки) "
+            "с данните на оператора, общината или изпълнителя.",
+            "$.request",
+        ))
+    else:
+        source = str((raw or {}).get("traffic_input_source") or "unknown") if isinstance(raw, dict) else "unknown"
+        items.append(_check(
+            "inputs",
+            f"Confirm the closed crossings or hazard event, the closure duration and the traffic source "
+            f"({source}) against the incident record and traffic counts.",
+            f"Сверете затворените съоръжения или събитието, продължителността на затварянето и източника "
+            f"на трафик ({source}) с данните за инцидента и преброяванията на трафика.",
+            "$.request",
+        ))
+    if unverified:
+        items.append(_check(
+            "unverified_assumptions",
+            f"Check the {len(unverified)} assumptions marked unverified against a cited source or a local "
+            "record before relying on the totals.",
+            f"Проверете {len(unverified)} непотвърдени допускания спрямо цитиран източник или местни данни, "
+            "преди да разчитате на сумите.",
+            assumptions_path,
+        ))
+    if supplied:
+        items.append(_check(
+            "user_supplied_inputs",
+            f"Confirm the {len(supplied)} user-supplied values came from the responsible team and match "
+            "their source.",
+            f"Потвърдете, че {len(supplied)} въведени от потребителя стойности идват от отговорния екип "
+            "и съвпадат с източника си.",
+            assumptions_path,
+        ))
+    if gaps:
+        items.append(_check(
+            "data_gaps",
+            f"Confirm each of the {len(gaps)} data gaps is reported as unknown rather than zero and does "
+            "not hide a material cost.",
+            f"Потвърдете, че всеки от {len(gaps)} пропуска в данните е отчетен като неизвестен, а не като "
+            "нула, и не скрива съществен разход.",
+            "$.data_gaps",
+        ))
+
+    checklist: dict[str, Any] = {
+        "derived_from": "stored response",
+        "unverified_assumptions": unverified,
+        "user_supplied_inputs": supplied,
+        "data_gaps": gaps,
+        "data_gaps_bg": [g for g in response.get("data_gaps_bg") or [] if isinstance(g, str)],
+    }
+    if kind == "compare":
+        comp = response.get("comparison") or {}
+        stress = comp.get("ranking_stress_test") or {}
+        sensitive = [
+            {
+                "parameter": r.get("parameter"),
+                "label_en": r.get("label_en"),
+                "label_bg": r.get("label_bg"),
+                "base_value": r.get("base_value"),
+                "unit_en": r.get("unit_en"),
+                "unit_bg": r.get("unit_bg"),
+                "low_outcome": (r.get("low") or {}).get("outcome"),
+                "high_outcome": (r.get("high") or {}).get("outcome"),
+            }
+            for r in stress.get("rows") or []
+            if isinstance(r, dict) and {(r.get("low") or {}).get("outcome"), (r.get("high") or {}).get("outcome")}
+            & {"ties", "reverses"}
+        ]
+        status = stress.get("status") or "not_available"
+        if sensitive:
+            items.append(_check(
+                "ranking_stress",
+                f"Ranking stress test status '{status}': {len(sensitive)} parameters tie or reverse the ranking "
+                "inside their tested band; obtain local evidence for them before acting on the decision.",
+                f"Стрес тест на класирането, статус '{status}': {len(sensitive)} параметъра изравняват или обръщат "
+                "класирането в тествания диапазон; осигурете местни данни за тях, преди да действате по решението.",
+                "$.comparison.ranking_stress_test",
+            ))
+        else:
+            items.append(_check(
+                "ranking_stress",
+                f"Ranking stress test status '{status}': confirm the tested bands are wide enough for local "
+                "conditions; no tested parameter ties or reverses the ranking.",
+                f"Стрес тест на класирането, статус '{status}': потвърдете, че тестваните диапазони са достатъчно "
+                "широки за местните условия; нито един тестван параметър не изравнява или обръща класирането.",
+                "$.comparison.ranking_stress_test",
+            ))
+        criteria = comp.get("decision_criteria") or {}
+        caveats = [c for c in criteria.get("caveats") or [] if isinstance(c, str)]
+        if caveats:
+            items.append(_check(
+                "caveats",
+                f"Carry the {len(caveats)} decision caveats into any recommendation that uses this comparison.",
+                f"Включете {len(caveats)} уговорки към решението във всяка препоръка, която използва това сравнение.",
+                "$.comparison.decision_criteria.caveats",
+            ))
+        checklist.update(
+            decision_sensitive_parameters=sensitive,
+            caveats=caveats,
+            caveats_bg=[c for c in criteria.get("caveats_bg") or [] if isinstance(c, str)],
+        )
+    else:
+        mc = raw if isinstance(raw, dict) else {}
+        items.append(_check(
+            "uncertainty",
+            f"Quote ranges with their Monte Carlo draws ({mc.get('monte_carlo_draws')}) and seed "
+            f"({mc.get('monte_carlo_seed')}), not a single central figure.",
+            f"Цитирайте диапазоните заедно с броя тегления Монте Карло ({mc.get('monte_carlo_draws')}) и "
+            f"началното число ({mc.get('monte_carlo_seed')}), а не само централна стойност.",
+            "$.assumptions",
+        ))
+    checklist["items"] = items
+    return checklist
+
+
+def checklist_digest(checklist: Any) -> str:
+    text = json.dumps(checklist, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+SIGNOFF_OUTCOMES = ("accepted", "accepted_with_caveats", "rejected")
+
+
+def blank_signoff() -> dict[str, Any]:
+    return {
+        "note": "Completed by the reviewer after export; not covered by the digest and not a signature.",
+        "reviewer": None,
+        "organisation": None,
+        "reviewed_at": None,
+        "outcome": None,
+        "outcome_options": list(SIGNOFF_OUTCOMES),
+        "notes": None,
+    }
+
+
 def build_package(
     kind: str,
     request: dict[str, Any],
@@ -159,6 +324,7 @@ def build_package(
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")
     run = response.get("run") or {}
+    checklist = review_checklist(kind, _normalise(response))
     return {
         "schema": SCHEMA,
         "kind": kind,
@@ -174,9 +340,12 @@ def build_package(
             "scope": "canonical response JSON (sorted keys) excluding run.generated_at and "
                      "run.hazard_sources[].retrieved_at",
             "output_sha256": output_digest(response),
+            "checklist_sha256": checklist_digest(checklist),
         },
         "decision": decision_summary(kind, response),
         "verify_with": "python scripts/rerun_review.py <this-file>.json",
+        "review_checklist": checklist,
+        "reviewer_signoff": blank_signoff(),
         "request": request,
         "response": response,
     }
@@ -195,6 +364,32 @@ def validate_package(package: Any) -> None:
     digest = package.get("digest")
     if not isinstance(digest, dict) or not isinstance(digest.get("output_sha256"), str):
         raise ValueError("Review package is missing digest.output_sha256")
+    signoff = package.get("reviewer_signoff")
+    if signoff is not None:
+        if not isinstance(signoff, dict):
+            raise ValueError("reviewer_signoff must be an object")
+        if signoff.get("outcome") not in (None, *SIGNOFF_OUTCOMES):
+            raise ValueError(f"reviewer_signoff.outcome must be one of {SIGNOFF_OUTCOMES} or null")
+
+
+def _signoff_summary(package: dict[str, Any]) -> dict[str, Any] | None:
+    signoff = package.get("reviewer_signoff")
+    if not isinstance(signoff, dict):
+        return None
+    fields = ("reviewer", "organisation", "reviewed_at", "outcome", "notes")
+    if not any(signoff.get(k) for k in fields):
+        return None
+    return {k: _short(signoff.get(k)) for k in fields}
+
+
+def _checklist_status(package: dict[str, Any]) -> tuple[bool | None, int | None]:
+    """(integrity, item count); integrity is None for packages exported before checklists existed."""
+    expected = package["digest"].get("checklist_sha256")
+    checklist = package.get("review_checklist")
+    count = len(checklist.get("items") or []) if isinstance(checklist, dict) else None
+    if expected is None:
+        return (None if checklist is None else False), count
+    return checklist is not None and checklist_digest(checklist) == expected, count
 
 
 def verify_package(
@@ -214,19 +409,26 @@ def verify_package(
     recomputed = output_digest(stored)
     integrity_ok = recomputed == stored_digest
     stored_run = stored.get("run") or {}
+    checklist_ok, checklist_items = _checklist_status(package)
     report: dict[str, Any] = {
         "schema": SCHEMA,
         "kind": kind,
         "run_id": stored_run.get("run_id"),
-        "integrity_ok": integrity_ok,
+        "integrity_ok": integrity_ok and checklist_ok is not False,
         "expected_output_sha256": stored_digest,
         "stored_output_sha256": recomputed,
+        "checklist_ok": checklist_ok,
+        "checklist_items": checklist_items,
+        "reviewer_signoff": _signoff_summary(package),
         "package_code_version": stored_run.get("code_version"),
         "verifier_code_version": config.code_version(),
         "expected_decision": decision_summary(kind, stored),
     }
     if not integrity_ok:
         report.update(verdict="tampered", reason="The stored response no longer matches its own digest.")
+        return report
+    if checklist_ok is False:
+        report.update(verdict="tampered", reason="The reviewer checklist was edited or removed after export.")
         return report
     if not package.get("offline_reproducible", True):
         report.update(

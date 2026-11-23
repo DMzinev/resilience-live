@@ -154,6 +154,25 @@ Repeated runs of the comparison and of the stored scenarios were byte-identical
 apart from the timestamps. The checksum detects edits but is not a signature.
 Reviewer sign-off and source snapshots for live incidents remain open.
 
+### Later follow-up: reviewer checklist and provenance labels (24 Nov 2026)
+
+Scenario reports (S1, S2 and single crossings) now export review packages too.
+Each package adds a bilingual checklist derived from the stored output: rerun
+and confirm `match`, check inputs, unverified and user-supplied assumptions,
+data gaps, and either the ranking stress test and caveats (compare) or the
+Monte Carlo draws and seed (scenario). The checklist has its own checksum, so
+removing an inconvenient item makes the package `tampered`. Reviewer sign-off
+fields are included but not authenticated.
+
+Building the checklist exposed a provenance error. The comparison labelled all
+eight economic rates as `user_supplied` even when the user changed none of
+them, and every scenario labelled the seasonal multiplier the same way. The API
+fills defaults before the engine runs, so these labels hid unverified team
+assumptions. A value is now user-supplied only when it differs from the
+documented default. This strengthens proposal §4.7 (assumption registry); the
+numbers are unchanged. Signed packages and live-incident source snapshots
+remain open.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

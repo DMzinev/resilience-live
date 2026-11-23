@@ -149,11 +149,14 @@ network and code versions, assumptions, exclusions, outputs and sensitivity
 settings. An independent analyst should be able to rerun it without the original
 author explaining undocumented steps.
 
-Delivered (first version): the comparison card exports a review package, and
+Delivered (first version): the comparison card and the S1, S2 and
+single-crossing scenario reports export a review package, and
 `scripts/rerun_review.py` reruns it offline and reports match, mismatch with
 field paths, tampered or not reproducible offline (see `docs/cost-model.md`,
-"Review packages"). Still open: a review checklist, reviewer sign-off,
-signed packages, and source snapshots for live-incident scenarios.
+"Review packages"). Each package carries a bilingual reviewer checklist derived
+from the stored output, protected by its own checksum, and blank sign-off
+fields that the verifier echoes but does not authenticate. Still open: signed
+packages, and source snapshots for live-incident scenarios.
 
 Keep explanations downstream of deterministic calculation. Preserve unknown
 values. Scope caches to the actual network, source revision, inputs and selected
