@@ -1948,6 +1948,12 @@ function costCardsHtml(cost, brief, compact = true) {
     || cost.assumptions?.traffic_supplied === false
   );
   const c1UnknownLabel = isUnknownTraffic ? tr("Нужни са данни за трафик", "Needs traffic data") : tr("Неизвестно", "Unknown");
+  const partialTrafficHtml = c1.status === "partial_traffic"
+    ? `<div class="act high">${tr(
+        "Частична оценка: липсват данни за част от засегнатия трафик. Показаните стойности изключват тези потоци и не са пълна оценка на загубите.",
+        "Partial estimate: traffic is missing for some affected flows. Displayed values exclude those flows and are not a complete loss estimate.",
+      )}</div>`
+    : "";
   const c1HeadlineText = isSeveredC1
     ? tr("— (прекъснат)", "— (severed)")
     : (c1.person_hours == null ? c1UnknownLabel : fmt(c1.person_hours));
@@ -2017,7 +2023,7 @@ function costCardsHtml(cost, brief, compact = true) {
       <div class="kpi kpi-why" data-action="why" data-why="c1" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c1"}"><b>${esc(c1HeadlineText)}</b><small>${tr("C1 Обходи (ч.ч.)", "C1 Detour (p-h)")}</small><span class="why-hint">${tr("Защо?", "Why?")}</span></div>
       <div class="kpi kpi-why" data-action="why" data-why="c3" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c3"}"><b>${fmt(c3.people_isolated)}</b><small>${tr("Изолирани в модела", "Isolated in bound")}</small><span class="why-hint">${tr("Защо?", "Why?")}</span></div>
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
-    </div>${unservedBadgeHtml}${odLineHtml}${methodHtml}`;
+    </div>${partialTrafficHtml}${unservedBadgeHtml}${odLineHtml}${methodHtml}`;
 
   const detailBlocks = `
     <div class="kpis">
@@ -2037,7 +2043,7 @@ function costCardsHtml(cost, brief, compact = true) {
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>
     ${/^c[1-5]$/.test(WHY_KEY || "") ? whyCardHtml(WHY_KEY, cost, null) : ""}
-    ${unservedBadgeHtml}${odLineHtml}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
+    ${partialTrafficHtml}${unservedBadgeHtml}${odLineHtml}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(ov.interim_route.label)}</div>` : ""}
     ${brief ? `<div class="card">
       <b>${tr("Обяснима обосновка", "Deterministic Briefing")}</b>

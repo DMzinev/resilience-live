@@ -257,8 +257,13 @@ def _score_beta(
 
     # When traffic is unknown overall, OR crossing_traffic covers none of the closed crossings / no known affected flow
     no_known_closed_crossing = bool(closed_crossings) and not any(cid in (crossing_traffic or {}) for cid in closed_crossings)
+    unsupported_closed_traffic = any(
+        cid in closed_crossings and crossing_traffic[cid] > 0 and row.get("note")
+        for cid, row in (residuals or {}).items()
+    ) if crossing_traffic else False
     traffic_missing = (
         input_source == "unknown"
+        or unsupported_closed_traffic
         or (
             input_source == "crossing_traffic"
             and bool(unknown_crossings)
@@ -324,13 +329,15 @@ def evaluate_od(
         has_input = ct is not None or journeys is not None
         input_source = "crossing_traffic" if ct is not None else ("journeys" if journeys is not None else "unknown")
         residuals = _baseline_flows(od, od.beta, journeys=journeys, crossing_traffic=ct)[4] if ct is not None else None
+        unsupported_closed_traffic = bool(ct and any(ct.get(cid, 0) > 0 for cid in closed_crossings))
+        has_estimate = has_input and not unsupported_closed_traffic
         return {
-            "c1_person_hours": 0 if has_input else None,
-            "rerouted_trips_per_day": 0.0 if has_input else None,
-            "unserved_trips_per_day": 0.0 if has_input else None,
-            "unaffected_trips_per_day": 0.0 if has_input else None,
-            "baseline_trips_per_day": 0.0 if has_input else None,
-            "unserved_person_hours_equiv": 0 if has_input else None,
+            "c1_person_hours": 0 if has_estimate else None,
+            "rerouted_trips_per_day": 0.0 if has_estimate else None,
+            "unserved_trips_per_day": 0.0 if has_estimate else None,
+            "unaffected_trips_per_day": 0.0 if has_estimate else None,
+            "baseline_trips_per_day": 0.0 if has_estimate else None,
+            "unserved_person_hours_equiv": 0 if has_estimate else None,
             "mean_detour_min": 0.0,
             "p90_detour_min": 0.0,
             "affected_pairs": 0,
@@ -341,7 +348,7 @@ def evaluate_od(
             "unknown_traffic_crossings": [c for c in closed_crossings if not ct or c not in ct] if ct is not None else [],
             "unknown_traffic_affected_pairs": 0,
             "beta": od.beta,
-            "beta_band": {b: (0 if has_input else None) for b in assumptions.OD_GRAVITY_BETA_BAND},
+            "beta_band": {b: (0 if has_estimate else None) for b in assumptions.OD_GRAVITY_BETA_BAND},
             "method": "od_gravity",
             "provenance": "Modelled (gravity, fixed no-closure baseline; beta assumed)",
         }

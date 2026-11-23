@@ -58,6 +58,12 @@ the mismatch flag uses unrounded values with numerical tolerance. Counts and
 OD shares are inputs and model outputs, not proof of observed or calibrated
 flows. These diagnostics do not adjust the estimated flows or their valuation.
 
+When supplied traffic includes a closed crossing that no baseline OD path
+uses, the model cannot estimate its disruption: C1 and missed trips are unknown,
+not zero, and no C6 amount is reported. Where other affected flows lack an
+anchor, any remaining numeric result is explicitly partial, excludes those
+flows, and is not monetized as a complete estimate.
+
 The S1 repair ledger remains a separate hypothetical worst-detour reference
 model. Its visible table, banner and verdict now use the same comprehensive
 objective; the scenario cards use the assumed OD method. Do not imply those are

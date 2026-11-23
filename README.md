@@ -78,6 +78,18 @@ On Windows (PowerShell): `.venv\Scripts\pip ...`, then `$env:POLLING="0"; $env:O
 
 `POLLING=0` turns off outbound feed calls; drop it to poll the live sources. Without `DATABASE_URL` the service uses SQLite (`live.db`). Open http://127.0.0.1:8090 for the console and `/docs` for the interactive API. The endpoint list is in [docs/api.md](docs/api.md).
 
+## Working across checkouts
+
+Copilot and Antigravity can use separate checkouts. Committed changes do not
+appear in the other checkout automatically. Publish reviewed work to GitHub,
+then in the receiving checkout check `git status --short --branch` and preserve
+any local work before fetching. On a clean checkout, use `git fetch origin`,
+inspect `git log --oneline HEAD..origin/main`, and update with
+`git merge --ff-only origin/main`. If the update is refused, stop and reconcile
+the branches without discarding changes. A push to `main` can trigger deployment.
+Git-ignored files (including local databases and credentials) are not transferred;
+back up needed local data separately and never commit credentials.
+
 ## Deploy
 
 - **Render:** New → Blueprint on this repository. `render.yaml` creates a free web service and a free Postgres database in Frankfurt and generates `OPERATOR_KEY` (see the service's Environment tab).

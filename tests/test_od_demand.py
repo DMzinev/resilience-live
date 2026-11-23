@@ -217,7 +217,9 @@ def test_a1_conservation_and_monotonicity_all_subsets_burgas():
 def test_a1_monotonicity_and_conservation_s2_subset():
     net_emsr = network.load_region("emsr738")
     subsets = [(), ("X059",), ("X059", "X060", "X061")]
-    ct = {"X059": 800.0, "X060": 600.0, "X061": 500.0}
+    # X059 and X060 have no baseline OD paths in this extract; only zero counts
+    # are compatible with testing the represented flows through X061.
+    ct = {"X059": 0.0, "X060": 0.0, "X061": 500.0}
 
     for mode_kwargs in ({"journeys": 1500.0}, {"crossing_traffic": ct}):
         results = {}
@@ -284,6 +286,58 @@ def test_a1_no_baseline_path_reported_even_for_zero_count():
 
     cost = costs.evaluate(net, flood.from_closures(net, ["X024"], duration_hours=24.0), hours=24.0, crossing_traffic={"X024": 0.0}, draws=0)
     assert any("No baseline place-to-place OD path uses crossing(s): X024" in gap for gap in cost["data_gaps"])
+
+
+def test_a1_positive_traffic_without_baseline_path_is_unknown_not_free():
+    net = network.load()
+    od = od_demand.build_od(net)
+    closed = net.closed_edges(["X024"])
+    for model in (od, replace(od, all_pairs=())):
+        result = od_demand.evaluate_od(model, net, closed, crossing_traffic={"X024": 2500.0}, occupancy=1.5, hours=24.0)
+        assert result["c1_person_hours"] is None
+        assert result["unserved_trips_per_day"] is None
+        assert all(value is None for value in result["beta_band"].values())
+
+    cost = costs.evaluate(
+        net, flood.from_closures(net, ["X024"], duration_hours=24.0),
+        hours=24.0, crossing_traffic={"X024": 2500.0}, value_of_time=12.5, draws=10,
+    )
+    c1 = cost["components"]["C1_detour_delay"]
+    assert c1["status"] == "unknown"
+    assert c1["person_hours"] is None and c1["p50"] is None
+    assert c1["blocked_journeys_per_day"] is None and c1["unserved_demand"] == "unknown"
+    assert cost["components"]["C6_economic_activity"] is None
+
+
+def test_a1_partial_traffic_is_labelled_and_not_monetized():
+    net = network.load()
+    cost = costs.evaluate(
+        net, flood.from_closures(net, ["X027", "X045"], duration_hours=24.0),
+        hours=24.0, crossing_traffic={"X027": 2500.0}, value_of_time=12.5, draws=10,
+    )
+    c1 = cost["components"]["C1_detour_delay"]
+    assert c1["person_hours"] is not None
+    assert c1["status"] == "partial_traffic"
+    assert c1["label"] == "Partial (modelled)"
+    assert c1["od"]["unknown_traffic_affected_pairs"] > 0
+    assert any("unanchored" in gap and "affected OD pair" in gap for gap in cost["data_gaps"])
+    assert cost["components"]["C6_economic_activity"] is None
+
+
+def test_a1_unanchored_affected_pairs_without_crossing_name_are_not_monetized():
+    net = network.load()
+    od = od_demand.build_od(net)
+    edge = 908
+    assert edge not in od.edge_to_crossings
+    cost = costs.evaluate(
+        net, closed_edges=frozenset({edge}), hours=24.0,
+        crossing_traffic={"X027": 2500.0}, value_of_time=12.5, draws=10,
+    )
+    c1 = cost["components"]["C1_detour_delay"]
+    assert c1["od"]["unknown_traffic_crossings"] == []
+    assert c1["od"]["unknown_traffic_affected_pairs"] > 0
+    assert c1["status"] == "partial_traffic"
+    assert cost["components"]["C6_economic_activity"] is None
 
 
 def test_a1_input_precedence_unknown_traffic_and_proxy_label():

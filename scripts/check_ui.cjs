@@ -33,6 +33,14 @@ async function main() {
     region: "burgas_south", crossings: ["X024"], hours: 24,
     crossing_traffic: { X024: 0 }, draws: 0,
   });
+  const unsupportedCost = await post("/v1/costs/scenario", {
+    region: "burgas_south", crossings: ["X024"], hours: 24,
+    crossing_traffic: { X024: 2500 }, value_of_time: 12.5, draws: 10,
+  });
+  const partialCost = await post("/v1/costs/scenario", {
+    region: "burgas_south", crossings: ["X027", "X045"], hours: 24,
+    crossing_traffic: { X027: 2500 }, value_of_time: 12.5, draws: 10,
+  });
   const source = fs.readFileSync(path.join(__dirname, "..", "app", "static", "app.js"), "utf8");
   function section(start, end) {
     const i = source.indexOf(start), j = source.indexOf(end, i + start.length);
@@ -109,6 +117,11 @@ async function main() {
     }
     const noPathCards = context.costCardsHtml(noPathCost, null, false);
     assert(noPathCards.includes(language === "en" ? "no baseline OD path" : "няма базов OD маршрут"), `${language}: missing no-path warning`);
+    const unsupportedCards = context.costCardsHtml(unsupportedCost, null, false);
+    assert(unsupportedCards.includes(language === "en" ? "Unknown" : "Неизвестно"), `${language}: missing unknown result for unsupported traffic`);
+    assert(unsupportedCards.includes(language === "en" ? "no baseline OD path" : "няма базов OD маршрут"), `${language}: missing unsupported path explanation`);
+    const partialCards = context.costCardsHtml(partialCost, null, false);
+    assert(partialCards.includes(language === "en" ? "Partial estimate:" : "Частична оценка:"), `${language}: missing partial traffic warning`);
     const sheet = context.slide4SpreadsheetHtml();
     assert(sheet.includes(language === "en" ? "Case-study fixture" : "Казус-образец (фиксирани данни)"), `${language}: missing fixture badge`);
     const baselineMatch = sheet.match(/<div class="baseline-row">([\s\S]*?)<\/div>/);

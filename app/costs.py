@@ -406,6 +406,10 @@ def evaluate(
     residuals = (od_res or {}).get("crossing_traffic_residuals") or {}
     mismatch_crossings = [cid for cid, row in residuals.items() if row["mismatch"]]
     no_path_crossings = [cid for cid, row in residuals.items() if row.get("note")]
+    unsupported_closed_traffic = [
+        cid for cid in no_path_crossings if cid in closed_cids and norm_ct and norm_ct[cid] > 0
+    ]
+    unknown_affected_pairs = (od_res or {}).get("unknown_traffic_affected_pairs") or 0
     if mismatch_crossings:
         data_gaps.append(
             f"OD-assigned traffic does not match supplied counts at: {', '.join(mismatch_crossings)}; "
@@ -415,6 +419,11 @@ def evaluate(
         data_gaps.append(
             f"No baseline place-to-place OD path uses crossing(s): {', '.join(no_path_crossings)}; "
             "supplied traffic there is not represented by the OD model."
+        )
+    if unknown_affected_pairs and traffic_input_source == "crossing_traffic":
+        data_gaps.append(
+            f"Traffic is unanchored for {unknown_affected_pairs} affected OD pair(s); "
+            "any numerical OD estimate excludes those flows."
         )
 
     c1_ph: float | None = proxy_ph
@@ -483,6 +492,14 @@ def evaluate(
             blocked_journeys_basis = "share of journeys crossing the severed link not modelled"
             data_gaps.append("Mixed severed and reroutable closures: share of journeys crossing the severed link not modelled.")
 
+    if unsupported_closed_traffic:
+        c1_status = "unknown"
+        blocked_journeys_per_day = None
+        blocked_journeys_basis = None
+        unserved_demand = "unknown"
+    elif c1_ph is not None and (unk_crossings or unknown_affected_pairs):
+        c1_status = "partial_traffic"
+
     c1_proxy_note = (
         "Origin-destination (OD) gravity model (fixed no-closure baseline assignment; place-to-place trips only; through-traffic not modelled)."
         if c1_method == "od_gravity"
@@ -540,7 +557,7 @@ def evaluate(
         if (c1_method == "od_gravity" and od_res is not None)
         else max_detour
     )
-    mc_draws_active = 0 if (unk_crossings and c1_ph is None) else draws
+    mc_draws_active = 0 if ((unk_crossings or unsupported_closed_traffic) and c1_ph is None) else draws
     c1_samples, c2_samples, c3_pop_samples, c3_ph_samples, c4_samples, c5_samples = _run_monte_carlo_draws(
         random.Random(seed), mc_draws_active, dur_hours, p10_h, p90_h, c3_people, t1_place_times,
         t1_thresh, c4_count, displaced_pop, edge_set, mc_journeys, eff_occupancy, mc_detour,
@@ -565,7 +582,7 @@ def evaluate(
 
     # C6 optional EUR valuation (applied to C1 active detour person-hours only, never C3 wall-clock exposure)
     c6 = None
-    if value_of_time is not None and c1_range["p50"] is not None and not unk_crossings:
+    if value_of_time is not None and c1_range["p50"] is not None and not unk_crossings and not unknown_affected_pairs and not unsupported_closed_traffic:
         c6 = {
             "value_of_time_eur_per_hour": value_of_time,
             "eur_p10": round(c1_range["p10"] * value_of_time),
@@ -699,7 +716,11 @@ def evaluate(
                 "unserved_demand": unserved_demand,
                 "note": c1_note,
                 "status": c1_status,
-                "label": "Assumed" if traffic_source == "road_class_default" else ("Modelled" if c1_ph is not None else "Unknown"),
+                "label": (
+                    "Partial (modelled)" if c1_status == "partial_traffic"
+                    else "Assumed" if traffic_source == "road_class_default"
+                    else "Modelled" if c1_ph is not None else "Unknown"
+                ),
             },
             "C2_access_loss": {
                 "life_critical_people": c2_people,
