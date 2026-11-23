@@ -8,8 +8,10 @@ import math
 import os
 import threading
 import time
+import weakref
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from typing import Optional
 from urllib.parse import urlsplit
 
@@ -569,18 +571,31 @@ def _build_map_overlay(base_net: network.Network, net: network.Network, region: 
             })
 
     interim_route = None
+    interim_route_note = None
     # The S1 case study: where Ahtopol (cut off by the Tsarevo bridges) can still reach care
     if fp.hazard == "flood" and crossings and region.startswith("burgas_south"):
-        mins, target_name, coords = net.trace_tier1_polyline("Ahtopol", fp.closed_edge_indices())
-        if coords:
+        closed_fac_keys = {costs._facility_key(f) for f in fp.closed_facilities}
+        open_facilities = [
+            f for f in costs._facilities_by_tier(net)["life_critical"]
+            if costs._facility_key(f) not in closed_fac_keys
+        ]
+        mins, target_name, coords = net.trace_tier1_polyline(
+            "Ahtopol", fp.closed_edge_indices(), target_facilities=open_facilities
+        )
+        if mins is not None:
             interim_route = {
                 "from": "Ahtopol",
                 "to": target_name,
                 "minutes": mins,
                 "passability": "open_in_selected_bound",
-                "label": f"Detour route from Ahtopol to {target_name} ({mins} min)",
+                "label": f"Modelled access from Ahtopol to {target_name} ({mins} min)",
                 "coords": coords,
             }
+        elif fp.closed_facilities or flood_extent.extract_polygon_rings(fp.geometry or {}):
+            interim_route_note = (
+                "No modelled route to an open life-critical facility in the selected network. "
+                "The 4x4 reference alternative is not evaluated for polygon or facility closures."
+            )
         else:
             # Show the 4x4 forestry track interim route when standard roads are severed
             try:
@@ -607,6 +622,7 @@ def _build_map_overlay(base_net: network.Network, net: network.Network, region: 
         "closed_facilities": closed_facilities,
         "affected_places": affected_places,
         "interim_route": interim_route,
+        "interim_route_note": interim_route_note,
     }
 
 
@@ -618,7 +634,7 @@ _COST_SCENARIO_LOCK = threading.Lock()
 def _cache_scenario_result(cache_key: tuple, res: dict) -> None:
     if cache_key in _COST_SCENARIO_CACHE:
         _COST_SCENARIO_CACHE.move_to_end(cache_key)
-    _COST_SCENARIO_CACHE[cache_key] = res
+    _COST_SCENARIO_CACHE[cache_key] = deepcopy(res)
     while len(_COST_SCENARIO_CACHE) > _MAX_COST_SCENARIO_CACHE:
         _COST_SCENARIO_CACHE.popitem(last=False)
 
@@ -668,7 +684,7 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
     is_replay = bool(body.event_id and body.event_id.upper().startswith("EMSR"))
     eng_ver = eng.version if (body.crossings is None and not is_replay) else 0
     cache_key = (
-        id(base_net),
+        weakref.ref(base_net),
         eng_ver,
         body.region,
         tuple(body.crossings) if body.crossings is not None else None,
@@ -684,13 +700,14 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
         body.include_brief,
         body.draws,
         body.seed,
+        agent_tools.replay_file_version(body.event_id) if is_replay else None,
     )
     with _COST_SCENARIO_LOCK:
         cached = _COST_SCENARIO_CACHE.get(cache_key)
         if cached is not None:
             _COST_SCENARIO_CACHE.move_to_end(cache_key)
     if cached is not None:
-        return dict(cached)
+        return deepcopy(cached)
 
     net, fp, _ = _resolve_net_and_footprint(
         base_net, eng, body.region, body.crossings, body.event_id, body.hours, body.buffer_m

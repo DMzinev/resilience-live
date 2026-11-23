@@ -21,8 +21,25 @@ estimate.
 The scenario API now exposes the existing seeded Monte Carlo draw count and seed
 instead of silently ignoring those request fields; zero draws retains base
 estimates and disables sensitivity ranges.
+The next consistency pass moves settlement explanations into the C2/C3 routing
+calculation, so facility closures and alternative life-critical facilities no
+longer produce contradictory narratives. Replay content changes invalidate
+dependent caches; cached outputs are isolated from caller mutation and analyst
+cache entries account for the selected provider configuration.
+The scenario map excludes closed facilities and preserves zero-minute local
+access. Its 4x4 reference route is not extrapolated to unsupported polygon or
+facility-closure cases; those now have an explicit limitation.
 See `app/costs.py`, `tests/test_multihazard_costs.py` and
 [`cost-model.md`](cost-model.md).
+
+The [startup execution plan](startup-execution-plan.md) sets a proposed 24-month
+commercial and validation path. It is not part of the unchanged historical
+proposal and makes no claim of achieved product-market fit or valuation.
+The three additional planning documents supplied on 23 November reinforce the
+flood/road-recovery focus, cost-of-delay comparison, separate emergency-access
+criterion and distinction between satellite exposure and confirmed closure.
+They are design inputs, not validation of modelled loss estimates, and do not
+replace the scored historical baseline.
 
 ## 0. Baseline and lineage
 

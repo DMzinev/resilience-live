@@ -109,6 +109,11 @@ async function main() {
     context.SCEN_STATE.error = null;
     const cards = context.costCardsHtml(cost, cost.brief, false);
     assert(cards.includes("552") && cards.includes("C3"), `${language}: missing S2 cards`);
+    const unavailableRoute = structuredClone(cost);
+    unavailableRoute.map_overlay.interim_route = null;
+    unavailableRoute.map_overlay.interim_route_note = "4x4 alternative not evaluated <script>";
+    const routeCards = context.costCardsHtml(unavailableRoute, null, false);
+    assert(routeCards.includes(language === "en" ? "4x4 alternative not evaluated &lt;script&gt;" : "Алтернативата 4x4 не е оценена"), `${language}: missing unavailable route warning`);
     assert(cards.includes(language === "en" ? "people × hours" : "души × часове"), "Missing C3 units");
     assert(cards.includes(language === "en" ? "Method range:" : "Разлика между методите:"), "Missing method range");
     const reconciliationCards = context.costCardsHtml(reconciledCost, null, false);
@@ -149,6 +154,7 @@ async function main() {
     assert(popupEl.innerHTML.includes(language === "en" ? "unknown" : "неизвестно"), `${language}: popup hides unknown C1`);
     assert(!popupEl.innerHTML.includes("1,900") && !popupEl.innerHTML.includes("0 p-h"), `${language}: popup substitutes proxy or zero for unknown C1`);
     assert(popupEl.innerHTML.includes("–"), `${language}: popup hides unknown C2/C3`);
+    assert(popupEl.innerHTML.includes(language === "en" ? "life-critical services" : "жизненоважни услуги"), `${language}: popup mislabels life-critical access as hospitals only`);
     const sheet = context.slide4SpreadsheetHtml();
     assert(sheet.includes(language === "en" ? "Case-study fixture" : "Казус-образец (фиксирани данни)"), `${language}: missing fixture badge`);
     const baselineMatch = sheet.match(/<div class="baseline-row">([\s\S]*?)<\/div>/);

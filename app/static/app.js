@@ -988,7 +988,7 @@ async function whatIf(id) {
       <b>${tr("24 ч оценка", "24 h impact")}</b> <span class="label">Modelled</span><br>
       ${tr("Обход:", "Detour:")} <b>${esc(detourStr)}</b><br>
       C1 (${tr("закъснение", "delay")}): <b>${esc(c1Val)}</b>${unservedLine}<br>
-      C2 (${tr("болница >30 мин", "hospital >30 min")}): <b>${fmt(c2.life_critical_people)}</b>${c2.life_critical_partial ? tr(" (частично)", " (partial)") : ""} ·
+      C2 (${tr("жизненоважни услуги >30 мин", "life-critical services >30 min")}): <b>${fmt(c2.life_critical_people)}</b>${c2.life_critical_partial ? tr(" (частично)", " (partial)") : ""} ·
       C3 (${tr("изолирани", "isolated")}): <b>${fmt(c3.people_isolated)}</b>${c3.label === "Partial (modelled)" ? tr(" (частично)", " (partial)") : ""}${isoPlaces}
     </div>`;
     if (cost.map_overlay && Array.isArray(cost.map_overlay.closed_edges) && cost.map_overlay.closed_edges.length) {
@@ -2051,6 +2051,7 @@ function costCardsHtml(cost, brief, compact = true) {
     ${/^c[1-5]$/.test(WHY_KEY || "") ? whyCardHtml(WHY_KEY, cost, null) : ""}
     ${partialTrafficHtml}${partialPopulationHtml}${unservedBadgeHtml}${odLineHtml}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(ov.interim_route.label)}</div>` : ""}
+    ${ov.interim_route_note ? `<div class="card txt-warn">${esc(tr("Няма моделиран маршрут до отворен жизненоважен обект в избраната мрежа. Алтернативата 4x4 не е оценена за полигонни заливания или затворени обекти.", ov.interim_route_note))}</div>` : ""}
     ${brief ? `<div class="card">
       <b>${tr("Обяснима обосновка", "Deterministic Briefing")}</b>
       <span class="pill st-${brief.confidence === "high" ? "reopened" : brief.confidence === "medium" ? "suspected" : "reported"}">${esc(brief.confidence)}</span>

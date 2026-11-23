@@ -41,6 +41,29 @@ Optional `draws` (0–2000, default 250) and `seed` (signed 32-bit integer, defa
 base estimates available without sensitivity ranges. Both values are included in
 the scenario cache key and run fingerprint.
 
+`top_settlements` now uses the same life-critical facilities, facility closures
+and road closures as C2/C3. Each row identifies `service_tier`,
+`service_before_min`, `service_after_min` and `loses_access`; reachable destinations
+also have `service_after_name`. Legacy `hospital_*` time/name keys remain aliases
+for compatibility and can refer to a non-hospital facility in the life-critical
+tier. These are modelled routes, not a guarantee of medical capability or capacity.
+Missing population and duration remain null. The list is capped at ten; it is not
+a complete count of affected settlements.
+
+The S1 `map_overlay.interim_route` also excludes closed life-critical facilities.
+A destination at the settlement's graph node has zero travel time and may have
+no polyline coordinates. The alternative 4x4 reference network is evaluated only
+for crossing-only scenarios: polygon and facility closures cannot be transferred
+by crossing IDs alone. `interim_route_note` explains when that alternative was
+not evaluated; absence of a route is not evidence that every network variant is
+disconnected.
+
+Replay caches track the SHA-256 digest of the source file, so content changes
+invalidate results even when its size and modification time are unchanged.
+Cached nested outputs are copied on storage and retrieval. Analyst cache keys
+also include the selected provider configuration; external LLM processing
+remains opt-in.
+
 ## Пример
 
 ```bash

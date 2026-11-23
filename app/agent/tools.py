@@ -4,10 +4,14 @@ All numbers are produced here via network.py, costs.py, assumptions.py, and haza
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
+import weakref
 from collections import OrderedDict
+from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 from .. import assumptions, config, costs, network
@@ -21,8 +25,8 @@ _REPLAY_FIRE_CACHE_MAX = 16  # keyed on a client-supplied buffer_m, so it must s
 _REPLAY_FIRE_LOCK = threading.Lock()
 
 
-def load_replay_fire(net, event_id: str, buffer_m: float | None = None) -> HazardFootprint | None:
-    """Load and spatially match a replay fire footprint once per (network, event, buffer)."""
+def replay_file_version(event_id: str) -> tuple[str, str] | None:
+    """Identify a validated replay file for cache invalidation across analysis layers."""
     if not isinstance(event_id, str) or not _SAFE_EVENT_ID_RE.fullmatch(event_id):
         return None
     key_id = event_id.lower()
@@ -30,16 +34,25 @@ def load_replay_fire(net, event_id: str, buffer_m: float | None = None) -> Hazar
     path = (base_dir / f"{key_id}_fire.json").resolve()
     if not path.is_relative_to(base_dir) or not path.is_file():
         return None
+    return str(path), hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def load_replay_fire(net, event_id: str, buffer_m: float | None = None) -> HazardFootprint | None:
+    """Load and spatially match a replay fire footprint once per (network, file version, buffer)."""
+    file_version = replay_file_version(event_id)
+    if file_version is None:
+        return None
+    path = Path(file_version[0])
     eff_buf = None if buffer_m is None else float(buffer_m)
-    key = (id(net), len(net.nodes), len(net.edges), net.data.get("region"), key_id, eff_buf)
+    key = (weakref.ref(net), file_version, eff_buf)
     with _REPLAY_FIRE_LOCK:
         cached = _REPLAY_FIRE_CACHE.get(key)
         if cached is not None:
             _REPLAY_FIRE_CACHE.move_to_end(key)
-            return cached
+            return deepcopy(cached)
         payload = json.loads(path.read_text(encoding="utf-8"))
         fp = fire.from_replay(net, payload, buffer_m=eff_buf)
-        _REPLAY_FIRE_CACHE[key] = fp
+        _REPLAY_FIRE_CACHE[key] = deepcopy(fp)
         while len(_REPLAY_FIRE_CACHE) > _REPLAY_FIRE_CACHE_MAX:
             _REPLAY_FIRE_CACHE.popitem(last=False)
         return fp
@@ -164,7 +177,7 @@ def run_scenario(
             duration_source="user",
         )
     edge_set = frozenset(closed_edges) if closed_edges is not None else None
-    cost_out = costs.evaluate(
+    return costs.evaluate(
         net,
         footprint=footprint,
         closed_edges=edge_set,
@@ -178,46 +191,6 @@ def run_scenario(
         draws=draws,
         seed=seed,
     )
-
-    # Also compute affected settlements with hospital travel-time deltas for narrative grounding
-    eff_edges = edge_set if edge_set is not None else (footprint.closed_edge_indices() if footprint else frozenset())
-    hospitals = [h["node"] for h in net.data["hospitals"]]
-    base_h = net.times(hospitals)
-    scen_h, scen_origin, scen_via = net.tree(hospitals, eff_edges)
-    hosp_names = {h["node"]: h["name"] for h in net.data["hospitals"]}
-
-    eff_hours = cost_out["assumptions"].get("duration_hours")
-    top_settlements: list[dict[str, Any]] = []
-    for p in net.data["places"]:
-        tb = base_h.get(p["node"])
-        ts = scen_h.get(p["node"])
-        raw_pop = p.get("population")
-        pop = round(raw_pop * seasonal_multiplier) if raw_pop is not None else None
-        if tb is not None and ts is None:
-            top_settlements.append({
-                "name": p["name"],
-                "population": pop,
-                "status": "isolated",
-                "hours": round(eff_hours, 1) if eff_hours is not None else None,
-                "hospital_before_min": round(tb, 1),
-                "hospital_after_min": None,
-                "delta_min": None,
-            })
-        elif tb is not None and ts is not None and (ts - tb) >= 1.0:
-            top_settlements.append({
-                "name": p["name"],
-                "population": pop,
-                "status": "detour",
-                "hours": round(eff_hours, 1) if eff_hours is not None else None,
-                "hospital_before_min": round(tb, 1),
-                "hospital_after_min": round(ts, 1),
-                "delta_min": round(ts - tb, 1),
-                "hospital_after_name": hosp_names.get(scen_origin.get(p["node"])),
-                "route_after": net.roads(p["node"], scen_via),
-            })
-    top_settlements.sort(key=lambda r: (r["status"] != "isolated", -(r["population"] or 0), -(r["delta_min"] or 0)))
-    cost_out["top_settlements"] = top_settlements[:10]
-    return cost_out
 
 
 def rank_crossings(hazard: str = "flood", top_n: int = 5, *, net=None) -> dict[str, Any]:

@@ -345,15 +345,19 @@ class Network:
         return mapped
 
 
-    def trace_tier1_polyline(self, place_name: str, closed: frozenset[int]) -> tuple[float | None, str | None, list[list[float]]]:
+    def trace_tier1_polyline(
+        self, place_name: str, closed: frozenset[int], *, target_facilities: list[dict] | None = None
+    ) -> tuple[float | None, str | None, list[list[float]]]:
         """Trace A* shortest-path road coordinates from a place to nearest Tier 1 emergency facility."""
         place = next((p for p in self.data["places"] if p["name"] == place_name), None)
         if not place:
             return None, None, []
-        services = self.data.get("services") or []
-        t1 = {f["node"]: f["name"] for f in services if f["tier"] == "life_critical"}
-        if not t1:
-            t1 = {h["node"]: h["name"] for h in self.data.get("hospitals", [])}
+        if target_facilities is None:
+            services = self.data.get("services") or []
+            target_facilities = [f for f in services if f.get("tier") == "life_critical"]
+            if not target_facilities:
+                target_facilities = self.data.get("hospitals", [])
+        t1 = {f["node"]: f["name"] for f in target_facilities}
         res = self.astar_route(place["node"], set(t1.keys()), closed)
         if not res:
             return None, None, []

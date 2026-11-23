@@ -139,6 +139,7 @@ def _evaluate_single_tier(
     dur_hours: float | None,
     data_gaps: list[str],
     t1_place_times: list[tuple[float, float | None, float | None]],
+    settlement_impacts: list[dict[str, Any]],
 ) -> dict[str, Any]:
     if not facs:
         data_gaps.append(f"Service tier '{tier_key}' has no mapped facilities in this network extract (unknown).")
@@ -160,11 +161,12 @@ def _evaluate_single_tier(
             "note": f"No {spec['label']} facilities in bundled network extract.",
         }
 
-    base_nodes = list({f["node"] for f in facs})
+    base_nodes = sorted({f["node"] for f in facs})
     open_facs = [f for f in facs if _facility_key(f) not in closed_fac_keys]
-    open_nodes = list({f["node"] for f in open_facs})
+    open_nodes = sorted({f["node"] for f in open_facs})
     base_times = net.times(base_nodes)
-    scen_times = net.times(open_nodes, edge_set) if open_nodes else {}
+    scen_times, scen_origins, scen_via = net.tree(open_nodes, edge_set)
+    facility_names = {f["node"]: f.get("name") for f in open_facs}
 
     lost = isolated = 0.0
     cut_names: list[str] = []
@@ -178,6 +180,31 @@ def _evaluate_single_tier(
         ts = scen_times.get(p["node"])
         if tier_key == "life_critical":
             t1_place_times.append((pop, tb, ts))
+            loses_access = tb is not None and tb <= threshold and (ts is None or ts > threshold)
+            if tb is not None and (ts is None or ts - tb >= 1.0 or loses_access):
+                before = round(tb, 1)
+                after = round(ts, 1) if ts is not None else None
+                row = {
+                    "name": p["name"],
+                    "population": round(pop) if raw_pop is not None else None,
+                    "status": "isolated" if ts is None else "detour",
+                    "hours": round(dur_hours, 1) if dur_hours is not None else None,
+                    "service_tier": tier_key,
+                    "loses_access": loses_access,
+                    "service_before_min": before,
+                    "service_after_min": after,
+                    "hospital_before_min": before,
+                    "hospital_after_min": after,
+                    "delta_min": round(ts - tb, 1) if ts is not None else None,
+                }
+                if ts is not None:
+                    name = facility_names.get(scen_origins.get(p["node"]))
+                    row.update(
+                        service_after_name=name,
+                        hospital_after_name=name,
+                        route_after=net.roads(p["node"], scen_via),
+                    )
+                settlement_impacts.append(row)
         if tb is not None and tb <= threshold and (ts is None or ts > threshold):
             lost += pop
             if raw_pop is None:
@@ -383,14 +410,18 @@ def evaluate(
     tiers_map = _facilities_by_tier(net)
     closed_fac_keys = {_facility_key(f) for f in footprint.closed_facilities}
     t1_place_times: list[tuple[float, float | None, float | None]] = []
+    settlement_impacts: list[dict[str, Any]] = []
     tier_results = {
         tier_key: _evaluate_single_tier(
             net, tier_key, spec, tiers_map.get(tier_key) or [], closed_fac_keys, edge_set,
             float((thresholds or {}).get(tier_key, spec["threshold_min"])),
-            seasonal_multiplier, dur_hours, data_gaps, t1_place_times,
+            seasonal_multiplier, dur_hours, data_gaps, t1_place_times, settlement_impacts,
         )
         for tier_key, spec in assumptions.SERVICE_TIERS.items()
     }
+    settlement_impacts.sort(key=lambda row: (
+        row["status"] != "isolated", -(row["population"] or 0), -(row["delta_min"] or 0)
+    ))
 
     max_detour = detour_info["max_detour_min"]
     proxy_ph: float | None = None
@@ -726,6 +757,7 @@ def evaluate(
         "has_overlap": bool(edge_set or unique_closed_facs or footprint.displaced_places),
         "closed_edge_count": len(edge_set),
         "affected_crossings": list(footprint.affected_crossings),
+        "top_settlements": settlement_impacts[:10],
         "duration_cost_band": duration_cost_band,
         "headline": {
             "detour_delay": {

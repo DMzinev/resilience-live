@@ -101,6 +101,13 @@ access threshold within the assumed speed range, even if they do not cross it
 at the base speed. Their population is excluded from all C2 sensitivity draws.
 These are modelled subsets, not validated lower bounds on actual impacts.
 
+Scenario `top_settlements` is generated during the same life-critical routing
+calculation as C2/C3, including closed facilities and alternative open facilities.
+It includes access-threshold crossings even when the additional travel time is
+less than one minute. Its capped detail list must not be summed as a substitute
+for the full component totals. Reachability to the assumed service tier does not
+establish a destination's capability, available beds or operational capacity.
+
 ### C3 — изолация
 
 Хора × часове без достъп до мрежата. **C1 и C3 никога не се събират.**

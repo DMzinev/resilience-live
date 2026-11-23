@@ -12,7 +12,9 @@ import json
 import os
 import re
 import threading
+import weakref
 from collections import OrderedDict
+from copy import deepcopy
 from typing import Any, Callable
 
 import httpx
@@ -33,12 +35,12 @@ def _cache_get(cache: OrderedDict[Any, dict[str, Any]], key: Any) -> dict[str, A
         if val is None:
             return None
         cache.move_to_end(key)
-        return dict(val)
+        return deepcopy(val)
 
 
 def _cache_set(cache: OrderedDict[Any, dict[str, Any]], key: Any, value: dict[str, Any]) -> None:
     with _CACHE_LOCK:
-        cache[key] = value
+        cache[key] = deepcopy(value)
         cache.move_to_end(key)
         while len(cache) > _MAX_CACHE_ENTRIES:
             cache.popitem(last=False)
@@ -273,10 +275,17 @@ def explain_scenario(
     eu_api_key = os.environ.get("EU_LLM_API_KEY", "").strip()
     eu_model = os.environ.get("EU_LLM_MODEL", "mistral-small-latest").strip()
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    gemini_model = os.environ.get("ANALYST_LLM_MODEL", "gemini-2.5-flash")
+    if llm_enabled and eu_base_url:
+        llm_context = ("eu", eu_base_url, eu_model, hashlib.sha256(eu_api_key.encode()).hexdigest())
+    elif llm_enabled and api_key:
+        llm_context = ("gemini", gemini_model, hashlib.sha256(api_key.encode()).hexdigest())
+    else:
+        llm_context = ("deterministic",)
     is_replay = bool(event_id and event_id.upper().startswith("EMSR"))
     eng_ver = engine.version if (engine is not None and not crossings and not is_replay) else 0
     input_key = (
-        id(eff_net),
+        weakref.ref(eff_net),
         eng_ver,
         tuple(crossings) if crossings else None,
         event_id,
@@ -286,8 +295,8 @@ def explain_scenario(
         traffic_mode,
         seasonal_multiplier,
         value_of_time,
-        bool(llm_enabled and (eu_base_url or api_key)),
-        eu_base_url,
+        llm_context,
+        tools.replay_file_version(event_id) if is_replay else None,
     )
     if use_cache and llm_fn is None:
         cached_input = _cache_get(_INPUT_CACHE, input_key)
@@ -330,16 +339,11 @@ def explain_scenario(
         "data_gaps": scen["data_gaps"],
     }
 
-    cache_key = hashlib.sha1(
+    cache_key = hashlib.sha256(
         json.dumps(
             {
-                "scen": scen["headline"],
-                "c": crossings,
-                "e": event_id,
-                "h": hours,
-                "j": journeys,
-                "s": seasonal_multiplier,
-                "region": (net.data.get("region") if net else "default"),
+                "tool_outputs": tool_outputs,
+                "llm_context": llm_context,
             },
             sort_keys=True,
             default=str,

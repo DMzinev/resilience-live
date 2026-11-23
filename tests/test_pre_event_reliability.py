@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from copy import deepcopy
 from pathlib import Path
 
@@ -9,6 +10,47 @@ from app import costs, network
 from app.hazard_adapters import flood
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_scenario_cache_does_not_reuse_mutated_nested_outputs(client):
+    from app import main
+
+    body = main.CostScenario(crossings=["X027"], hours=24, journeys=1000, draws=0)
+    first = main._compute_cost_scenario(client.app.state.net, client.app.state.engine, body)
+    original = first["components"]["C1_detour_delay"]["person_hours"]
+    first["components"]["C1_detour_delay"]["person_hours"] = -1
+    second = main._compute_cost_scenario(client.app.state.net, client.app.state.engine, body)
+    assert second["components"]["C1_detour_delay"]["person_hours"] == original
+    second["components"]["C1_detour_delay"]["person_hours"] = -2
+    third = main._compute_cost_scenario(client.app.state.net, client.app.state.engine, body)
+    assert third["components"]["C1_detour_delay"]["person_hours"] == original
+
+
+def test_replay_changes_invalidate_scenario_and_analyst_caches(client, monkeypatch, tmp_path):
+    from app.agent import analyst, tools
+
+    monkeypatch.setattr(tools, "REPLAY_DIR", tmp_path)
+    monkeypatch.setenv("ANALYST_LLM_ENABLED", "0")
+    path = tmp_path / "emsr000_fire.json"
+    path.write_text(json.dumps({"marker": "first"}), encoding="utf-8")
+
+    def match(net, payload, buffer_m=None):
+        crossings = ["X027"] if payload["marker"] == "first" else ["X045"]
+        return flood.from_closures(net, crossings, event_id="EMSR000", notes=[payload["marker"]])
+
+    monkeypatch.setattr(tools.fire, "from_replay", match)
+    request = {"event_id": "EMSR000", "hours": 24, "journeys": 1000, "draws": 0}
+    first = client.post("/v1/costs/scenario", json=request)
+    assert first.status_code == 200
+    before = analyst.explain_scenario(net=client.app.state.net, event_id="EMSR000", journeys=1000)
+    path.write_text(json.dumps({"marker": "updated-content"}), encoding="utf-8")
+    second = client.post("/v1/costs/scenario", json=request)
+    assert second.status_code == 200
+    assert first.json()["run"]["run_id"] != second.json()["run"]["run_id"]
+    after = analyst.explain_scenario(net=client.app.state.net, event_id="EMSR000", journeys=1000)
+    assert before["headline"]["isolation_exposure"]["people_base"] == 0
+    assert after["headline"]["isolation_exposure"]["people_base"] > 0
+    assert tools.load_replay_fire(client.app.state.net, "EMSR000").notes == ["updated-content"]
 
 
 def test_scenario_api_respects_draws_and_seed_in_cache_and_manifest(client):

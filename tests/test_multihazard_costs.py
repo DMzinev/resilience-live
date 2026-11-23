@@ -213,6 +213,32 @@ def test_missing_population_is_explicit_in_access_isolation_and_footprint():
     costs.evaluate(net, fp, journeys=1000, thresholds={"life_critical": 0}, draws=1)
 
 
+def test_small_service_delay_crossing_access_threshold_has_settlement_explanation():
+    facilities = [
+        {"name": "Near care", "node": 1, "lat": 42, "lon": 27.01, "tier": "life_critical"},
+        {"name": "Other care", "node": 2, "lat": 42, "lon": 27.02, "tier": "life_critical"},
+    ]
+    net = network.Network({
+        "region": "threshold-case",
+        "nodes": [[42, 27], [42, 27.01], [42, 27.02]],
+        "edges": [
+            {"a": 0, "b": 1, "min": 29.9, "oneway": False, "road": "A"},
+            {"a": 0, "b": 2, "min": 30.1, "oneway": False, "road": "B"},
+        ],
+        "crossings": [], "hospitals": [], "services": facilities,
+        "places": [{"name": "Village", "node": 0, "population": 50}],
+    })
+    fp = flood.from_closures(net, [], duration_hours=24)
+    fp.closed_facilities = [facilities[0]]
+    result = costs.evaluate(net, fp, journeys=1000, draws=0)
+    assert result["components"]["C2_access_loss"]["life_critical_people"] == 50
+    row = result["top_settlements"][0]
+    assert row["name"] == "Village" and row["loses_access"]
+    assert row["status"] == "detour" and row["delta_min"] == 0.2
+    assert row["service_after_name"] == "Other care"
+    assert row["hospital_after_min"] == row["service_after_min"] == 30.1
+
+
 def test_acceptance_5_s2_emsr738_end_to_end_with_nsi_2021_and_cems_duration():
     emsr_payload = json.loads((ROOT / "data" / "replay" / "emsr738_fire.json").read_text(encoding="utf-8"))
     assert emsr_payload["duration_hours"] == 72.0

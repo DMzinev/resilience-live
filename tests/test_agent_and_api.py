@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import time
+from collections import OrderedDict
+from copy import deepcopy
 
 import httpx
 import pytest
@@ -88,6 +90,94 @@ def test_scenario_tool_preserves_unknown_settlement_population_and_duration():
     brief = analyst.brief_from_scenario(scenario)
     settlement_brief = next(s for s in brief["top_settlements"] if s["name"] == "Sinemorets")
     assert settlement_brief["population"] is None and settlement_brief["hours"] is None
+
+
+def test_settlement_explanations_use_the_same_open_facilities_as_c3():
+    net = network.load()
+    fp = flood.from_closures(net, [], duration_hours=24)
+    fp.closed_facilities = costs._facilities_by_tier(net)["life_critical"]
+    result = tools.run_scenario(net=net, footprint=fp, hours=24, journeys=1000, draws=0)
+    c3 = result["components"]["C3_isolation"]
+    assert c3["people_isolated"] > 0 and result["top_settlements"]
+    for row in result["top_settlements"]:
+        assert row["name"] in c3["disconnected_settlements"]
+        assert row["status"] == "isolated" and row["service_after_min"] is None
+        assert row["service_tier"] == "life_critical"
+    assert analyst.brief_from_scenario(result)["top_settlements"]
+
+    place = next(p for p in net.data["places"] if p["name"] == "Ahtopol")
+    clinic = {**place, "name": "Local clinic", "tier": "life_critical", "kind": "clinic"}
+    with_clinic = network.Network({**net.data, "services": [*net.data["services"], clinic]})
+    result = tools.run_scenario(net=with_clinic, crossings=["X045"], hours=24, journeys=1000, draws=0)
+    assert result["components"]["C3_isolation"]["people_isolated"] == 0
+    assert not any(row["status"] == "isolated" for row in result["top_settlements"])
+
+
+def test_map_route_respects_closed_facilities_and_local_access():
+    from app import main
+
+    net = network.load()
+    fp = flood.from_closures(net, ["X027"], duration_hours=24)
+    fp.closed_facilities = costs._facilities_by_tier(net)["life_critical"]
+    result = tools.run_scenario(net=net, footprint=fp, hours=24, journeys=1000, draws=0)
+    overlay = main._build_map_overlay(net, net, "burgas_south", fp, result, ["X027"])
+    assert result["components"]["C3_isolation"]["people_isolated"] > 0
+    assert overlay["interim_route"] is None
+    assert "not evaluated" in overlay["interim_route_note"]
+
+    fp = flood.from_closures(net, ["X045"], duration_hours=24)
+    fp.geometry = {"type": "Polygon", "coordinates": [[[27.0, 42.0], [28.0, 42.0], [28.0, 43.0], [27.0, 42.0]]]}
+    result = tools.run_scenario(net=net, footprint=fp, hours=24, journeys=1000, draws=0)
+    overlay = main._build_map_overlay(net, net, "burgas_south", fp, result, ["X045"])
+    assert overlay["interim_route"] is None
+    assert "not evaluated" in overlay["interim_route_note"]
+
+    place = next(p for p in net.data["places"] if p["name"] == "Ahtopol")
+    clinic = {**place, "name": "Local clinic", "tier": "life_critical", "kind": "clinic"}
+    with_clinic = network.Network({**net.data, "services": [*net.data["services"], clinic]})
+    fp = flood.from_closures(with_clinic, ["X045"], duration_hours=24)
+    result = tools.run_scenario(net=with_clinic, footprint=fp, hours=24, journeys=1000, draws=0)
+    overlay = main._build_map_overlay(net, with_clinic, "burgas_south", fp, result, ["X045"])
+    assert result["components"]["C3_isolation"]["people_isolated"] == 0
+    assert overlay["interim_route"]["to"] == "Local clinic"
+    assert overlay["interim_route"]["minutes"] == 0
+    assert overlay["interim_route"]["passability"] == "open_in_selected_bound"
+    assert overlay["interim_route_note"] is None
+
+
+def test_analyst_cache_tracks_provider_settings_and_isolates_returned_values(monkeypatch):
+    monkeypatch.setattr(analyst, "_CACHE", OrderedDict())
+    monkeypatch.setattr(analyst, "_INPUT_CACHE", OrderedDict())
+    monkeypatch.setenv("ANALYST_LLM_ENABLED", "0")
+    monkeypatch.setenv("EU_LLM_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("EU_LLM_API_KEY", "test-token-a")
+    monkeypatch.setenv("EU_LLM_MODEL", "test-model-a")
+    net = network.load()
+    kwargs = {"net": net, "crossings": ["X027"], "hours": 24, "journeys": 1000}
+    grounded = analyst.explain_scenario(**kwargs)
+    assert grounded["mode"] == "deterministic_explainer"
+    calls = []
+
+    def fake_llm(prompt, base_url, api_key, model):
+        calls.append(model)
+        return deepcopy(grounded)
+
+    monkeypatch.setattr(analyst, "_call_eu_llm", fake_llm)
+    monkeypatch.setenv("ANALYST_LLM_ENABLED", "1")
+    first = analyst.explain_scenario(**kwargs)
+    assert first["mode"] == "eu_llm_validated" and calls == ["test-model-a"]
+    first["headline"]["detour_delay"]["base"] = -1
+    again = analyst.explain_scenario(**kwargs)
+    assert again["headline"]["detour_delay"]["base"] != -1
+    assert calls == ["test-model-a"]
+    monkeypatch.setenv("EU_LLM_MODEL", "test-model-b")
+    assert analyst.explain_scenario(**kwargs)["mode"] == "eu_llm_validated"
+    assert calls == ["test-model-a", "test-model-b"]
+    monkeypatch.setenv("EU_LLM_API_KEY", "test-token-b")
+    analyst.explain_scenario(**kwargs)
+    assert len(calls) == 3
+    monkeypatch.setenv("ANALYST_LLM_ENABLED", "0")
+    assert analyst.explain_scenario(**kwargs)["mode"] == "deterministic_explainer"
 
 
 def test_core_adversarial_validator_cases():

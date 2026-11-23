@@ -120,6 +120,7 @@ Records that may hold personal data: operator notes in `operator_actions`, `even
 | [docs/gabrovo-nach-repair.md](docs/gabrovo-nach-repair.md) | Gabrovo repair order (NACH, hybrid F) |
 | [docs/README.bg.md](docs/README.bg.md) | Bulgarian user guide |
 | [docs/proposal-assessment.md](docs/proposal-assessment.md) | independent assessment against the baseline |
+| [docs/startup-execution-plan.md](docs/startup-execution-plan.md) | 24-month product and business plan, first 12 weeks, validation and commercial gates |
 | [docs/stabilization-runbook.md](docs/stabilization-runbook.md) | ordered stabilization tasks, evidence boundaries and 2-minute rehearsal |
 | [docs/changes-2026-11-21.md](docs/changes-2026-11-21.md) | clean-up pass: what changed and why ([agent version](docs/changes-2026-11-21.ai.md)) |
 

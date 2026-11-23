@@ -1,8 +1,10 @@
 """One test per verified bug fixed during the clean-up pass."""
 import asyncio
 import importlib
+import json
+import os
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -29,6 +31,32 @@ def test_replay_fire_cache_is_bounded(monkeypatch):
         tools.load_replay_fire(net, "EMSR738", buffer_m=float(i))
     assert len(tools._REPLAY_FIRE_CACHE) == tools._REPLAY_FIRE_CACHE_MAX
     tools._REPLAY_FIRE_CACHE.clear()  # do not leak stub footprints into other tests
+
+
+def test_replay_cache_tracks_network_and_file_and_copies_footprints(monkeypatch, tmp_path):
+    from app.hazard_adapters import flood
+
+    monkeypatch.setattr(tools, "_REPLAY_FIRE_CACHE", OrderedDict())
+    monkeypatch.setattr(tools, "REPLAY_DIR", tmp_path)
+    monkeypatch.setattr(tools, "id", lambda _: 1, raising=False)
+    path = tmp_path / "sample_fire.json"
+    path.write_text(json.dumps({"marker": "first"}), encoding="utf-8")
+    original_stat = path.stat()
+    base = network.load()
+    first_net = network.Network({**base.data, "marker": "network-a"})
+    second_net = network.Network({**base.data, "marker": "network-b"})
+
+    def match(net, payload, buffer_m=None):
+        return flood.from_closures(net, ["X027"], notes=[net.data["marker"], payload["marker"]])
+
+    monkeypatch.setattr(tools.fire, "from_replay", match)
+    first = tools.load_replay_fire(first_net, "sample")
+    first.notes.append("caller mutation")
+    assert tools.load_replay_fire(first_net, "sample").notes == ["network-a", "first"]
+    assert tools.load_replay_fire(second_net, "sample").notes == ["network-b", "first"]
+    path.write_text(json.dumps({"marker": "other"}), encoding="utf-8")
+    os.utime(path, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+    assert tools.load_replay_fire(second_net, "sample").notes == ["network-b", "other"]
 
 
 def test_unknown_region_creates_no_lock(client):
