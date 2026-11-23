@@ -171,6 +171,7 @@ def _baseline_flows(
                 "entered": round(float(vol), 1),
                 "assigned": round(assigned, 1),
                 "residual": round(assigned - float(vol), 1),
+                "mismatch": not math.isclose(assigned, float(vol), rel_tol=1e-9, abs_tol=1e-6),
             }
             if w_by_crossing.get(cid, 0.0) <= 0.0:
                 entry["note"] = "no place-to-place baseline OD path uses this crossing"
@@ -322,6 +323,7 @@ def evaluate_od(
     if not od.all_pairs:
         has_input = ct is not None or journeys is not None
         input_source = "crossing_traffic" if ct is not None else ("journeys" if journeys is not None else "unknown")
+        residuals = _baseline_flows(od, od.beta, journeys=journeys, crossing_traffic=ct)[4] if ct is not None else None
         return {
             "c1_person_hours": 0 if has_input else None,
             "rerouted_trips_per_day": 0.0 if has_input else None,
@@ -335,7 +337,7 @@ def evaluate_od(
             "unserved_pairs": 0,
             "top_places_losing": [],
             "traffic_input_source": input_source,
-            "crossing_traffic_residuals": None,
+            "crossing_traffic_residuals": residuals,
             "unknown_traffic_crossings": [c for c in closed_crossings if not ct or c not in ct] if ct is not None else [],
             "unknown_traffic_affected_pairs": 0,
             "beta": od.beta,

@@ -49,6 +49,15 @@ per-crossing assignment residuals under `crossing_traffic`. Unsupplied crossing
 traffic remains `unknown` and produces no EUR valuation. Missed trips remain
 an unvalued loss; excluding them from C1 does not make them zero-cost.
 
+For paths shared by supplied crossings, averaging scaling factors can make the
+assigned count differ from each supplied count, even when differences cancel in
+aggregate. The API and scenario details report supplied, assigned and residual
+counts per crossing; a mismatch or a crossing with no baseline OD path is
+flagged as a limitation. Values are rounded to 0.1 vehicles/day for display;
+the mismatch flag uses unrounded values with numerical tolerance. Counts and
+OD shares are inputs and model outputs, not proof of observed or calibrated
+flows. These diagnostics do not adjust the estimated flows or their valuation.
+
 The S1 repair ledger remains a separate hypothetical worst-detour reference
 model. Its visible table, banner and verdict now use the same comprehensive
 objective; the scenario cards use the assumed OD method. Do not imply those are

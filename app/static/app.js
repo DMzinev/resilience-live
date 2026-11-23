@@ -1979,6 +1979,27 @@ function costCardsHtml(cost, brief, compact = true) {
         )
       )}</div>`
     : "";
+  const reconciliation = Object.entries(od?.crossing_traffic_residuals || {});
+  const reconciliationWarning = reconciliation.some(([, row]) => row.mismatch || row.note);
+  const reconciliationHtml = reconciliation.length ? `
+    <div class="card">
+      <b>${tr("Съпоставка на трафика по участъци", "Traffic reconciliation by crossing")}</b>
+      ${reconciliationWarning ? `<div class="act high">${tr(
+        "Зададените стойности не съвпадат с моделните потоци или липсва базов маршрут. Оценката не е калибрирана по всеки участък.",
+        "Supplied counts differ from modelled flows or a baseline path is missing. The estimate is not calibrated to each crossing.",
+      )}</div>` : ""}
+      <div class="muted">${tr(
+        "Моделни потоци, не наблюдения. Разлика = моделно − зададено; стойностите са закръглени до 0,1 авт./ден.",
+        "Modelled flows, not observations. Difference = assigned − supplied; values are rounded to 0.1 vehicles/day.",
+      )}</div>
+      <div class="table-wrap"><table>
+        <tr><th>${tr("Участък", "Crossing")}</th><th>${tr("Зададено", "Supplied")}</th><th>${tr("Моделно", "Assigned")}</th><th>${tr("Разлика", "Difference")}</th></tr>
+        ${reconciliation.map(([cid, row]) => {
+          const number = (v) => esc(Number(v).toLocaleString(tr("bg-BG", "en-GB"), { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
+          return `<tr><td>${esc(cid)}${row.note ? ` <span class="muted">(${tr("няма базов OD маршрут", "no baseline OD path")})</span>` : ""}</td><td>${number(row.entered)}</td><td>${number(row.assigned)}</td><td>${number(row.residual)}</td></tr>`;
+        }).join("")}
+      </table></div>
+    </div>` : "";
   const methodRange = c1.method_range_person_hours;
   const methodHtml = methodRange
     ? `<div class="econ-note">${esc(tr(
@@ -2016,7 +2037,7 @@ function costCardsHtml(cost, brief, compact = true) {
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>
     ${/^c[1-5]$/.test(WHY_KEY || "") ? whyCardHtml(WHY_KEY, cost, null) : ""}
-    ${unservedBadgeHtml}${odLineHtml}${methodHtml}${gapsDrawerHtml}
+    ${unservedBadgeHtml}${odLineHtml}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(ov.interim_route.label)}</div>` : ""}
     ${brief ? `<div class="card">
       <b>${tr("Обяснима обосновка", "Deterministic Briefing")}</b>

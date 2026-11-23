@@ -5,6 +5,7 @@ import itertools
 import math
 import os
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -258,9 +259,31 @@ def test_a1_overlap_counted_once_and_residuals_reported():
     resids = r_ab["crossing_traffic_residuals"]
     assert resids is not None and c_a in resids and c_b in resids
     assert abs((resids[c_a]["entered"] + resids[c_b]["entered"]) - (resids[c_a]["assigned"] + resids[c_b]["assigned"])) < 0.5
+    assert resids[c_a]["residual"] == 185.0 and resids[c_a]["mismatch"]
+    assert resids[c_b]["residual"] == -185.0 and resids[c_b]["mismatch"]
 
     r_single = od_demand.evaluate_od(od, net, net.closed_edges([c_a]), crossing_traffic={c_a: 2500.0}, occupancy=1.5, hours=24.0)
     assert r_single["crossing_traffic_residuals"][c_a]["residual"] == 0.0
+    assert not r_single["crossing_traffic_residuals"][c_a]["mismatch"]
+
+    r_zero = od_demand.evaluate_od(od, net, net.closed_edges([c_a]), crossing_traffic={c_a: 0.0, c_b: 1000.0}, occupancy=1.5, hours=24.0)
+    assert r_zero["crossing_traffic_residuals"][c_a]["entered"] == 0.0
+    assert r_zero["crossing_traffic_residuals"][c_a]["assigned"] > 0
+    assert r_zero["crossing_traffic_residuals"][c_a]["mismatch"]
+
+
+def test_a1_no_baseline_path_reported_even_for_zero_count():
+    net = network.load()
+    od = od_demand.build_od(net)
+    for model in (od, replace(od, all_pairs=())):
+        result = od_demand.evaluate_od(model, net, frozenset(), crossing_traffic={"X024": 0.0}, occupancy=1.5, hours=24.0)
+        row = result["crossing_traffic_residuals"]["X024"]
+        assert row["entered"] == row["assigned"] == row["residual"] == 0.0
+        assert not row["mismatch"]
+        assert "no place-to-place baseline OD path" in row["note"]
+
+    cost = costs.evaluate(net, flood.from_closures(net, ["X024"], duration_hours=24.0), hours=24.0, crossing_traffic={"X024": 0.0}, draws=0)
+    assert any("No baseline place-to-place OD path uses crossing(s): X024" in gap for gap in cost["data_gaps"])
 
 
 def test_a1_input_precedence_unknown_traffic_and_proxy_label():
@@ -327,6 +350,9 @@ def test_a1_api_backward_compatible_journeys_and_crossing_traffic(client):
     assert ct_body["components"]["C1_detour_delay"]["proxy_method"] == "worst_detour_proxy (sensitivity)"
     od_ct = ct_body["components"]["C1_detour_delay"]["od"]
     assert abs(od_ct["rerouted_trips_per_day"] + od_ct["unserved_trips_per_day"] + od_ct["unaffected_trips_per_day"] - od_ct["baseline_trips_per_day"]) < 1e-6
+    assert sum(row["residual"] for row in od_ct["crossing_traffic_residuals"].values()) == 0
+    assert all(row["mismatch"] for row in od_ct["crossing_traffic_residuals"].values())
+    assert any("OD-assigned traffic does not match supplied counts" in gap for gap in ct_body["data_gaps"])
 
     r_zero = client.post("/v1/costs/scenario", json={
         "region": "burgas_south_rezovo",

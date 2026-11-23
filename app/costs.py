@@ -403,6 +403,20 @@ def evaluate(
             "unanchored flows excluded and not valued in EUR."
         )
 
+    residuals = (od_res or {}).get("crossing_traffic_residuals") or {}
+    mismatch_crossings = [cid for cid, row in residuals.items() if row["mismatch"]]
+    no_path_crossings = [cid for cid, row in residuals.items() if row.get("note")]
+    if mismatch_crossings:
+        data_gaps.append(
+            f"OD-assigned traffic does not match supplied counts at: {', '.join(mismatch_crossings)}; "
+            "estimates are not calibrated to each crossing."
+        )
+    if no_path_crossings:
+        data_gaps.append(
+            f"No baseline place-to-place OD path uses crossing(s): {', '.join(no_path_crossings)}; "
+            "supplied traffic there is not represented by the OD model."
+        )
+
     c1_ph: float | None = proxy_ph
     if c1_method == "od_gravity" and od_res is not None:
         if dur_hours is None or traffic_input_source == "unknown":

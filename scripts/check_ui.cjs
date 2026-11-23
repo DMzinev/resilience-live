@@ -25,6 +25,14 @@ async function main() {
   const unknownTrafficCost = await post("/v1/costs/scenario", {
     region: "burgas_south_rezovo", crossings: ["X027"], hours: 24, journeys: null, traffic_mode: "user", include_brief: true,
   });
+  const reconciledCost = await post("/v1/costs/scenario", {
+    region: "burgas_south_rezovo", crossings: ["X027", "X045"], hours: 24,
+    crossing_traffic: { X027: 2500, X045: 1000 }, occupancy: 1.5, draws: 0,
+  });
+  const noPathCost = await post("/v1/costs/scenario", {
+    region: "burgas_south", crossings: ["X024"], hours: 24,
+    crossing_traffic: { X024: 0 }, draws: 0,
+  });
   const source = fs.readFileSync(path.join(__dirname, "..", "app", "static", "app.js"), "utf8");
   function section(start, end) {
     const i = source.indexOf(start), j = source.indexOf(end, i + start.length);
@@ -90,6 +98,17 @@ async function main() {
     assert(cards.includes("552") && cards.includes("C3"), `${language}: missing S2 cards`);
     assert(cards.includes(language === "en" ? "people × hours" : "души × часове"), "Missing C3 units");
     assert(cards.includes(language === "en" ? "Method range:" : "Разлика между методите:"), "Missing method range");
+    const reconciliationCards = context.costCardsHtml(reconciledCost, null, false);
+    assert(reconciliationCards.includes(language === "en" ? "Traffic reconciliation by crossing" : "Съпоставка на трафика по участъци"), `${language}: missing traffic reconciliation`);
+    assert(reconciliationCards.includes(language === "en" ? "not calibrated to each crossing" : "не е калибрирана по всеки участък"), `${language}: missing mismatch warning`);
+    for (const [cid, row] of Object.entries(reconciledCost.components.C1_detour_delay.od.crossing_traffic_residuals)) {
+      assert(reconciliationCards.includes(cid), `${language}: missing crossing ${cid}`);
+      for (const value of [row.entered, row.assigned, row.residual]) {
+        assert(reconciliationCards.includes(value.toLocaleString(language === "bg" ? "bg-BG" : "en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 })), `${language}: missing per-crossing count ${value}`);
+      }
+    }
+    const noPathCards = context.costCardsHtml(noPathCost, null, false);
+    assert(noPathCards.includes(language === "en" ? "no baseline OD path" : "няма базов OD маршрут"), `${language}: missing no-path warning`);
     const sheet = context.slide4SpreadsheetHtml();
     assert(sheet.includes(language === "en" ? "Case-study fixture" : "Казус-образец (фиксирани данни)"), `${language}: missing fixture badge`);
     const baselineMatch = sheet.match(/<div class="baseline-row">([\s\S]*?)<\/div>/);
