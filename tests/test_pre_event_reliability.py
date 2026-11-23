@@ -358,3 +358,54 @@ def test_c2_ready_endpoint_fields_no_secrets_and_503_when_unready(tmp_path, monk
 
         # /v1/health stays cheap & 200 even when readiness fails
         assert client.get("/v1/health").status_code == 200
+
+
+def test_e4_wcag_contrast_and_accessibility_guards():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    css = (root / "app" / "static" / "style.css").read_text(encoding="utf-8")
+    js = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+
+    # Extract :root hex color variables for WCAG 2.1 AA contrast assertions (>= 4.5:1 normal text).
+    root_match = re.search(r":root\s*\{(.*?)\}", css, re.DOTALL)
+    assert root_match, ":root block missing from style.css"
+    tokens = dict(re.findall(r"(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;", root_match.group(1)))
+
+    def _rel_lum(hex_color: str) -> float:
+        h = hex_color.lstrip("#")
+        vals = [int(h[i : i + 2], 16) / 255.0 for i in (0, 2, 4)]
+        lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in vals]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+    def _contrast(fg_tok: str, bg_tok: str) -> float:
+        l1, l2 = sorted((_rel_lum(tokens[fg_tok]), _rel_lum(tokens[bg_tok])), reverse=True)
+        return (l1 + 0.05) / (l2 + 0.05)
+
+    for bg in ("--bg", "--panel", "--surface"):
+        for fg in ("--text", "--paper", "--muted", "--accent-bright", "--accent-soft", "--cell-bad", "--cell-warn", "--cell-good", "--ok", "--suspected"):
+            ratio = _contrast(fg, bg)
+            assert ratio >= 4.5, f"WCAG AA contrast fail: {fg} ({tokens[fg]}) on {bg} ({tokens[bg]}) = {ratio:.2f}"
+
+    for fg, bg in (
+        ("--pill-warn-fg", "--pill-warn-bg"),
+        ("--pill-bad-fg", "--pill-bad-bg"),
+        ("--pill-ok-fg", "--pill-ok-bg"),
+        ("--pill-rep-fg", "--pill-rep-bg"),
+        ("--badge-gal-fg", "--badge-gal-bg"),
+    ):
+        ratio = _contrast(fg, bg)
+        assert ratio >= 4.5, f"WCAG AA pill contrast fail: {fg} on {bg} = {ratio:.2f}"
+
+    assert "*:focus-visible" in css and "outline:" in css
+    assert ".txt-confirmed { color:var(--cell-bad); }" in css
+    assert ".txt-reported { color:var(--cell-warn); }" in css
+    assert ".callout.warn .muted { color:var(--pill-warn-fg); }" in css
+    mobile_block = css.split("@media (max-width: 520px)")[1].split("@media print")[0]
+    assert ".why-dl" in mobile_block and ".seg" in mobile_block and ".table-wrap" in mobile_block
+
+    # Non-color priority cues & generalized keyboard activation
+    assert "P1 #1" in js and "P2 #11" in js and "P3 #31" in js
+    assert "tier-tag" in js and 'aria-hidden="true"' in js
+    assert '[data-action]' in js and 'e.key !== "Enter" && e.key !== " "' in js

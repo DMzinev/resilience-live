@@ -449,11 +449,11 @@ function updateLegend() {
   if (ACTIVE_MODE === "repair") {
     d.innerHTML =
       `<b>${tr("Габрово · Приоритет (NACH)", "Gabrovo · Repair Priority")}</b><br>` +
-      `<span class="dot dot-confirmed"></span>${tr("#1–10 Критичен приоритет", "#1–10 Top priority")}<br>` +
-      `<span class="dot dot-reported"></span>${tr("#11–30 Висок приоритет", "#11–30 High priority")}<br>` +
-      `<span class="dot dot-suspected"></span>${tr("#31+ Стандартен приоритет", "#31+ Standard priority")}<br>` +
-      `<span class="dot dot-nach"></span>${tr("Топ NACH артерии", "Top NACH arteries")}<br>` +
-      `<span class="dot dot-hospital"></span>${tr("Моделирана наводнена зона", "Modelled flood zone")}`;
+      `<span class="dot dot-confirmed" aria-hidden="true"></span>${tr("P1 #1–10 Критичен приоритет", "P1 #1–10 Top priority")}<br>` +
+      `<span class="dot dot-reported" aria-hidden="true"></span>${tr("P2 #11–30 Висок приоритет", "P2 #11–30 High priority")}<br>` +
+      `<span class="dot dot-suspected" aria-hidden="true"></span>${tr("P3 #31+ Стандартен приоритет", "P3 #31+ Standard priority")}<br>` +
+      `<span class="dot dot-nach" aria-hidden="true"></span>${tr("Топ NACH артерии", "Top NACH arteries")}<br>` +
+      `<span class="dot dot-hospital" aria-hidden="true"></span>${tr("Моделирана наводнена зона", "Modelled flood zone")}`;
     return;
   }
   const stLabels = {
@@ -466,9 +466,9 @@ function updateLegend() {
       ? tr("Потвърдено (confirmed)", "Confirmed")
       : tr("Моделирано затваряне", "Modelled closure"),
   };
-  d.innerHTML = Object.keys(COLORS).map((k) => `<span class="dot dot-${k}"></span>${stLabels[k]}`).join("<br>") +
-    `<br><span class="dot dot-hospital"></span>${tr("Болница / Ниво 1 (OSM)", "Hospital / Tier 1 (OSM)")}` +
-    (ACTIVE_MODE === "s1" ? `<br><span class="dot dot-ok"></span>${tr("Временен обход за Б (S1)", "Interim bypass route (S1)")}` : "");
+  d.innerHTML = Object.keys(COLORS).map((k) => `<span class="dot dot-${k}" aria-hidden="true"></span>${stLabels[k]}`).join("<br>") +
+    `<br><span class="dot dot-hospital" aria-hidden="true"></span>${tr("Болница / Ниво 1 (OSM)", "Hospital / Tier 1 (OSM)")}` +
+    (ACTIVE_MODE === "s1" ? `<br><span class="dot dot-ok" aria-hidden="true"></span>${tr("Временен обход за Б (S1)", "Interim bypass route (S1)")}` : "");
 }
 updateLegend();
 
@@ -693,7 +693,12 @@ const runAction = (e) => {
 };
 document.addEventListener("click", runAction);
 document.addEventListener("keydown", (e) => {
-  if ((e.key === "Enter" || e.key === " ") && e.target.matches("tr[data-action]")) { e.preventDefault(); runAction(e); }
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const el = e.target.closest("[data-action]");
+  if (el && !el.matches("button, a, input, select, textarea")) {
+    e.preventDefault();
+    runAction(e);
+  }
 });
 
 async function act(crossing, action) {
@@ -1269,10 +1274,10 @@ function delayCurveSvg(econ) {
       <text x="${w - padR}" y="${padT + 9}" text-anchor="end" fill="${C.muted}" font-size="9.5">${fmtEur(maxEur)}</text>
     </svg>
     <div class="delay-legend">
-      <span><span class="dot dot-normal"></span>0: ${tr("Без действие", "No action")}</span>
-      <span><span class="dot dot-confirmed"></span>1: ${tr("Първо А", "First A")}</span>
-      <span><span class="dot dot-reported"></span>2: ${tr("Първо Б", "First B")}</span>
-      <span><span class="dot dot-ok"></span>3: ${tr("Обход Б", "Bypass B")}</span>
+      <span><span class="dot dot-normal" aria-hidden="true"></span>0: ${tr("Без действие", "No action")}</span>
+      <span><span class="dot dot-confirmed" aria-hidden="true"></span>1: ${tr("Първо А", "First A")}</span>
+      <span><span class="dot dot-reported" aria-hidden="true"></span>2: ${tr("Първо Б", "First B")}</span>
+      <span><span class="dot dot-ok" aria-hidden="true"></span>3: ${tr("Обход Б", "Bypass B")}</span>
     </div>
   </div>`;
 }
@@ -2794,6 +2799,7 @@ function renderRepairRows() {
     ? `<div class="callout warn my-4-8">${tr("Извън бюджета (отложени):", "Deferred beyond budget:")} <b>${fmt(pt.deferred_count)}</b> (${fmt(pt.deferred_cost_eur)} €)</div>`
     : "";
   const stepDotCls = (n) => (n <= 10 ? "dot-confirmed" : n <= 30 ? "dot-reported" : "dot-suspected");
+  const stepTier = (n) => (n <= 10 ? "P1" : n <= 30 ? "P2" : "P3");
   wrap.innerHTML = filtered.length ? `
     ${deferNote}
     <div class="table-wrap">
@@ -2803,7 +2809,7 @@ function renderRepairRows() {
           const hospBadge = r.hosp_cut ? ` <span class="badge-hosp">${tr("Болница", "Hospital")}</span>` : "";
           const crewBadge = r.crew ? ` <span class="label">${tr("Е", "C")}${Number(r.crew)}</span>` : "";
           const sensLine = r.sens ? `<div class="sub-range">P10–90: ${r.sens.rank_p10}–${r.sens.rank_p90}</div>` : "";
-          return `<tr class="opt-row" data-action="repair" data-id="${esc(r.unit)}" tabindex="0"><td><span class="dot ${stepDotCls(r.step)}"></span><b>${r.step}</b>${deltaStr}${sensLine}</td><td>${esc(r.name)}${hospBadge}${crewBadge}</td>
+          return `<tr class="opt-row" data-action="repair" data-id="${esc(r.unit)}" tabindex="0"><td><span class="dot ${stepDotCls(r.step)}" aria-hidden="true"></span><span class="tier-tag">${stepTier(r.step)}</span><b>${r.step}</b>${deltaStr}${sensLine}</td><td>${esc(r.name)}${hospBadge}${crewBadge}</td>
           <td class="num">${fmt(r.cost_eur)}</td><td class="num">${r.start_day}–${r.end_day}</td></tr>`;
         }).join("")}</table>
     </div>
@@ -2872,9 +2878,9 @@ function renderRepairTab() {
       <label class="chk-label"><input type="checkbox" id="repairNach" ${shown ? "checked" : ""}> ${tr("Топ NACH", "NACH top")}</label>
     </div>
     <div class="provenance-row my-4-8">
-      <span><span class="dot dot-confirmed"></span>#1–10</span>
-      <span><span class="dot dot-reported"></span>#11–30</span>
-      <span><span class="dot dot-suspected"></span>#31+</span>
+      <span><span class="dot dot-confirmed" aria-hidden="true"></span>P1 #1–10</span>
+      <span><span class="dot dot-reported" aria-hidden="true"></span>P2 #11–30</span>
+      <span><span class="dot dot-suspected" aria-hidden="true"></span>P3 #31+</span>
       <button type="button" class="link-btn" data-action="fitall">${tr("Цялата област", "Fit all 187")}</button>
       <button type="button" class="link-btn" data-action="repairCsv">${tr("Експорт CSV", "Export CSV")}</button>
       <button type="button" class="link-btn" data-action="copyLink">${tr("Копирай линк", "Copy link")}</button>
