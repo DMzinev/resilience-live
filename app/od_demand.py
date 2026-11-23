@@ -12,6 +12,7 @@ multiple closed crossings are counted once.
 from __future__ import annotations
 
 import math
+import weakref
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,17 +30,19 @@ class ODModel:
     pair_crossings: dict[tuple[int, int], frozenset[str]]
     edge_to_crossings: dict[int, frozenset[str]]
     all_pairs: tuple[tuple[int, int, float, frozenset[str]], ...]
+    unknown_population_places: tuple[str, ...]
+    excluded_population_nodes: int
 
 
-_OD_CACHE: dict[tuple[int, float, int], ODModel] = {}
+_OD_CACHE: dict[tuple[int, float, int], tuple[weakref.ReferenceType, ODModel]] = {}
 
 
 def build_od(net, *, beta: float = assumptions.OD_GRAVITY_BETA, max_places: int = 50) -> ODModel:
     """Build (and cache per network instance) baseline place-to-place travel times and crossing paths."""
-    key = (id(net), round(float(beta), 6), int(max_places))
+    key = (id(net), float(beta), int(max_places))
     cached = _OD_CACHE.get(key)
-    if cached is not None:
-        return cached
+    if cached is not None and cached[0]() is net:
+        return cached[1]
 
     raw_e2c: dict[int, set[str]] = {}
     for cid, crossing in (getattr(net, "crossings", None) or {}).items():
@@ -49,7 +52,10 @@ def build_od(net, *, beta: float = assumptions.OD_GRAVITY_BETA, max_places: int 
 
     # Merge places sharing the same snapped graph node (sum population, keep largest place name)
     by_node: dict[int, list[tuple[float, str]]] = {}
+    unknown_population_places: list[str] = []
     for p in net.data.get("places") or []:
+        if p.get("population") is None:
+            unknown_population_places.append(str(p.get("name") or p["node"]))
         pop = float(p.get("population") or 0.0)
         if pop <= 0:
             continue
@@ -103,10 +109,12 @@ def build_od(net, *, beta: float = assumptions.OD_GRAVITY_BETA, max_places: int 
         pair_crossings=pair_crossings,
         edge_to_crossings=edge_to_crossings,
         all_pairs=tuple(all_pairs_list),
+        unknown_population_places=tuple(unknown_population_places),
+        excluded_population_nodes=len(by_node) - len(ranked),
     )
     if len(_OD_CACHE) >= 32:
         _OD_CACHE.clear()
-    _OD_CACHE[key] = model
+    _OD_CACHE[key] = (weakref.ref(net), model)
     return model
 
 
@@ -329,14 +337,19 @@ def evaluate_od(
         has_input = ct is not None or journeys is not None
         input_source = "crossing_traffic" if ct is not None else ("journeys" if journeys is not None else "unknown")
         residuals = _baseline_flows(od, od.beta, journeys=journeys, crossing_traffic=ct)[4] if ct is not None else None
-        unsupported_closed_traffic = bool(ct and any(ct.get(cid, 0) > 0 for cid in closed_crossings))
-        has_estimate = has_input and not unsupported_closed_traffic
+        zero_traffic = (
+            journeys == 0 if ct is None else bool(closed_crossings)
+            and all(ei in od.edge_to_crossings for ei in closed)
+            and all(cid in ct and ct[cid] == 0 for cid in closed_crossings)
+        )
+        has_estimate = has_input and (not closed or zero_traffic)
+        assigned_zero = (journeys == 0) if ct is None else all(vol == 0 for vol in ct.values())
         return {
             "c1_person_hours": 0 if has_estimate else None,
             "rerouted_trips_per_day": 0.0 if has_estimate else None,
             "unserved_trips_per_day": 0.0 if has_estimate else None,
-            "unaffected_trips_per_day": 0.0 if has_estimate else None,
-            "baseline_trips_per_day": 0.0 if has_estimate else None,
+            "unaffected_trips_per_day": 0.0 if assigned_zero else None,
+            "baseline_trips_per_day": 0.0 if assigned_zero else None,
             "unserved_person_hours_equiv": 0 if has_estimate else None,
             "mean_detour_min": 0.0,
             "p90_detour_min": 0.0,
@@ -347,6 +360,7 @@ def evaluate_od(
             "crossing_traffic_residuals": residuals,
             "unknown_traffic_crossings": [c for c in closed_crossings if not ct or c not in ct] if ct is not None else [],
             "unknown_traffic_affected_pairs": 0,
+            "no_baseline_paths": True,
             "beta": od.beta,
             "beta_band": {b: (0 if has_estimate else None) for b in assumptions.OD_GRAVITY_BETA_BAND},
             "method": "od_gravity",

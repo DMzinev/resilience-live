@@ -26,6 +26,21 @@
 | `GET /v1/galileo/cap/{crossing}` | макет на CAP 1.2 за сценарий „какво ако“ (`status=Test`, `certainty=Possible`) |
 | `GET /` | конзола; `GET /robots.txt` |
 
+`POST /v1/costs/scenario` reports population coverage alongside its existing
+C2/C3/C5 values. C2's `life_critical_partial` marks missing populations in the
+base access estimate; `sensitivity_partial` marks missing populations that may
+affect the assumed-speed sensitivity range. Each service tier lists excluded
+settlements in `unknown_access_population_settlements` (access) and
+`unknown_population_settlements` (isolation). C5's
+`unknown_population_places` identifies exclusions. Its legacy
+`population_displaced` field is modelled population at settlement points in or
+near the buffered footprint, **not verified evacuation or displacement**.
+Partial figures and their ranges cover only the known subset.
+Optional `draws` (0–2000, default 250) and `seed` (signed 32-bit integer, default
+42) control the existing assumption-sensitivity simulation. Zero draws leaves
+base estimates available without sensitivity ranges. Both values are included in
+the scenario cache key and run fingerprint.
+
 ## Пример
 
 ```bash

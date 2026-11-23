@@ -13,6 +13,35 @@ from app import costs, network, od_demand
 from app.hazard_adapters import flood
 
 
+def test_od_cache_distinguishes_network_identity_and_exact_beta(monkeypatch):
+    base = network.load()
+    places = [dict(p) for p in base.data["places"]]
+    changed = [dict(p) for p in places]
+    changed[0]["population"] = (changed[0].get("population") or 0) + 1000000
+    first = network.Network({**base.data, "places": places})
+    second = network.Network({**base.data, "places": changed})
+    monkeypatch.setattr(od_demand, "id", lambda _: 1, raising=False)
+    model1 = od_demand.build_od(first, beta=0.0500001)
+    model2 = od_demand.build_od(second, beta=0.0500001)
+    assert model1 is not model2
+    assert model1.pops != model2.pops
+    model3 = od_demand.build_od(second, beta=0.0500002)
+    assert model3 is not model2 and model3.beta == 0.0500002
+    assert od_demand.build_od(second, beta=0.0500002) is model3
+
+
+def test_od_coverage_discloses_unknown_population_and_node_cap():
+    base = network.load()
+    places = [dict(p) for p in base.data["places"]]
+    places[0]["population"] = None
+    net = network.Network({**base.data, "places": places})
+    model = od_demand.build_od(net, max_places=1)
+    assert places[0]["name"] in model.unknown_population_places
+    assert model.excluded_population_nodes > 0
+    result = costs.evaluate(net, flood.from_closures(net, ["X027"]), journeys=1000, draws=0)
+    assert any("OD population weighting excludes unknown population" in gap for gap in result["data_gaps"])
+
+
 def test_od_1_x024_alone_zero_affected_pairs():
     net = network.load()
     fp = flood.from_closures(net, ["X024"], event_id="X024", duration_hours=24.0)
@@ -286,6 +315,28 @@ def test_a1_no_baseline_path_reported_even_for_zero_count():
 
     cost = costs.evaluate(net, flood.from_closures(net, ["X024"], duration_hours=24.0), hours=24.0, crossing_traffic={"X024": 0.0}, draws=0)
     assert any("No baseline place-to-place OD path uses crossing(s): X024" in gap for gap in cost["data_gaps"])
+
+
+def test_missing_baseline_od_paths_do_not_turn_positive_traffic_into_zero(monkeypatch):
+    net = network.load()
+    od = replace(od_demand.build_od(net), all_pairs=())
+    closed = net.closed_edges(["X027"])
+    result = od_demand.evaluate_od(od, net, closed, journeys=2500, occupancy=1.5, hours=24)
+    assert result["no_baseline_paths"]
+    assert result["c1_person_hours"] is None
+    assert result["unserved_trips_per_day"] is None
+    assert result["baseline_trips_per_day"] is None
+    zero = od_demand.evaluate_od(od, net, closed, journeys=0, occupancy=1.5, hours=24)
+    assert zero["c1_person_hours"] == 0 and zero["unserved_trips_per_day"] == 0
+    open_result = od_demand.evaluate_od(od, net, frozenset(), journeys=2500, occupancy=1.5, hours=24)
+    assert open_result["c1_person_hours"] == 0 and open_result["baseline_trips_per_day"] is None
+    monkeypatch.setattr(od_demand, "build_od", lambda *args, **kwargs: od)
+    cost = costs.evaluate(net, flood.from_closures(net, ["X027"]), journeys=2500, value_of_time=12.5, draws=10)
+    c1 = cost["components"]["C1_detour_delay"]
+    assert c1["status"] == "unknown" and c1["person_hours"] is None and c1["p50"] is None
+    assert c1["blocked_journeys_per_day"] is None and c1["unserved_demand"] == "unknown"
+    assert cost["components"]["C6_economic_activity"] is None
+    assert any("No connected place-to-place baseline OD paths" in gap for gap in cost["data_gaps"])
 
 
 def test_a1_positive_traffic_without_baseline_path_is_unknown_not_free():

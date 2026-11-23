@@ -179,6 +179,40 @@ def test_unknown_duration_keeps_population_sensitivity_but_not_time_ranges():
         assert components[key]["p50"] is None
 
 
+def test_missing_population_is_explicit_in_access_isolation_and_footprint():
+    base = network.load()
+    places = [
+        {**place, "population": None} if place["name"] == "Sinemorets" else dict(place)
+        for place in base.data["places"]
+    ]
+    net = network.Network({**base.data, "places": places})
+    fp = flood.from_closures(net, ["X045"], duration_hours=24)
+    fp.displaced_places = [next(p for p in places if p["name"] == "Sinemorets")]
+    res = costs.evaluate(net, fp, journeys=1000, draws=30)
+    c2 = res["components"]["C2_access_loss"]
+    c3 = res["components"]["C3_isolation"]
+    c5 = res["components"]["C5_displacement"]
+    assert "Sinemorets" in c2["tiers"]["life_critical"]["unknown_access_population_settlements"]
+    assert c2["life_critical_partial"] and c2["sensitivity_partial"]
+    assert c2["label"] == "Partial (modelled)"
+    assert c3["unknown_population_settlements"] == ["Sinemorets"]
+    assert c3["label"] == "Partial (modelled)"
+    assert c5["population_displaced"] == 0 and c5["unknown_population_places"] == ["Sinemorets"]
+    assert c5["label"] == "Partial (modelled)" and "not verified displacement" in c5["note"]
+    assert any("C2 sensitivity excludes population" in gap for gap in res["data_gaps"])
+
+    no_closure = costs.evaluate(net, hours=24, journeys=1000, draws=30)
+    assert not no_closure["components"]["C2_access_loss"]["life_critical_partial"]
+    assert not no_closure["components"]["C2_access_loss"]["sensitivity_partial"]
+
+    sensitivity_only = costs.evaluate(net, fp, journeys=1000, thresholds={"life_critical": 20}, draws=30)
+    c2_sensitivity = sensitivity_only["components"]["C2_access_loss"]
+    assert not c2_sensitivity["life_critical_partial"] and c2_sensitivity["sensitivity_partial"]
+    assert "Sinemorets" in c2_sensitivity["tiers"]["life_critical"]["sensitivity_unknown_population_settlements"]
+    assert not costs.evaluate(net, fp, journeys=1000, thresholds={"life_critical": 20}, draws=0)["components"]["C2_access_loss"]["sensitivity_partial"]
+    costs.evaluate(net, fp, journeys=1000, thresholds={"life_critical": 0}, draws=1)
+
+
 def test_acceptance_5_s2_emsr738_end_to_end_with_nsi_2021_and_cems_duration():
     emsr_payload = json.loads((ROOT / "data" / "replay" / "emsr738_fire.json").read_text(encoding="utf-8"))
     assert emsr_payload["duration_hours"] == 72.0

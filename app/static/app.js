@@ -968,17 +968,16 @@ async function whatIf(id) {
     const c3 = cost.components?.C3_isolation || {};
     const dMin = c1.max_detour_min;
     const dKm = c1.max_detour_km;
-    const severed = dMin == null || c1.status === "severed_no_detour" || c1.unserved_demand === "total";
+    const severed = c1.status === "severed_no_detour" || c1.unserved_demand === "total";
     const detourStr = severed
       ? tr("— (прекъснат, няма алтернативен път)", "— (severed, no alternative road)")
+      : dMin == null ? tr("неизвестно", "unknown")
       : `+${dMin} ${tr("мин", "min")}${dKm != null ? ` (+${dKm} km)` : ""}`;
-    const c1Val = severed
+    const c1Val = c1.person_hours == null
+      ? tr("неизвестно", "unknown")
+      : severed
       ? tr("— (прекъснат)", "— (severed)")
-      : (c1.person_hours > 0
-          ? `${fmt(c1.person_hours)} ${tr("ч.ч. (OD)", "p-h (OD)")}`
-          : (c1.proxy_person_hours > 0
-              ? `${fmt(c1.proxy_person_hours)} ${tr("ч.ч. (локален обход)", "p-h (local proxy)")}`
-              : tr("0 ч.ч. (кратък/резервен участък)", "0 p-h (redundant local link)")));
+      : `${fmt(c1.person_hours)} ${tr("ч.ч.", "p-h")}${c1.status === "partial_traffic" ? tr(" (частично)", " (partial)") : ""}`;
     const unservedLine = c1.blocked_journeys_per_day > 0
       ? `<br><span class="txt-warn">${tr("Прекъснати пътувания:", "Unserved trips:")} ${fmt(c1.blocked_journeys_per_day)}/${tr("ден", "day")}</span>`
       : "";
@@ -989,8 +988,8 @@ async function whatIf(id) {
       <b>${tr("24 ч оценка", "24 h impact")}</b> <span class="label">Modelled</span><br>
       ${tr("Обход:", "Detour:")} <b>${esc(detourStr)}</b><br>
       C1 (${tr("закъснение", "delay")}): <b>${esc(c1Val)}</b>${unservedLine}<br>
-      C2 (${tr("болница >30 мин", "hospital >30 min")}): <b>${fmt(c2.life_critical_people || 0)}</b> ·
-      C3 (${tr("изолирани", "isolated")}): <b>${fmt(c3.people_isolated || 0)}</b>${isoPlaces}
+      C2 (${tr("болница >30 мин", "hospital >30 min")}): <b>${fmt(c2.life_critical_people)}</b>${c2.life_critical_partial ? tr(" (частично)", " (partial)") : ""} ·
+      C3 (${tr("изолирани", "isolated")}): <b>${fmt(c3.people_isolated)}</b>${c3.label === "Partial (modelled)" ? tr(" (частично)", " (partial)") : ""}${isoPlaces}
     </div>`;
     if (cost.map_overlay && Array.isArray(cost.map_overlay.closed_edges) && cost.map_overlay.closed_edges.length) {
       if (scenarioLayer) { scenarioLayer.remove(); scenarioLayer = null; }
@@ -1889,7 +1888,7 @@ function whyCardHtml(metricKey, cost, econ) {
       tr("Брой жители в селища над прага за достъп по отворения OSM граф × сезонен множител.", "Sum of residents whose fastest open OSM route crosses access thresholds × seasonal multiplier."),
       `T1 (>30m): ${fmt(c2.life_critical_people)} · ${weightedLabel} ${fmt(c2.weighted_people)} (${tierStr})`,
       `${tr("Сезон", "Season")} ×${season} · OSM + ${owners}`,
-      `P10–P90: ${fmt(c2.p10)}–${fmt(c2.p90)} (P50 ${fmt(c2.p50)}, ${draws} MC)`,
+      `P10–P90: ${fmt(c2.p10)}–${fmt(c2.p90)} (P50 ${fmt(c2.p50)}, ${draws} MC)${c2.sensitivity_partial ? tr(" · частичен обхват", " · partial coverage") : ""}`,
     );
   }
   if (metricKey === "c3") {
@@ -1917,7 +1916,7 @@ function whyCardHtml(metricKey, cost, econ) {
     const places = (c5.places || []).slice(0, 6).join(", ") || "—";
     return buildCard(
       tr("C5 — Жители в полигона (модел)", "C5 — Residents in footprint (modelled)"),
-      tr("Жители на селища вътре в CEMS/бедствения полигон × сезонен множител.", "Residents of settlements inside the CEMS/hazard polygon × seasonal multiplier."),
+      tr("Жители при точки на селища в или близо до полигона × сезонен множител; не е потвърдено разселване.", "Residents at settlement points in or near the buffered footprint × seasonal multiplier; not verified displacement."),
       `${fmt(c5.places_affected)} ${tr("места", "places")}, ${fmt(c5.population_displaced)} ${tr("жители", "residents")} (${fmt(c5.person_days)} ${tr("човекодни", "person-days")}): ${places}`,
       `${tr("Сезон", "Season")} ×${season} · CEMS + ${owners}`,
       `P10–P90: ${fmt(c5.p10)}–${fmt(c5.p90)} (P50 ${fmt(c5.p50)}, ${draws} MC)`,
@@ -1953,6 +1952,12 @@ function costCardsHtml(cost, brief, compact = true) {
     ? `<div class="act high">${tr(
         "Частична оценка: липсват данни за част от засегнатия трафик. Показаните стойности изключват тези потоци и не са пълна оценка на загубите.",
         "Partial estimate: traffic is missing for some affected flows. Displayed values exclude those flows and are not a complete loss estimate.",
+      )}</div>`
+    : "";
+  const partialPopulationHtml = (c2.life_critical_partial || c2.sensitivity_partial || c3.label === "Partial (modelled)" || c5.unknown_population_places?.length)
+    ? `<div class="act high">${tr(
+        "Частични оценки на населението: селища без данни за населението са изключени от засегнатите показатели или диапазони. Вижте липсващите данни.",
+        "Partial population estimates: settlements without population data are excluded from affected metrics or ranges. See data gaps.",
       )}</div>`
     : "";
   const c1HeadlineText = isSeveredC1
@@ -2024,7 +2029,7 @@ function costCardsHtml(cost, brief, compact = true) {
       <div class="kpi kpi-why" data-action="why" data-why="c1" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c1"}"><b>${esc(c1HeadlineText)}</b><small>${tr("C1 Обходи (ч.ч.)", "C1 Detour (p-h)")}</small><span class="why-hint">${tr("Защо?", "Why?")}</span></div>
       <div class="kpi kpi-why" data-action="why" data-why="c3" tabindex="0" role="button" aria-expanded="${WHY_KEY === "c3"}"><b>${fmt(c3.people_isolated)}</b><small>${tr("Изолирани в модела", "Isolated in bound")}</small><span class="why-hint">${tr("Защо?", "Why?")}</span></div>
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
-    </div>${partialTrafficHtml}${unservedBadgeHtml}${odLineHtml}${methodHtml}`;
+    </div>${partialTrafficHtml}${partialPopulationHtml}${unservedBadgeHtml}${odLineHtml}${methodHtml}`;
 
   const detailBlocks = `
     <div class="kpis">
@@ -2044,7 +2049,7 @@ function costCardsHtml(cost, brief, compact = true) {
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>
     ${/^c[1-5]$/.test(WHY_KEY || "") ? whyCardHtml(WHY_KEY, cost, null) : ""}
-    ${partialTrafficHtml}${unservedBadgeHtml}${odLineHtml}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
+    ${partialTrafficHtml}${partialPopulationHtml}${unservedBadgeHtml}${odLineHtml}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(ov.interim_route.label)}</div>` : ""}
     ${brief ? `<div class="card">
       <b>${tr("Обяснима обосновка", "Deterministic Briefing")}</b>
@@ -2054,7 +2059,7 @@ function costCardsHtml(cost, brief, compact = true) {
     </div>` : ""}
     <div class="table-wrap">
       <table><tr><th>${tr("Ниво", "Tier")}</th><th>${tr("Праг", "Threshold")}</th><th>${tr("Над прага", "Lose access")}</th><th>${tr("Изолирани", "Isolated")}</th></tr>
-        ${tiers.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.threshold_min} min</td><td>${t.people_losing_access == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_losing_access)}</td><td>${t.people_isolated == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_isolated)}</td></tr>`).join("")}
+        ${tiers.map((t) => `<tr><td>${esc(t.label)}</td><td>${t.threshold_min} min</td><td>${t.people_losing_access == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_losing_access)}${t.unknown_access_population_settlements?.length ? tr(" (частично)", " (partial)") : ""}</td><td>${t.people_isolated == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_isolated)}${t.unknown_population_settlements?.length ? tr(" (частично)", " (partial)") : ""}</td></tr>`).join("")}
       </table>
     </div>
     <div class="assump-list">

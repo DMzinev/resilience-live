@@ -4,6 +4,26 @@ Assessor role: independent code and concept reviewer. Date: 20 Nov 2026. Commit 
 
 > Later changes (21 Nov 2026): the restoration sequencing prototype (section 5), `/v1/costs/sequence`, `/v1/costs/proof` and `/v1/eu/space-resilience` were removed; the Road A/B Option 3 bypass now runs until Road B is repaired, which moves the isolation switching value from about 8.6 to 9.6 EUR/person/day. Figures below are as assessed at `be18f81`.
 
+### Later follow-up: population coverage (23 Nov 2026)
+
+The original §4.2 sums settlement populations for C2/C3 and §4.1 describes C5
+as displacement. The current model retains the known-population sums but now
+identifies excluded affected settlements, labels incomplete results and C2's
+speed sensitivity, and warns in the briefing and UI. C5 remains the legacy API
+name for a buffered settlement-point exposure proxy, not verified displacement.
+This improves the proposal's transparency; it does not supply missing census
+data, establish real evacuation, or validate the resulting economic losses.
+OD weighting also reports omitted population and the 50-node cap; its cache now
+checks network identity and retains the exact beta parameter instead of treating
+distinct inputs as equivalent. When no baseline OD paths exist, positive traffic
+in a closure scenario no longer produces a false zero detour or missed-trip
+estimate.
+The scenario API now exposes the existing seeded Monte Carlo draw count and seed
+instead of silently ignoring those request fields; zero draws retains base
+estimates and disables sensitivity ranges.
+See `app/costs.py`, `tests/test_multihazard_costs.py` and
+[`cost-model.md`](cost-model.md).
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

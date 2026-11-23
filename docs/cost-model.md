@@ -58,6 +58,14 @@ the mismatch flag uses unrounded values with numerical tolerance. Counts and
 OD shares are inputs and model outputs, not proof of observed or calibrated
 flows. These diagnostics do not adjust the estimated flows or their valuation.
 
+The OD model weights only settlements with known positive population and caps
+the graph at the 50 largest populated nodes. The scenario's `data_gaps` reports
+missing population and nodes excluded by that cap. Traffic is allocated among
+the remaining modelled paths, so omissions can change the allocation in either
+direction; the resulting C1 is not necessarily a lower bound. If a closure is
+present but no connected baseline OD paths exist, C1 and missed trips are
+unknown unless the applicable supplied traffic is explicitly zero.
+
 When supplied traffic includes a closed crossing that no baseline OD path
 uses, the model cannot estimate its disruption: C1 and missed trips are unknown,
 not zero, and no C6 amount is reported. Where other affected flows lack an
@@ -84,9 +92,28 @@ zero. The weighted total is unknown if no tier is mapped, and is labelled
 partial when it includes only mapped tiers. C2's sensitivity range refers to
 the life-critical tier, not the weighted total.
 
+When affected settlements lack population figures, C2 and C3 report only the
+known-population subset. `unknown_access_population_settlements` and
+`unknown_population_settlements` identify excluded settlements per tier;
+`life_critical_partial` and the C2/C3 labels mark incomplete base estimates.
+`sensitivity_partial` also flags life-critical settlements that could cross the
+access threshold within the assumed speed range, even if they do not cross it
+at the base speed. Their population is excluded from all C2 sensitivity draws.
+These are modelled subsets, not validated lower bounds on actual impacts.
+
 ### C3 — изолация
 
 Хора × часове без достъп до мрежата. **C1 и C3 никога не се събират.**
+
+### C5 — footprint exposure, not verified displacement
+
+C5 uses the population of mapped settlement points in or within the adapter's
+buffer of the hazard geometry, multiplied by the assumed duration in days. It does not
+establish that residents evacuated, were displaced or were present at the
+point. Missing population values are excluded and explicitly labelled partial;
+the sensitivity range varies the known subset, not the unknown population.
+The existing `C5_displacement` and `population_displaced` API names are retained
+for compatibility and must not be interpreted as confirmed displacement.
 
 ### C6 — парична оценка
 

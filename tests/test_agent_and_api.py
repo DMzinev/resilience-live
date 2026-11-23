@@ -61,6 +61,35 @@ def test_deterministic_brief_distinguishes_base_partial_and_unknown_results():
     assert validator.validate_response(brief, outputs)
 
 
+def test_deterministic_brief_discloses_partial_population_and_unverified_displacement():
+    base = network.load()
+    places = [{**p, "population": None} if p["name"] == "Sinemorets" else dict(p) for p in base.data["places"]]
+    net = network.Network({**base.data, "places": places})
+    fp = flood.from_closures(net, ["X045"], duration_hours=24)
+    fp.displaced_places = [next(p for p in places if p["name"] == "Sinemorets")]
+    scenario = costs.evaluate(net, fp, journeys=1000, draws=10)
+    outputs = {"scenario": scenario, "data_gaps": scenario["data_gaps"]}
+    brief = analyst._deterministic_brief(outputs)
+    assert "C3 excludes isolated settlements" in brief["narrative"]
+    assert "C2 excludes affected settlements" in brief["narrative"]
+    assert "C5 excludes settlements" in brief["narrative"]
+    assert "not verified displacement or evacuation" in brief["narrative"]
+    assert validator.validate_response(brief, outputs)
+
+
+def test_scenario_tool_preserves_unknown_settlement_population_and_duration():
+    base = network.load()
+    places = [{**p, "population": None} if p["name"] == "Sinemorets" else dict(p) for p in base.data["places"]]
+    net = network.Network({**base.data, "places": places})
+    fp = flood.from_closures(net, ["X045"], duration_hours=None)
+    scenario = tools.run_scenario(net=net, footprint=fp, hours=None, journeys=1000)
+    settlement = next(s for s in scenario["top_settlements"] if s["name"] == "Sinemorets")
+    assert settlement["population"] is None and settlement["hours"] is None
+    brief = analyst.brief_from_scenario(scenario)
+    settlement_brief = next(s for s in brief["top_settlements"] if s["name"] == "Sinemorets")
+    assert settlement_brief["population"] is None and settlement_brief["hours"] is None
+
+
 def test_core_adversarial_validator_cases():
     good, tool_outputs = _grounded_fixture()
     assert validator.validate_response(good, tool_outputs)

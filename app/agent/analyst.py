@@ -168,17 +168,28 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
             parts.append(f"C3 isolation: {c3['people_isolated']} people cut off (duration unknown).")
     else:
         parts.append("C3 isolation is unknown because no life-critical facilities are mapped.")
+    if c3.get("unknown_population_settlements"):
+        parts.append("C3 excludes isolated settlements with unknown population; the estimate is partial.")
 
     if c2["life_critical_people"] is not None:
         parts.append(f"C2 life-critical access loss: {c2['life_critical_people']} people.")
+        if c2.get("life_critical_partial"):
+            parts.append("C2 excludes affected settlements with unknown population; the estimate is partial.")
+        if c2.get("sensitivity_partial"):
+            parts.append("C2 sensitivity excludes settlements with unknown population that may cross the access threshold.")
     if c4["facilities_closed"]:
         parts.append(f"C4 service outage: {c4['facilities_closed']} facilities affected.")
-    if c5["population_displaced"]:
-        parts.append(f"C5 displacement: {c5['population_displaced']} residents inside footprint.")
+    if c5["places_affected"]:
+        parts.append(
+            f"C5 footprint exposure: {c5['population_displaced']} residents at settlement points in or near "
+            "the footprint; this is not verified displacement or evacuation."
+        )
+        if c5.get("unknown_population_places"):
+            parts.append("C5 excludes settlements with unknown population; the estimate is partial.")
 
     gaps = list(scen.get("data_gaps") or [])
     if gaps:
-        parts.append(f"Data gaps ({len(gaps)}): missing inputs are treated as unknown.")
+        parts.append("Data gaps: missing inputs are treated as unknown.")
 
     conf = "low" if len(gaps) >= 2 else ("medium" if gaps else "high")
     return {

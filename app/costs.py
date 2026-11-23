@@ -155,6 +155,8 @@ def _evaluate_single_tier(
             "isolation_person_hours": None,
             "disconnected_settlements": [],
             "unknown_population_settlements": [],
+            "unknown_access_population_settlements": [],
+            "sensitivity_unknown_population_settlements": [],
             "note": f"No {spec['label']} facilities in bundled network extract.",
         }
 
@@ -167,6 +169,8 @@ def _evaluate_single_tier(
     lost = isolated = 0.0
     cut_names: list[str] = []
     unknown_iso_places: list[str] = []
+    unknown_access_places: list[str] = []
+    sensitivity_unknown_places: list[str] = []
     for p in net.data["places"]:
         raw_pop = p.get("population")
         pop = (raw_pop or 0) * seasonal_multiplier
@@ -176,6 +180,20 @@ def _evaluate_single_tier(
             t1_place_times.append((pop, tb, ts))
         if tb is not None and tb <= threshold and (ts is None or ts > threshold):
             lost += pop
+            if raw_pop is None:
+                unknown_access_places.append(p["name"])
+        if raw_pop is None and tb is not None:
+            min_speed, max_speed = assumptions.SPEED_FACTOR_BOUNDS
+            if threshold > 0:
+                first_eligible_speed = max(min_speed, tb / threshold)
+                could_lose_access = (
+                    first_eligible_speed <= max_speed
+                    and (ts is None or first_eligible_speed < ts / threshold)
+                )
+            else:
+                could_lose_access = tb <= threshold and (ts is None or ts > threshold)
+            if could_lose_access:
+                sensitivity_unknown_places.append(p["name"])
         if tb is not None and ts is None:
             isolated += pop
             cut_names.append(p["name"])
@@ -185,7 +203,12 @@ def _evaluate_single_tier(
     if tier_key == "life_critical" and unknown_iso_places:
         data_gaps.append(
             f"{len(unknown_iso_places)} isolated settlement(s) lack OSM population tags "
-            f"({', '.join(unknown_iso_places)}): C3 isolated population is a lower bound."
+            f"({', '.join(unknown_iso_places)}): C3 excludes their population."
+        )
+    if unknown_access_places:
+        data_gaps.append(
+            f"Service tier '{tier_key}' excludes population for {len(unknown_access_places)} affected "
+            f"settlement(s) without population tags ({', '.join(unknown_access_places)})."
         )
 
     return {
@@ -201,6 +224,8 @@ def _evaluate_single_tier(
         "isolation_person_hours": round(isolated * dur_hours) if dur_hours is not None else None,
         "disconnected_settlements": cut_names,
         "unknown_population_settlements": unknown_iso_places,
+        "unknown_access_population_settlements": unknown_access_places,
+        "sensitivity_unknown_population_settlements": sensitivity_unknown_places,
     }
 
 
@@ -387,6 +412,16 @@ def evaluate(
     c1_method = "worst_detour_proxy"
     if len(pop_places) >= 2:
         od_model = od_demand.build_od(net)
+        if od_model.unknown_population_places:
+            data_gaps.append(
+                f"OD population weighting excludes unknown population for {len(od_model.unknown_population_places)} "
+                "mapped settlement(s); trip allocation is assumed, not observed."
+            )
+        if od_model.excluded_population_nodes:
+            data_gaps.append(
+                f"OD model excludes {od_model.excluded_population_nodes} populated graph node(s) "
+                "beyond its 50-node limit; trip allocation is assumed, not observed."
+            )
         od_res = od_demand.evaluate_od(
             od_model,
             net,
@@ -422,6 +457,15 @@ def evaluate(
         cid for cid in no_path_crossings if cid in closed_cids and norm_ct and norm_ct[cid] > 0
     ]
     unknown_affected_pairs = (od_res or {}).get("unknown_traffic_affected_pairs") or 0
+    no_baseline_estimate = bool(
+        edge_set and od_res is not None and od_res.get("no_baseline_paths")
+        and od_res["c1_person_hours"] is None
+    )
+    if no_baseline_estimate:
+        data_gaps.append(
+            "No connected place-to-place baseline OD paths are available; "
+            "detour delay and missed trips cannot be estimated from the available inputs."
+        )
     if mismatch_crossings:
         data_gaps.append(
             f"OD-assigned traffic does not match supplied counts at: {', '.join(mismatch_crossings)}; "
@@ -504,7 +548,7 @@ def evaluate(
             blocked_journeys_basis = "share of journeys crossing the severed link not modelled"
             data_gaps.append("Mixed severed and reroutable closures: share of journeys crossing the severed link not modelled.")
 
-    if unsupported_closed_traffic:
+    if unsupported_closed_traffic or no_baseline_estimate:
         c1_status = "unknown"
         blocked_journeys_per_day = None
         blocked_journeys_basis = None
@@ -545,6 +589,11 @@ def evaluate(
 
     t1 = tier_results["life_critical"]
     c2_people, c3_people, c3_ph, t1_thresh = t1["people_losing_access"], t1["people_isolated"], t1["isolation_person_hours"], t1["threshold_min"]
+    if draws > 0 and t1["sensitivity_unknown_population_settlements"]:
+        data_gaps.append(
+            "C2 sensitivity excludes population for settlements that could lose access within the speed "
+            "assumption range: " + ", ".join(t1["sensitivity_unknown_population_settlements"]) + "."
+        )
 
     unique_closed_facs = list({_facility_key(f): f for f in footprint.closed_facilities}.values())
     c4_count = len(unique_closed_facs)
@@ -555,7 +604,7 @@ def evaluate(
     if unknown_disp_places:
         data_gaps.append(
             f"{len(unknown_disp_places)} displaced settlement(s) lack OSM population tags "
-            f"({', '.join(unknown_disp_places)}): C5 displacement is a lower bound (see CEMS estimate if available)."
+            f"({', '.join(unknown_disp_places)}): C5 excludes their population."
         )
     c5_person_days = round(displaced_pop * dur_hours / 24.0, 1) if dur_hours is not None else None
 
@@ -753,7 +802,13 @@ def evaluate(
                 "p90": c2_range["p90"],
                 "weighted_people": round(weighted_access_loss) if weighted_access_loss is not None else None,
                 "tiers": tier_results,
-                "label": "Unknown" if not known_tiers else ("Partial (modelled)" if len(known_tiers) < len(tier_results) else "Modelled"),
+                "label": "Unknown" if not known_tiers else (
+                    "Partial (modelled)" if len(known_tiers) < len(tier_results)
+                    or any(row["unknown_access_population_settlements"] for row in known_tiers)
+                    else "Modelled"
+                ),
+                "life_critical_partial": bool(t1["unknown_access_population_settlements"]),
+                "sensitivity_partial": bool(draws > 0 and t1["sensitivity_unknown_population_settlements"]),
             },
             "C3_isolation": {
                 "people_isolated": c3_people,
@@ -766,7 +821,9 @@ def evaluate(
                 "p90": c3_ph_range["p90"],
                 "disconnected_settlements": t1["disconnected_settlements"],
                 "unknown_population_settlements": t1["unknown_population_settlements"],
-                "label": "Modelled" if c3_people is not None else "Unknown",
+                "label": "Unknown" if c3_people is None else (
+                    "Partial (modelled)" if t1["unknown_population_settlements"] else "Modelled"
+                ),
                 "note": "Wall-clock exposure (includes nights); reported separately from C1 detour time and never treated as infinite.",
             },
             "C4_service_outage": {
@@ -787,7 +844,11 @@ def evaluate(
                 "p90": c5_range["p90"],
                 "places": [p["name"] for p in footprint.displaced_places],
                 "unknown_population_places": unknown_disp_places,
-                "label": "Assumed" if seasonal_multiplier != 1.0 else "Modelled",
+                "label": (
+                    "Partial (modelled)" if unknown_disp_places
+                    else "Assumed" if seasonal_multiplier != 1.0 else "Modelled"
+                ),
+                "note": "Population at settlement points within the buffered footprint; not verified displacement or evacuation.",
             },
             "C6_economic_activity": c6,
         },

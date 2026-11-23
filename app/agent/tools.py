@@ -150,6 +150,7 @@ def run_scenario(
     traffic_mode: str = "user",
     seasonal_multiplier: float = assumptions.SEASONAL_MULTIPLIER_DEFAULT,
     value_of_time: float | None = None,
+    draws: int = assumptions.MONTE_CARLO_DRAWS,
     seed: int = assumptions.MONTE_CARLO_SEED,
 ) -> dict[str, Any]:
     """Run deterministic indirect-cost evaluation (C1-C6 + Monte Carlo P10/P50/P90)."""
@@ -174,6 +175,7 @@ def run_scenario(
         traffic_mode=traffic_mode,
         seasonal_multiplier=seasonal_multiplier,
         value_of_time=value_of_time,
+        draws=draws,
         seed=seed,
     )
 
@@ -184,18 +186,19 @@ def run_scenario(
     scen_h, scen_origin, scen_via = net.tree(hospitals, eff_edges)
     hosp_names = {h["node"]: h["name"] for h in net.data["hospitals"]}
 
-    eff_hours = float(cost_out["assumptions"].get("duration_hours") or 0)
+    eff_hours = cost_out["assumptions"].get("duration_hours")
     top_settlements: list[dict[str, Any]] = []
     for p in net.data["places"]:
         tb = base_h.get(p["node"])
         ts = scen_h.get(p["node"])
-        pop = round((p.get("population") or 0) * seasonal_multiplier)
+        raw_pop = p.get("population")
+        pop = round(raw_pop * seasonal_multiplier) if raw_pop is not None else None
         if tb is not None and ts is None:
             top_settlements.append({
                 "name": p["name"],
                 "population": pop,
                 "status": "isolated",
-                "hours": round(eff_hours, 1),
+                "hours": round(eff_hours, 1) if eff_hours is not None else None,
                 "hospital_before_min": round(tb, 1),
                 "hospital_after_min": None,
                 "delta_min": None,
@@ -205,7 +208,7 @@ def run_scenario(
                 "name": p["name"],
                 "population": pop,
                 "status": "detour",
-                "hours": round(eff_hours, 1),
+                "hours": round(eff_hours, 1) if eff_hours is not None else None,
                 "hospital_before_min": round(tb, 1),
                 "hospital_after_min": round(ts, 1),
                 "delta_min": round(ts - tb, 1),

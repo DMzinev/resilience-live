@@ -11,6 +11,24 @@ from app.hazard_adapters import flood
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def test_scenario_api_respects_draws_and_seed_in_cache_and_manifest(client):
+    body = {"crossings": ["X027"], "hours": 24, "journeys": 1000, "include_brief": True}
+    no_draws = client.post("/v1/costs/scenario", json={**body, "draws": 0, "seed": 12})
+    sampled = client.post("/v1/costs/scenario", json={**body, "draws": 10, "seed": 12})
+    other_seed = client.post("/v1/costs/scenario", json={**body, "draws": 10, "seed": 13})
+    assert no_draws.status_code == sampled.status_code == other_seed.status_code == 200
+    a, b, c = no_draws.json(), sampled.json(), other_seed.json()
+    assert a["assumptions"]["monte_carlo_draws"] == 0
+    assert a["components"]["C1_detour_delay"]["p50"] is None
+    assert "base estimate; sensitivity range unavailable" in a["brief"]["narrative"]
+    assert b["assumptions"]["monte_carlo_draws"] == 10
+    assert b["assumptions"]["monte_carlo_seed"] == 12
+    assert b["components"]["C1_detour_delay"]["p50"] is not None
+    assert len({a["run"]["run_id"], b["run"]["run_id"], c["run"]["run_id"]}) == 3
+    assert client.post("/v1/costs/scenario", json={**body, "draws": 2001}).status_code == 422
+    assert client.post("/v1/costs/scenario", json={**body, "draws": -1}).status_code == 422
+
+
 def test_run_id_includes_footprint_impacts_and_duration_bounds():
     net = network.load()
     fp = flood.from_closures(net, ["X027"], duration_hours=24)

@@ -48,6 +48,7 @@ async function main() {
     return source.slice(i, j);
   }
   const sourcesEl = { innerHTML: "" };
+  const popupEl = { innerHTML: "", textContent: "", dataset: { wi: "X027" } };
   const context = {
     LANG: "en", ACTIVE_MODE: "s2", SELECTED_OPT: 1, ADV_DRAWER_OPEN: false, SETTLE_DRAWER_OPEN: false, DETAIL_DRAWER_OPEN: false, WHY_KEY: null,
     SCEN_STATE: { loading: false, error: null, compare: comparison, compareError: null, compareAt: "2026-11-22T09:00:00Z", costAt: "2026-11-22T09:00:00Z" },
@@ -67,6 +68,9 @@ async function main() {
       ],
     },
     $: sel => (sel === "#sources" ? sourcesEl : null),
+    document: { querySelectorAll: () => [popupEl] },
+    postJson: async () => context.popupCost,
+    ACTIVE_REGION: "burgas_south", scenarioLayer: null,
     panelFeedShell: html => html,
     C: { ok: "#27b660", hospital: "#3872c8", reported: "#e5711c", confirmed: "#d43333", muted: "#8aa0b6", line: "#26364a" },
     safeUrl: v => (/^https?:\/\//i.test(String(v ?? "").trim()) ? String(v).trim() : ""),
@@ -91,6 +95,7 @@ async function main() {
     section("function staleBannerHtml(", "function slide4SpreadsheetHtml()") +
     section("function slide4SpreadsheetHtml()", "function focusSlide4Option(") +
     section("function s1HistoryHtml()", "function scenarioBarHtml()") +
+    section("const whatIfBox =", "async function showCap(") +
     section("function whyCardHtml(", "function costCardsHtml(") +
     section("function costCardsHtml(", "// ---------------------------------------------------------------- panels") +
     section("function renderSources()", "function renderLog()"),
@@ -125,6 +130,25 @@ async function main() {
     const partialTiers = structuredClone(cost);
     partialTiers.components.C2_access_loss.label = "Partial (modelled)";
     assert(context.whyCardHtml("c2", partialTiers, null).includes(language === "en" ? "weighted (partial)" : "тегловно (частично)"), `${language}: missing partial weighted access label`);
+    partialTiers.components.C2_access_loss.life_critical_partial = true;
+    partialTiers.components.C2_access_loss.sensitivity_partial = true;
+    partialTiers.components.C2_access_loss.tiers.life_critical.unknown_access_population_settlements = ["Missing"];
+    partialTiers.components.C3_isolation.label = "Partial (modelled)";
+    partialTiers.components.C5_displacement.unknown_population_places = ["Missing"];
+    const partialPopulation = context.costCardsHtml(partialTiers, null, false);
+    assert(partialPopulation.includes(language === "en" ? "Partial population estimates:" : "Частични оценки на населението:"), `${language}: missing partial population warning`);
+    assert(context.whyCardHtml("c5", partialTiers, null).includes(language === "en" ? "not verified displacement" : "не е потвърдено разселване"), `${language}: missing footprint limitation`);
+
+    context.popupCost = structuredClone(unsupportedCost);
+    context.popupCost.map_overlay = null;
+    context.popupCost.components.C1_detour_delay.max_detour_min = 5;
+    context.popupCost.components.C1_detour_delay.proxy_person_hours = 1900;
+    context.popupCost.components.C2_access_loss.life_critical_people = null;
+    context.popupCost.components.C3_isolation.people_isolated = null;
+    await context.whatIf("X027");
+    assert(popupEl.innerHTML.includes(language === "en" ? "unknown" : "неизвестно"), `${language}: popup hides unknown C1`);
+    assert(!popupEl.innerHTML.includes("1,900") && !popupEl.innerHTML.includes("0 p-h"), `${language}: popup substitutes proxy or zero for unknown C1`);
+    assert(popupEl.innerHTML.includes("–"), `${language}: popup hides unknown C2/C3`);
     const sheet = context.slide4SpreadsheetHtml();
     assert(sheet.includes(language === "en" ? "Case-study fixture" : "Казус-образец (фиксирани данни)"), `${language}: missing fixture badge`);
     const baselineMatch = sheet.match(/<div class="baseline-row">([\s\S]*?)<\/div>/);

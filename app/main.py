@@ -464,6 +464,8 @@ class CostScenario(BaseModel):
     value_of_time: Optional[float] = None
     buffer_m: Optional[float] = Field(None, ge=0, le=5000)
     include_brief: bool = False
+    draws: int = Field(assumptions.MONTE_CARLO_DRAWS, ge=0, le=2000)
+    seed: int = Field(assumptions.MONTE_CARLO_SEED, ge=-2147483648, le=2147483647)
 
 
 class RepairComparisonRequest(BaseModel):
@@ -680,6 +682,8 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
         body.value_of_time,
         body.buffer_m,
         body.include_brief,
+        body.draws,
+        body.seed,
     )
     with _COST_SCENARIO_LOCK:
         cached = _COST_SCENARIO_CACHE.get(cache_key)
@@ -696,6 +700,7 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
         net=net, footprint=fp, hours=body.hours, journeys=body.journeys, crossing_traffic=mapped_ct,
         occupancy=body.occupancy, traffic_mode=body.traffic_mode,
         seasonal_multiplier=body.seasonal_multiplier, value_of_time=body.value_of_time,
+        draws=body.draws, seed=body.seed,
     )
     res["map_overlay"] = _build_map_overlay(base_net, net, body.region, fp, res, body.crossings or None)
     if body.include_brief:
