@@ -1412,7 +1412,10 @@ def compare_repair_options(
         if detour_min_a is None:
             data_gaps.append(f"Crossing {crossing_a} is severed (no alternate route in extract); Road A detour cost is unknown, not zero.")
         if not bypass_available:
-            data_gaps.append(f"No 4x4 interim bypass track extract evaluated for region '{region_clean or 'burgas_south'}'; Option 3 omitted.")
+            data_gaps.append(
+                f"No 4x4 interim bypass track extract evaluated for region '{region_clean or 'burgas_south'}'; "
+                "Option 3 is not modelled (values withheld and excluded from ranking)."
+            )
     else:
         detour_min_a = _ROAD_A_DETOUR_MIN
         detour_km_a = _ROAD_A_DETOUR_KM
@@ -1874,6 +1877,33 @@ def compare_repair_options(
         )
         opt["permanent_repairs_complete_day"] = restored
         opt["timeline"] = _daily_cumulative_timeline(a_d, c_d, b_d, s_e, comp, b_start)
+        opt["available"] = True
+
+    if not bypass_available:
+        # Without an evaluated bypass track, Option 3's schedule and costs would describe a road that may not exist.
+        byp_opt = options[3]
+        for key in (
+            "hospital_cut_days", "road_a_closed_days", "bypass_b_active_days", "c1_detour_person_hours",
+            "c1_detour_eur", "c3_isolation_person_hours", "isolation_economic_eur", "total_indirect_eur",
+            "avoided_c3_person_hours", "avoided_c3_pct", "saved_vs_no_action_eur", "saved_vs_opt1_eur",
+            "saved_vs_opt2_eur", "comprehensive_saved_vs_opt1_eur", "comprehensive_saved_vs_opt2_eur",
+            "co2_saved_vs_opt2_tonnes", "transport_only_eur", "comprehensive_saved_vs_no_action_eur",
+            "hospital_constraint_breached", "permanent_repairs_complete_day",
+        ):
+            byp_opt[key] = None
+        byp_opt["available"] = False
+        byp_opt["days_en"], byp_opt["days_bg"] = "Not modelled", "Не е моделиран"
+        byp_opt["science_indirect_breakdown"] = {k: None for k in byp_opt["science_indirect_breakdown"]}
+        byp_opt["timeline"] = []
+        unavailable_en = "No interim bypass track was evaluated for this pair; Option 3 is not modelled."
+        unavailable_bg = "Не е оценен временен обход за тази двойка; Вариант 3 не е моделиран."
+        byp_opt["opportunity_cost"] = {
+            **{k: None for k in byp_opt["opportunity_cost"]},
+            "gained": unavailable_en, "gained_bg": unavailable_bg,
+            "sacrificed": unavailable_en, "sacrificed_bg": unavailable_bg,
+            "short_en": "Not modelled", "short_bg": "Не е моделиран",
+            "summary": unavailable_en, "banner_en": unavailable_en, "banner_bg": unavailable_bg,
+        }
 
     objective = "lowest_comprehensive_indirect_eur"
     tie_tolerance_eur = 1.0
@@ -2129,6 +2159,12 @@ def compare_repair_options(
                 "eur_per_day": c1_b_bypass_eur_day,
                 "eur_per_hour": _round_half_up(c1_b_bypass_eur_day / 24.0) if c1_b_bypass_eur_day is not None else None,
                 "people_isolated": 0,
+            } if bypass_available else {
+                "detour_person_hours": None,
+                "extra_vehicle_km": None,
+                "eur_per_day": None,
+                "eur_per_hour": None,
+                "people_isolated": None,
             },
         },
         "options": options,

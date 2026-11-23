@@ -70,6 +70,13 @@ and rankings are unchanged; previously the chart front-loaded one bypass day int
 the isolation period. Each option reports `permanent_repairs_complete_day`, and the
 CSV exports the schedule and daily cumulative values.
 
+Dynamic corridor comparisons (`region` + `crossing_a` + `crossing_b`) previously
+said Option 3 was omitted but still returned a modelled bypass: for Burgas South
+`X005`/`X045`, 1 isolation day, EUR 155,892 and a zero-cost bypass delay. No
+interim track is evaluated there, so Option 3 is now marked unavailable with
+null values and an empty timeline. Options 1–2, rankings and criteria are
+unchanged, and the Tsarevo fixture bypass is unaffected.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

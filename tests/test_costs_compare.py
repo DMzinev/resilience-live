@@ -24,6 +24,30 @@ def test_compare_repair_options_graph_driven_region_and_stock_depletion():
     assert dyn["parameters"]["stock_depletion_threshold_days"] == 2.0
 
 
+def test_dynamic_comparison_withholds_unavailable_bypass_values():
+    # burgas_south X005 (detour) vs X045 (isolating): computable, but no 4x4 bypass extract is evaluated.
+    dyn = costs.compare_repair_options(region="burgas_south", crossing_a="X005", crossing_b="X045", mc_draws=20)
+    assert dyn["comparison"]["lower_cost_code"] == "first_b"
+    assert [o["available"] for o in dyn["options"]] == [True, True, True, False]
+    byp = dyn["options"][3]
+    assert byp["code"] == "bypass_b_then_a"
+    for key in ("hospital_cut_days", "road_a_closed_days", "bypass_b_active_days", "total_indirect_eur",
+                "transport_only_eur", "comprehensive_saved_vs_no_action_eur", "hospital_constraint_breached",
+                "permanent_repairs_complete_day", "monte_carlo", "win_probability", "avoided_c3_person_hours"):
+        assert byp[key] is None, key
+    assert byp["timeline"] == []
+    assert all(v is None for v in byp["science_indirect_breakdown"].values())
+    assert "regain" not in byp["opportunity_cost"]["banner_en"]
+    assert all(v is None for v in dyn["cost_of_delay"]["road_b_bypass_24h"].values())
+    assert set(dyn["comparison"]["win_probabilities"]) == {"first_a", "first_b"}
+    # Options that exist keep their computed values.
+    assert all(o["science_indirect_breakdown"]["comprehensive_indirect_eur"] for o in dyn["options"][:3])
+
+    fixture = costs.compare_repair_options(mc_draws=0)
+    assert all(o["available"] for o in fixture["options"])
+    assert fixture["cost_of_delay"]["road_b_bypass_24h"]["eur_per_day"] > 0
+
+
 def test_decision_criteria_separate_access_from_assumed_isolation_value():
     base = costs.compare_repair_options()
     zero = costs.compare_repair_options(daily_isolation_eur_per_person=0.0)

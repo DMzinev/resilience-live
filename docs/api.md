@@ -39,6 +39,10 @@ Each option's `timeline` is the daily cumulative comprehensive cost under its on
 `permanent_repairs_complete_day` is when both permanent repairs finish (null for no action, which stops
 at the model horizon). The bypass option's bypass carries Road B traffic from `hospital_cut_days` until
 that day, so its timeline is longer than A+B. CSV Table 6 exports these schedules and daily values.
+Every option has `available`. Dynamic `region` comparisons have no evaluated interim bypass track, so
+Option 3 keeps its position with `available: false`, null schedule/cost/warning/Monte Carlo fields,
+empty `timeline`, and null `cost_of_delay.road_b_bypass_24h` values; it is excluded from rankings and
+decision criteria. A zero there would wrongly imply a free bypass.
 
 `POST /v1/costs/scenario` reports population coverage alongside its existing
 C2/C3/C5 values. C2's `life_critical_partial` marks missing populations in the
