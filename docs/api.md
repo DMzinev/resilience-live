@@ -21,7 +21,7 @@
 | `GET /v1/hazards` | живи инциденти и пакетирани реплей събития |
 | `GET /v1/hazards/{event_id}/footprint` | `HazardFootprint` (затворени ребра, обекти, пропуски) |
 | `POST /v1/costs/scenario` | разходи C1–C6 + картов слой с диапазон P10–P90; `crossings` са ID от `burgas_south` за вариантите `burgas_south_*` и собствени ID за `gabrovo` и `emsr738` |
-| `POST /v1/costs/compare` | условно сравнение Път А / Път Б (казус Царево по подразбиране или `region` + `crossing_a` + `crossing_b`) |
+| `POST /v1/costs/compare` | условно сравнение Път А / Път Б (казус Царево по подразбиране или `region` + `crossing_a` + `crossing_b`); `comparison.decision_criteria` дава отделно евро без изолация и човеко-дни изолация, Парето набор и праг на стойността на изолацията |
 | `POST /v1/analyst/explain` | валидирана справка на аналитика |
 | `GET /v1/galileo/cap/{crossing}` | макет на CAP 1.2 за сценарий „какво ако“ (`status=Test`, `certainty=Possible`) |
 | `GET /` | конзола; `GET /robots.txt` |

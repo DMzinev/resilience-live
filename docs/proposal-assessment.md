@@ -41,6 +41,18 @@ criterion and distinction between satellite exposure and confirmed closure.
 They are design inputs, not validation of modelled loss estimates, and do not
 replace the scored historical baseline.
 
+### Later follow-up: separate access criterion (23 Nov 2026)
+
+Finding 3.3 showed the Road A/B verdict flips on one assumed isolation value.
+The comparison now also returns `comparison.decision_criteria`, which ranks
+options on non-isolation euros and isolated person-days separately, lists the
+Pareto-efficient options and states the break-even isolation value for each
+trade-off (Tsarevo default: bypass costs +190,383 EUR versus A first and avoids
+19,880 isolated person-days; worthwhile above 9.58 EUR/person-day). This
+implements the supplied documents' request to keep emergency access as a
+non-monetary criterion. The monetised `comprehensive_indirect_eur` objective is
+unchanged for compatibility; neither value is a validated welfare estimate.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

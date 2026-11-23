@@ -170,6 +170,17 @@ async function main() {
       assert(card, `Missing option ${option.option}`);
       assert(card.includes(expected), `${language}: card ${option.option} price differs from objective`);
     }
+    const dc = comparison.comparison.decision_criteria;
+    assert(sheet.includes(language === "en" ? "Decision without monetising isolation" : "Решение без парична оценка на изолацията"), `${language}: missing separate access criterion`);
+    assert(sheet.includes(context.esc(language === "en" ? dc.statement_en : dc.statement_bg)), `${language}: missing decision statement`);
+    for (const row of dc.options) {
+      assert(sheet.includes(context.fmt(row.isolated_person_days)) && sheet.includes(context.fmtEur(row.non_isolation_eur)), `${language}: missing decision row ${row.code}`);
+    }
+    const hostileDc = structuredClone(comparison);
+    hostileDc.comparison.decision_criteria.statement_en = hostileDc.comparison.decision_criteria.statement_bg = "<img src=x>";
+    context.SCEN_STATE.compare = hostileDc;
+    assert(!context.slide4SpreadsheetHtml().includes("<img src=x>"), `${language}: decision statement not escaped`);
+    context.SCEN_STATE.compare = comparison;
 
     // E2: Unknown traffic shows explicit prompt, never 0 EUR
     const needsLabel = language === "en" ? "Needs traffic data" : "Нужни са данни за трафик";

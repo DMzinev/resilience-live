@@ -24,6 +24,49 @@ def test_compare_repair_options_graph_driven_region_and_stock_depletion():
     assert dyn["parameters"]["stock_depletion_threshold_days"] == 2.0
 
 
+def test_decision_criteria_separate_access_from_assumed_isolation_value():
+    base = costs.compare_repair_options()
+    zero = costs.compare_repair_options(daily_isolation_eur_per_person=0.0)
+    dc, dc0 = base["comparison"]["decision_criteria"], zero["comparison"]["decision_criteria"]
+
+    # Changing only the assumed isolation value flips the monetised winner but not the non-monetary frontier.
+    assert base["comparison"]["lower_cost_code"] == "bypass_b_then_a"
+    assert zero["comparison"]["lower_cost_code"] == "first_a"
+    strip = lambda d: [(o["code"], o["non_isolation_eur"], o["isolated_person_days"]) for o in d["options"]]
+    assert strip(dc) == strip(dc0)
+    assert dc["pareto_codes"] == dc0["pareto_codes"] == ["first_a", "bypass_b_then_a"]
+    assert dc["status"] == "trade_off"
+
+    # B-first is dominated: costlier than A-first and more isolation than the bypass.
+    first_b = next(o for o in dc["options"] if o["code"] == "first_b")
+    assert first_b["pareto_efficient"] is False
+
+    # Break-even reconciles with the existing switching rate, with and without stock depletion.
+    (t,) = dc["trade_offs"]
+    assert t["break_even_isolation_eur_per_person_day"] == base["comparison"]["switching_isolation_eur_per_person_day_opt1_vs_opt3"]
+    assert t["preferred_at_assumed_rate"] == "bypass_b_then_a"
+    assert dc0["trade_offs"][0]["preferred_at_assumed_rate"] == "first_a"
+    dep = costs.compare_repair_options(stock_depletion_threshold_days=3.0, stock_depletion_multiplier=2.0)
+    dep_dc = dep["comparison"]["decision_criteria"]
+    assert dep_dc["trade_offs"][0]["break_even_isolation_eur_per_person_day"] == dep["comparison"]["switching_isolation_eur_per_person_day_opt1_vs_opt3"]
+    assert strip(dep_dc) == strip(dc)
+    assert "uplift" in dep_dc["statement_en"]
+
+    # Euros exclude the assumed valuation; person-days are population x isolated days.
+    pop = base["parameters"]["scaled_isolated_population_b"]
+    for o, row in zip([o for o in base["options"] if o["option"] in (1, 2, 3)], dc["options"]):
+        sb = o["science_indirect_breakdown"]
+        assert row["non_isolation_eur"] == sb["comprehensive_indirect_eur"] - sb["isolation_cost_eur_assumed"] - sb["stock_depletion_surcharge_eur"]
+        assert row["isolated_person_days"] == round(pop * o["hospital_cut_days"])
+
+
+def test_decision_criteria_insufficient_data_without_traffic():
+    dc = costs.compare_repair_options(journeys_a=None)["comparison"]["decision_criteria"]
+    assert dc["status"] == "insufficient_data"
+    assert dc["pareto_codes"] == [] and dc["trade_offs"] == []
+    assert all(o["non_isolation_eur"] is None for o in dc["options"])
+
+
 def test_detour_metrics_prioritizes_arterial_roads_before_truncation():
     net = network.load_region("burgas_south")
     # Pick 42 unclassified/minor edges at low indices PLUS primary/2-digit arterial edges at higher indices

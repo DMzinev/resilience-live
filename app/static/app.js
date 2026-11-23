@@ -1242,6 +1242,38 @@ function staleBannerHtml(timestamp, errMsg, retryAction) {
   </div>`;
 }
 
+function decisionCriteriaHtml(comp) {
+  const dc = comp && comp.decision_criteria;
+  if (!dc || !Array.isArray(dc.options) || !dc.options.length) return "";
+  const pareto = new Set(dc.pareto_codes || []);
+  const modeLabel = (m) => (m === "interim_4x4_bypass" ? tr("временен 4×4", "interim 4×4") : tr("постоянен ремонт", "permanent repair"));
+  const rows = dc.options.map((o) => `
+      <tr class="${pareto.has(o.code) ? "dc-pareto" : "dc-dominated"}">
+        <td>${esc(tr(o.label_bg, o.label_en))}</td>
+        <td>${o.non_isolation_eur == null ? "—" : fmtEur(o.non_isolation_eur)}</td>
+        <td>${o.isolated_person_days == null ? "—" : fmt(o.isolated_person_days)}</td>
+        <td>${esc(modeLabel(o.access_mode))}</td>
+        <td>${dc.status === "insufficient_data" ? "—" : (pareto.has(o.code) ? tr("да", "yes") : tr("доминиран", "dominated"))}</td>
+      </tr>`).join("");
+  const caveats = (dc.caveats || []).map(esc).join(" ");
+  return `
+    <div class="econ-box decision-criteria" data-status="${esc(dc.status || "")}">
+      <b>${tr("Решение без парична оценка на изолацията", "Decision without monetising isolation")}</b>
+      <table class="dc-table">
+        <thead><tr>
+          <th>${tr("Вариант", "Option")}</th>
+          <th>${tr("Разход без изолация", "Cost excl. isolation")}</th>
+          <th>${tr("Човеко-дни изолация", "Isolated person-days")}</th>
+          <th>${tr("Достъп", "Access")}</th>
+          <th>${tr("Ефективен", "Efficient")}</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <p class="econ-note">${esc(tr(dc.statement_bg || "", dc.statement_en || ""))}</p>
+      ${caveats ? `<p class="econ-note muted">${caveats}</p>` : ""}
+    </div>`;
+}
+
 function delayCurveSvg(econ) {
   const curves = econ.options.filter((o) => o.timeline && o.timeline.length >= 2);
   if (!curves.length) return "";
@@ -1387,6 +1419,7 @@ function slide4SpreadsheetHtml() {
         "Картите, банерът и оценката използват един и същ пълен разход: време, изолация, гориво, CO₂ и логистика. Сравнението е хипотетичен ремонтен план, не исторически разчет. C1 тук е максимален обход × трафик; картите по-долу използват OD допускания — различни методи, не наблюдавани загуби.",
         "Cards, banner and verdict use the same comprehensive cost: time, isolation, fuel, CO₂ and logistics. This is a hypothetical repair plan, not a historical ledger. C1 here uses maximum detour × traffic; the cards below use assumed OD shares — different methods, not observed losses."
       )}</p>
+      ${decisionCriteriaHtml(comp)}
       ${delayCurveSvg(econ)}
       <div class="econ-box">
         <b>${tr("Резултат за избрания ред:", "Summary for selected option:")} ${optTitle}</b>

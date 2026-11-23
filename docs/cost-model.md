@@ -130,6 +130,20 @@ for compatibility and must not be interpreted as confirmed displacement.
 
 - **`isolation_cost_eur_assumed` (по подразбиране 30 EUR / човек / ден):** плоска дневна ставка, зададена като **допускане на екипа** (`Assumed`), за да представя загубата на достъп и локални домакински/стопански смущения при отрязани селища. Тя **не произтича от БВП (GDP)** (not derived from GDP). Старият ключ `isolation_gdp_eur` е премахнат.
 - **Граница между `isolation_cost_eur_assumed` и `emergency_logistics_eur` (8 EUR / човек / ден):** замисълът е `isolation_cost_eur_assumed` да обхваща локалните загуби на благосъстояние и прекъснатия достъп за изолираните жители, а `emergency_logistics_eur` — разходите на гражданската защита за извънредни доставки до отрязаните селища. Тъй като и двете ставки са некалибрирани плоски допускания на човек на ден, **точната емпирична граница между тях не е установена** — при сумирането им в `comprehensive_indirect_eur` има риск от частично припокриване (double counting), поради което оценките са условни спрямо зададените допускания.
+- **`comparison.decision_criteria` — two separate criteria, no monetised access.** Ranking on
+  `comprehensive_indirect_eur` depends on the assumed isolation rate. This block therefore ranks each
+  eligible option on (1) `non_isolation_eur` = comprehensive cost minus `isolation_cost_eur_assumed`
+  and its stock-depletion surcharge (C1 time, fuel/VOC, CO₂, relief logistics, bypass setup), and
+  (2) `isolated_person_days` = scaled cut-off population × isolated days, which is never converted to
+  euros. `pareto_codes` lists options not dominated on both; `trade_offs` gives, for each step along
+  that frontier, the extra euros, avoided person-days and
+  `break_even_isolation_eur_per_person_day` — the flat isolation value at which the step pays off.
+  It reconciles with `switching_isolation_eur_per_person_day_opt1_vs_opt3` (Tsarevo default: 9.58 EUR;
+  5.47 EUR with a 3-day ×2 stock-depletion uplift, reported as a base rate). Relief logistics stays on
+  the money side as an assumed spending rate. Option 3's access is an interim 4×4 track and is
+  flagged with `access_mode = "interim_4x4_bypass"`; it assumes passability and suitable vehicles.
+  `status` is `dominant_option`, `trade_off` or `insufficient_data` (any missing money or population
+  input — never a zero).
 
 ## Монте Карло
 

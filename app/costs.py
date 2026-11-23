@@ -1108,6 +1108,158 @@ def _rank_compare_options(
     return "conditional_comparison", lower_opt, lower_code, min_val, runner_diff, label_en, label_bg, cand_vals, diffs_by_code
 
 
+_DECISION_LABELS = {
+    "first_a": ("A first", "Първо А"),
+    "first_b": ("B first", "Първо Б"),
+    "bypass_b_then_a": ("Interim bypass for B, then A", "Временен обход за Б, после А"),
+}
+
+
+def _decision_criteria(
+    options: list[dict[str, Any]],
+    bypass_available: bool,
+    scaled_pop_b: int | None,
+    assumed_isolation_eur: float | None,
+    threshold_days: float | None,
+    depletion_mult: float,
+    tie_tolerance_eur: float,
+) -> dict[str, Any]:
+    """Rank options on two separate criteria instead of one monetised total.
+
+    Money excludes the assumed isolation valuation (and its stock-depletion surcharge); access loss is
+    isolated person-days, never converted to euros. Break-even values state the isolation valuation at
+    which a frontier trade-off would flip, so a reviewer can decide without accepting the default rate.
+    """
+    eligible = (1, 2, 3) if bypass_available else (1, 2)
+    rows: list[dict[str, Any]] = []
+    for o in options:
+        if o["option"] not in eligible:
+            continue
+        sb = o["science_indirect_breakdown"]
+        comp = sb["comprehensive_indirect_eur"]
+        iso = sb["isolation_cost_eur_assumed"]
+        non_iso = int(comp - iso - (sb.get("stock_depletion_surcharge_eur") or 0)) if (comp is not None and iso is not None) else None
+        cut = o["hospital_cut_days"]
+        label_en, label_bg = _DECISION_LABELS.get(o["code"], (o["code"], o["code"]))
+        rows.append({
+            "option": o["option"],
+            "code": o["code"],
+            "label_en": label_en,
+            "label_bg": label_bg,
+            "non_isolation_eur": non_iso,
+            "isolated_days": cut,
+            "isolated_person_days": _round_half_up(scaled_pop_b * cut) if (scaled_pop_b is not None and cut is not None) else None,
+            "access_mode": "interim_4x4_bypass" if o["option"] == 3 else "permanent_repair",
+        })
+
+    result: dict[str, Any] = {
+        "money_basis": "C1 detour time + fuel/VOC + CO2 + relief logistics + bypass setup; excludes assumed isolation valuation",
+        "access_basis": "isolated person-days (scaled population cut off x days); non-monetary",
+        "assumed_isolation_eur_per_person_day": assumed_isolation_eur,
+        "options": rows,
+        "status": "insufficient_data",
+        "lowest_money_code": None,
+        "lowest_access_loss_code": None,
+        "pareto_codes": [],
+        "trade_offs": [],
+        "statement_en": "Insufficient data to compare money and access loss separately.",
+        "statement_bg": "Недостатъчни данни за отделно сравнение на разходи и загуба на достъп.",
+        "caveats": [],
+    }
+    if bypass_available:
+        result["caveats"].append(
+            "Interim bypass access assumes the 4x4 track is passable and suitable high-clearance vehicles are available."
+        )
+    if not rows or any(r["non_isolation_eur"] is None or r["isolated_person_days"] is None for r in rows):
+        return result
+
+    def _dominates(a: dict[str, Any], b: dict[str, Any]) -> bool:
+        no_worse = a["non_isolation_eur"] <= b["non_isolation_eur"] + tie_tolerance_eur and a["isolated_person_days"] <= b["isolated_person_days"]
+        better = a["non_isolation_eur"] < b["non_isolation_eur"] - tie_tolerance_eur or a["isolated_person_days"] < b["isolated_person_days"]
+        return no_worse and better
+
+    frontier = [r for r in rows if not any(_dominates(other, r) for other in rows if other is not r)]
+    frontier.sort(key=lambda r: (r["non_isolation_eur"], r["isolated_person_days"], r["option"]))
+    for r in rows:
+        r["pareto_efficient"] = r in frontier
+    by_money = min(rows, key=lambda r: (r["non_isolation_eur"], r["isolated_person_days"], r["option"]))
+    by_access = min(rows, key=lambda r: (r["isolated_person_days"], r["non_isolation_eur"], r["option"]))
+
+    trade_offs: list[dict[str, Any]] = []
+    for cheaper, safer in zip(frontier, frontier[1:]):
+        extra = int(safer["non_isolation_eur"] - cheaper["non_isolation_eur"])
+        avoided = int(cheaper["isolated_person_days"] - safer["isolated_person_days"])
+        eff_c = _effective_iso_days(cheaper["isolated_days"], threshold_days, depletion_mult)
+        eff_s = _effective_iso_days(safer["isolated_days"], threshold_days, depletion_mult)
+        break_even = None
+        if scaled_pop_b and eff_c is not None and eff_s is not None and (eff_c - eff_s) > 1e-9:
+            break_even = round(extra / ((eff_c - eff_s) * scaled_pop_b), 2)
+        trade_offs.append({
+            "from_code": cheaper["code"],
+            "to_code": safer["code"],
+            "extra_non_isolation_eur": extra,
+            "avoided_isolated_person_days": avoided,
+            "break_even_isolation_eur_per_person_day": break_even,
+            "preferred_at_assumed_rate": (
+                safer["code"] if (break_even is not None and assumed_isolation_eur is not None and assumed_isolation_eur > break_even)
+                else cheaper["code"] if (break_even is not None and assumed_isolation_eur is not None and assumed_isolation_eur < break_even)
+                else None
+            ),
+        })
+
+    result.update({
+        "status": "dominant_option" if len(frontier) == 1 else "trade_off",
+        "lowest_money_code": by_money["code"],
+        "lowest_access_loss_code": by_access["code"],
+        "pareto_codes": [r["code"] for r in frontier],
+        "trade_offs": trade_offs,
+    })
+    if len(frontier) == 1:
+        only = frontier[0]
+        result["statement_en"] = (
+            f"{only['label_en']} has the lowest non-isolation cost ({only['non_isolation_eur']:,} EUR) and the fewest "
+            f"isolated person-days ({only['isolated_person_days']:,}); no isolation valuation is needed to rank it first."
+        )
+        result["statement_bg"] = (
+            f"{only['label_bg']} има най-нисък разход без изолация ({only['non_isolation_eur']:,} €) и най-малко "
+            f"човеко-дни изолация ({only['isolated_person_days']:,}); не е нужна парична оценка на изолацията."
+        )
+        return result
+
+    parts_en = [
+        f"Lowest non-isolation cost: {by_money['label_en']} ({by_money['non_isolation_eur']:,} EUR, "
+        f"{by_money['isolated_person_days']:,} isolated person-days)."
+    ]
+    parts_bg = [
+        f"Най-нисък разход без изолация: {by_money['label_bg']} ({by_money['non_isolation_eur']:,} €, "
+        f"{by_money['isolated_person_days']:,} човеко-дни изолация)."
+    ]
+    labels = {r["code"]: r for r in rows}
+    for t in trade_offs:
+        to = labels[t["to_code"]]
+        frm = labels[t["from_code"]]
+        rate = t["break_even_isolation_eur_per_person_day"]
+        rate_en = f"{rate:,.2f} EUR" if rate is not None else "an undetermined value"
+        rate_bg = f"{rate:,.2f} €" if rate is not None else "неопределена стойност"
+        parts_en.append(
+            f"{to['label_en']} avoids {t['avoided_isolated_person_days']:,} isolated person-days for "
+            f"+{t['extra_non_isolation_eur']:,} EUR versus {frm['label_en']}; worthwhile only if a person-day of isolation is valued above {rate_en}."
+        )
+        parts_bg.append(
+            f"{to['label_bg']} избягва {t['avoided_isolated_person_days']:,} човеко-дни изолация срещу "
+            f"+{t['extra_non_isolation_eur']:,} € спрямо {frm['label_bg']}; оправдано само ако човеко-ден изолация струва над {rate_bg}."
+        )
+    if assumed_isolation_eur is not None:
+        parts_en.append(f"Current assumption: {assumed_isolation_eur:,.2f} EUR per person-day.")
+        parts_bg.append(f"Текущо допускане: {assumed_isolation_eur:,.2f} € на човеко-ден.")
+    if threshold_days is not None and depletion_mult > 1.0:
+        parts_en.append(f"Break-even values are base rates before the x{depletion_mult:g} uplift after day {threshold_days:g}.")
+        parts_bg.append(f"Праговете са базови ставки преди увеличението x{depletion_mult:g} след ден {threshold_days:g}.")
+    result["statement_en"] = " ".join(parts_en)
+    result["statement_bg"] = " ".join(parts_bg)
+    return result
+
+
 def _dynamic_corridor_inputs(region: str, crossing_a: str, crossing_b: str) -> dict[str, Any]:
     if crossing_a == crossing_b:
         raise ValueError("crossing_a and crossing_b must be distinct crossings.")
@@ -1760,6 +1912,11 @@ def compare_repair_options(
                 "isolation_eur_per_person_day": sw_rate,
             }
 
+    decision_criteria = _decision_criteria(
+        options, bypass_available, scaled_pop_b, daily_isolation_eur_per_person,
+        stock_depletion_threshold_days, stock_depletion_multiplier, tie_tolerance_eur,
+    )
+
     settlements = [
         {
             **s,
@@ -1898,6 +2055,7 @@ def compare_repair_options(
             "label_bg": label_bg,
             "switching_isolation_eur_per_person_day_opt1_vs_opt3": switching_iso,
             "switching_vs_winner": switching_vs_winner,
+            "decision_criteria": decision_criteria,
             "bypass_max_affordable_eur": bypass_max_affordable_eur,
             "win_probabilities": win_probabilities,
             "mc_draws": mc_draws if win_probabilities else 0,
