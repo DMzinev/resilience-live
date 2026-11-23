@@ -65,8 +65,25 @@ const BG_TERMS = {
   "people/vehicle": "души/автомобил", "vehicles/day": "автомобила/ден", "1/min": "1/мин", draws: "извадки", integer: "цяло число",
   "multiplier range": "диапазон на множителя", "EUR/person-hour": "€/човекочас", "EUR/person/day": "€/човек/ден",
   "EUR/vehicle-km": "€/авт.-км", "gCO2/vehicle-km": "gCO2/авт.-км", "EUR/tCO2": "€/tCO2",
+  closure: "затваряне", report: "сигнал от терен", warning: "предупреждение", exposure: "прогнозна експозиция",
+  inundation: "наблюдавано наводнение", hazard_on_road: "опасност на пътя", restriction: "ограничение", incident: "инцидент",
+  planned: "планирано", chronic: "дълготрайно ограничение", aoi: "зона на картографиране",
+  critical: "критично", high: "високо", medium: "средно", operator: "оператор", automatic: "автоматично", Operator: "Оператор",
+  official: "официален", observed: "наблюдаван", modelled: "моделиран",
 };
 const trTerm = (s) => (LANG === "bg" && typeof s === "string" && Object.prototype.hasOwnProperty.call(BG_TERMS, s) ? BG_TERMS[s] : s);
+// Fusion rules (app/fusion.py) by stable F-code; mirrors RULE_BG in app/i18n_bg.py.
+const BG_RULES = {
+  F1: "F1 запис за затваряне или потвърждение от оператор",
+  F2: "F2 наблюдавано наводнение или повреда на пътя + независим източник",
+  F3: "F3 единичен наблюдаван / официален признак за повреда",
+  F4: "F4 само ранно предупреждение или контекст",
+  F5: "F5 няма активни данни",
+};
+const trRule = (r) => {
+  const m = LANG === "bg" && typeof r === "string" ? /^(F\d)\b/.exec(r) : null;
+  return m && BG_RULES[m[1]] ? BG_RULES[m[1]] : r;
+};
 
 let NET = null, SNAP = null, SNAP_STALE = false, SNAP_ERROR = null, SNAP_FETCHED_AT = null;
 let S1_PHASES = null, S1_PHASES_ERROR = null;
@@ -2204,8 +2221,8 @@ function costCardsHtml(cost, brief, compact = true) {
 // ---------------------------------------------------------------- panels
 const evHtml = (e) => {
   const href = safeUrl(e.ref);
-  return `<div class="ev ${esc(e.confidence)}"><b>${esc(trTerm(e.source))}</b> (${esc(e.kind.replace(/_/g, " "))})
-  <span class="label">${esc(e.confidence === "operator" ? tr("оператор", "operator") : statusLabel(e.confidence))}</span>${e.stale ? ` <span class="label">${tr("остарял", "stale")}</span>` : ""}${e.trigger ? ` <span class="label" title="${tr("формулировка, задействала филтъра за опасност", "wording that triggered the hazard gate")}">“${esc(e.trigger)}”</span>` : ""}<br>
+  return `<div class="ev ${esc(e.confidence)}"><b>${esc(trTerm(e.source))}</b> (${esc(LANG === "bg" ? trTerm(e.kind) : e.kind.replace(/_/g, " "))})
+  <span class="label">${esc(trTerm(statusLabel(e.confidence)))}</span>${e.stale ? ` <span class="label">${tr("остарял", "stale")}</span>` : ""}${e.trigger ? ` <span class="label" title="${tr("формулировка, задействала филтъра за опасност", "wording that triggered the hazard gate")}">“${esc(e.trigger)}”</span>` : ""}<br>
   ${esc(e.note)}<br><span class="muted">${local(e.observed_at)}${e.valid_until ? tr(", валидно до ", ", valid until ") + local(e.valid_until) : ""}${href ? ` <a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${tr("източник", "source")}</a>` : ""}</span></div>`;
 };
 
@@ -2260,7 +2277,7 @@ function renderSituation() {
       <div class="muted fs-115">${tr("Източниците на живо не се опресняват в локален режим.", "Live feeds are not polled in local replay mode.")} · <button type="button" class="link-btn" id="liveToSources">${tr("Виж източниците", "Inspect feeds")}</button></div>
     </div>` : incompleteCoverage ? `<div class="callout warn">
       <b>${tr(`Непълно покритие (${okSources}/${totalSources} източника активни) — липсата на сигнали не потвърждава липса на прекъсвания.`, `Incomplete coverage (${okSources}/${totalSources} feeds active) — absence of alerts does not confirm absence of closures.`)}</b>
-      <div class="muted fs-115 mt-4">${nonOkSources.map((src) => `${esc(src.source)}: ${esc(src.status.replace("_", " "))}`).join(" · ")} · <button type="button" class="link-btn" id="liveToSources">${tr("Виж източниците", "Inspect feeds")}</button></div>
+      <div class="muted fs-115 mt-4">${nonOkSources.map((src) => `${esc(trTerm(src.source))}: ${esc(LANG === "bg" ? trTerm(src.status) : src.status.replace("_", " "))}`).join(" · ")} · <button type="button" class="link-btn" id="liveToSources">${tr("Виж източниците", "Inspect feeds")}</button></div>
     </div>` : `<div class="muted fs-12 my-4-8">
       ${tr("Емисии на живо (Южно Бургаско):", "Live feeds (Burgas South):")} <b>${okSources}/${totalSources}</b> · ${tr("обновено", "updated")} ${ago(s.generated_at)} ·
       <button type="button" class="link-btn" id="liveToSources">${tr("Виж източниците", "Inspect feeds")}</button>
@@ -2276,7 +2293,7 @@ function renderSituation() {
       <div class="kpi"><b id="detourClock">–</b><small>${tr("ч.ч. обходи", "detour p-h")}</small></div>
     </div>
     ${x.actions.length
-      ? `<div class="card"><b>${tr("Активни действия на живо", "Active live actions")}</b><div class="mt-8">${x.actions.map((a) => `<div class="act ${esc(a.priority)}"><b>${esc(a.priority)}</b>: ${esc(a.text)}</div>`).join("")}</div></div>`
+      ? `<div class="card"><b>${tr("Активни действия на живо", "Active live actions")}</b><div class="mt-8">${x.actions.map((a) => `<div class="act ${esc(a.priority)}"><b>${esc(trTerm(a.priority))}</b>: ${esc(tr(a.text_bg || a.text, a.text))}</div>`).join("")}</div></div>`
       : `<div class="card">
           <b>${pollingOff || okSources === 0
             ? tr("Състоянието на пътищата не е проверено", "Current road status is unverified")
@@ -2359,7 +2376,7 @@ function renderIncidents() {
   </div>`;
   const card = (i, closed) => `<div class="card"><div class="top"><b>${esc(i.name)}</b><span class="pill st-${esc(i.status)}">${esc(statusLabel(i.status))}</span></div>
     <span class="muted">${esc(i.crossing)}, ${tr("открит", "opened")} ${local(i.opened_at)}${i.failed_at ? tr(", неуспешен ", ", failed ") + local(i.failed_at) : ""}${closed ? tr(", приключен ", ", closed ") + local(i.closed_at) : ""}</span>
-    <div><b>${esc(i.rule)}</b></div>${(i.evidence || []).map(evHtml).join("")}${closed ? "" : opsButtons(i.crossing)}</div>`;
+    <div><b>${esc(trRule(i.rule))}</b></div>${(i.evidence || []).map(evHtml).join("")}${closed ? "" : opsButtons(i.crossing)}</div>`;
   el.innerHTML = panelFeedShell(intro +
     (s.incidents.length ? s.incidents.map((i) => card(i, false)).join("") : `<p class="muted">${tr("Няма отворени инциденти.", "No open incidents.")}</p>`) +
     (s.recent_closed.length ? `<h3>${tr("Скоро приключени (14 дни)", "Recently resolved (14 days)")}</h3>` + s.recent_closed.map((i) => card(i, true)).join("") : ""));
@@ -2392,7 +2409,7 @@ function renderLog() {
   if (!SNAP) { el.innerHTML = panelFeedShell(""); return; }
   const intro = `<div class="callout"><b>${tr("Одитен дневник (Операторски инструмент)", "Audit Trail (Operator Tool)")}</b></div>`;
   el.innerHTML = panelFeedShell(intro + (SNAP.events.length ? `<div class="table-wrap"><table class="sheet-table"><tr><th>${tr("Време", "Time")}</th><th>${tr("Участък", "Crossing")}</th><th>${tr("Промяна", "Transition")}</th><th>${tr("Източник", "By")}</th></tr>
-    ${SNAP.events.map((e) => `<tr><td>${local(e.at)}</td><td>${esc(e.note)}</td><td>${esc(e.from_status)} → <b>${esc(e.to_status)}</b></td><td>${esc(e.by)}</td></tr>`).join("")}</table></div>`
+    ${SNAP.events.map((e) => `<tr><td>${local(e.at)}</td><td>${esc(e.note)}</td><td>${esc(statusLabel(e.from_status))} → <b>${esc(statusLabel(e.to_status))}</b></td><td>${esc(trTerm(e.by))}</td></tr>`).join("")}</table></div>`
     : `<p class="muted">${tr("Няма промени в текущата сесия.", "No status changes yet.")}</p>`));
 }
 

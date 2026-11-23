@@ -1,10 +1,13 @@
 """Repair-option comparison, detour search and live situation build."""
 from __future__ import annotations
 
+import re
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
-from app import costs, network, situation
+from app import costs, i18n_bg, network, situation
+from app.sources import datex
 
 
 def test_compare_repair_options_graph_driven_region_and_stock_depletion():
@@ -176,6 +179,42 @@ def test_situation_build_stays_fast_with_many_incidents():
     assert time.perf_counter() - started < 1.5
     assert len(built["repair_priority"]) == 10
     assert "inspection_voi" not in built
+
+
+def test_situation_actions_carry_bulgarian_text_and_rule_labels():
+    net = network.load_region("burgas_south")
+    now = datetime(2026, 11, 20, 12, tzinfo=timezone.utc)
+    ids = [c["id"] for c in network.bridges(net)["crossings"][:4]]
+
+    def item(cid, status, rule, evidence):
+        return {"id": cid, "crossing": cid, "name": net.crossings[cid]["name"], "status": status, "rule": rule,
+                "opened_at": now.isoformat(), "failed_at": now.isoformat() if status == "confirmed" else None,
+                "evidence": evidence, "params": {}}
+
+    items = [
+        item(ids[0], "confirmed", "F1 closure record or operator confirmation", [{"source": "Operator", "kind": "closure"}]),
+        item(ids[1], "reported", "F3 single observed / official sign of damage", [{"source": "Road agency (DATEX II)", "kind": "restriction"}]),
+        item(ids[2], "suspected", "F4 early warning or context only", [{"source": "Meteoalarm", "kind": "warning"}]),
+        item(ids[3], "suspected", "F4 early warning or context only", []),
+    ]
+    actions = situation.build(items, [], net, now)["actions"]
+    assert {"verify", "inspect"} <= {a["kind"] for a in actions}
+    for a in actions:
+        assert re.search("[\u0400-\u04FF]", a["text_bg"]), a
+        assert set(re.findall(r"\d+", a["text"].replace(",", ""))) == set(re.findall(r"\d+", a["text_bg"].replace("\u00a0", ""))), a
+    verify = next(a for a in actions if a["kind"] == "verify")
+    assert "F3 единичен наблюдаван / официален признак за повреда" in verify["text_bg"]
+    inspect_bg = [a["text_bg"] for a in actions if a["kind"] == "inspect"]
+    assert any("Причина: Meteoalarm: предупреждение." in t for t in inspect_bg)
+    assert any("Причина: автоматичен сигнал." in t for t in inspect_bg)
+
+    # Bulgarian labels stay in sync with the fusion rules, the adapters' evidence kinds and the frontend map.
+    root = Path(__file__).resolve().parents[1]
+    assert set(re.findall(r'"(F\d) ', (root / "app" / "fusion.py").read_text(encoding="utf-8"))) == set(i18n_bg.RULE_BG)
+    assert set(datex.STRENGTH) | {"report", "warning", "exposure", "inundation", "aoi"} <= set(i18n_bg.KIND_BG)
+    app_js = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    for label in [*i18n_bg.RULE_BG.values(), *i18n_bg.KIND_BG.values()]:
+        assert label in app_js, label
 
 
 def test_bypass_setup_cost_and_exact_total_differences(client):

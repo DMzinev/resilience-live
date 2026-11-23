@@ -96,3 +96,36 @@ def gap_bg(text: str) -> str | None:
 def gaps_bg(gaps: list[str]) -> list[str]:
     """Aligned Bulgarian list; unrecognised entries keep their English text."""
     return [gap_bg(g) or g for g in gaps]
+
+
+# Evidence kinds emitted by the feed adapters and operator actions (app/sources/*, engine.py).
+KIND_BG: dict[str, str] = {
+    "closure": "затваряне", "report": "сигнал от терен", "warning": "предупреждение",
+    "exposure": "прогнозна експозиция", "inundation": "наблюдавано наводнение", "hazard_on_road": "опасност на пътя",
+    "restriction": "ограничение", "incident": "инцидент", "planned": "планирано", "chronic": "дълготрайно ограничение",
+    "aoi": "зона на картографиране",
+}
+
+# Fusion rules from app/fusion.py, keyed by their stable F-code.
+RULE_BG: dict[str, str] = {
+    "F1": "F1 запис за затваряне или потвърждение от оператор",
+    "F2": "F2 наблюдавано наводнение или повреда на пътя + независим източник",
+    "F3": "F3 единичен наблюдаван / официален признак за повреда",
+    "F4": "F4 само ранно предупреждение или контекст",
+    "F5": "F5 няма активни данни",
+}
+
+SOURCE_BG: dict[str, str] = {
+    "Road agency (DATEX II)": "Пътна агенция (DATEX II)",
+    "Flood extent (GFM / CEMS)": "Обхват на наводнение (GFM / CEMS)",
+    "Operator": "Оператор",
+}
+
+
+def rule_bg(rule: str | None) -> str:
+    m = re.match(r"^(F\d)\b", rule or "")
+    return RULE_BG.get(m.group(1), rule or "") if m else (rule or "")
+
+
+def group_bg(n: int) -> str:
+    return f"{n:,}".replace(",", "\u00a0")

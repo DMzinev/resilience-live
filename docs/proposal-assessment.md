@@ -121,6 +121,13 @@ captions. These now render in Bulgarian from stable API codes; API payloads and
 CSV exports remain canonical English. Settlement names, OSM road-class keys and
 the licence attribution stay as published.
 
+The live operations panels are now localized as well. Each recommended action
+carries a Bulgarian `text_bg` alongside its unchanged English `text`.
+Evidence kinds, fusion rules F1–F5, confidence levels, priorities and
+audit-log actors render in Bulgarian. A drift test checks that the rule codes in
+`fusion.py`, the labels in `i18n_bg.py`, the adapters' evidence kinds and the
+frontend map stay in sync.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

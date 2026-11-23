@@ -53,6 +53,10 @@ async function main() {
     return source.slice(i, j);
   }
   const sourcesEl = { innerHTML: "" };
+  const incidentsEl = { innerHTML: "" };
+  const logEl = { innerHTML: "" };
+  const nIncEl = { textContent: "" };
+  const panelEls = { "#sources": sourcesEl, "#incidents": incidentsEl, "#log": logEl, "#nInc": nIncEl };
   const popupEl = { innerHTML: "", textContent: "", dataset: { wi: "X027" } };
   const context = {
     LANG: "en", ACTIVE_MODE: "s2", SELECTED_OPT: 1, ADV_DRAWER_OPEN: false, SETTLE_DRAWER_OPEN: false, DETAIL_DRAWER_OPEN: false, WHY_KEY: null,
@@ -71,8 +75,23 @@ async function main() {
         { source: "Copernicus EMS", status: "degraded", last_ok: "2026-11-22T09:00:00Z", signals: 0, matched: 0, warnings: ["partial"] },
         { source: "Flood extent (GFM / CEMS)", status: "not_configured", last_ok: null, signals: 0, matched: 0, last_error: "Not configured" },
       ],
+      incidents: [{
+        id: "inc-X027", crossing: "X027", name: "Bridge X027", status: "reported", rule: "F3 single observed / official sign of damage",
+        opened_at: "2026-11-22T08:30:00Z", failed_at: null,
+        evidence: [
+          { source: "Road agency (DATEX II)", kind: "hazard_on_road", confidence: "official", note: "landslide record", observed_at: "2026-11-22T08:30:00Z", valid_until: "2026-11-23T08:30:00Z", ref: "https://example.org/datex", trigger: "landslide", stale: true },
+          { source: "Operator", kind: "report", confidence: "operator", note: "field report", observed_at: "2026-11-22T08:40:00Z" },
+        ],
+      }],
+      recent_closed: [{
+        id: "inc-X045", crossing: "X045", name: "Bridge X045", status: "cleared", rule: "F5 no active evidence",
+        opened_at: "2026-11-20T08:00:00Z", failed_at: null, closed_at: "2026-11-21T08:00:00Z",
+        evidence: [{ source: "GloFAS", kind: "exposure", confidence: "modelled", note: "forecast exceedance", observed_at: "2026-11-20T08:00:00Z" }],
+      }],
+      events: [{ at: "2026-11-22T08:30:00Z", note: "Bridge X027", from_status: "normal", to_status: "reported", by: "automatic" }],
     },
-    $: sel => (sel === "#sources" ? sourcesEl : null),
+    $: sel => panelEls[sel] || null,
+    opsButtons: () => "",
     document: { querySelectorAll: () => [popupEl] },
     postJson: async () => context.popupCost,
     downloadTextFile: (_filename, _mimeType, text) => { context.downloadedCsv = text; },
@@ -96,6 +115,7 @@ async function main() {
   };
   vm.createContext(context);
   vm.runInContext(
+    section("const statusLabel =", "// Colours come from") +
     section("const trList =", "let NET =") +
     section("function activeS1Preset()", "// Coordinates fallback") +
     section("function computeS1Economics()", "const map =") +
@@ -106,7 +126,10 @@ async function main() {
     section("const whatIfBox =", "async function showCap(") +
     section("function whyCardHtml(", "function costCardsHtml(") +
     section("function costCardsHtml(", "// ---------------------------------------------------------------- panels") +
-    section("function renderSources()", "function renderLog()"),
+    section("function renderSources()", "function renderLog()") +
+    section("const evHtml =", "function panelFeedShell(") +
+    section("function renderIncidents()", "function renderSources()") +
+    section("function renderLog()", "function dynCompareHtml()"),
     context,
   );
   for (const language of ["en", "bg"]) {
@@ -340,7 +363,28 @@ async function main() {
       assert(!context.whyCardHtml("c3", partialCost, null).includes(" h "), "bg: English hour unit leaked in why-card");
     }
 
-    console.log(`PASS ${language}: cost-card, comparison, CSV export, unknown-traffic, stale/retry, S1-phases, E1-why & renderSources renderers`);
+    // Incident, evidence and audit-log panels: fusion rules, evidence kinds, confidences and actors.
+    context.renderIncidents();
+    context.renderLog();
+    const inc = incidentsEl.innerHTML, log = logEl.innerHTML;
+    for (const term of [
+      ["F3 единичен наблюдаван / официален признак за повреда", "F3 single observed / official sign of damage"],
+      ["F5 няма активни данни", "F5 no active evidence"],
+      ["Пътна агенция (DATEX II)", "Road agency (DATEX II)"], ["Оператор", "Operator"],
+      ["опасност на пътя", "hazard on road"], ["сигнал от терен", "report"], ["прогнозна експозиция", "exposure"],
+      ["официален", "official"], ["оператор", "operator"], ["моделиран", "modelled"], ["остарял", "stale"],
+    ]) {
+      assert(inc.includes(context.esc(st(...term))), `${language}: incidents panel missing ${term[1]}`);
+    }
+    assert(nIncEl.textContent === 1, `${language}: open-incident badge count`);
+    assert(log.includes(st("нормално", "normal")) && log.includes(st("вероятно", "reported")) && log.includes(st("автоматично", "automatic")), `${language}: audit log transition/actor`);
+    if (language === "bg") {
+      for (const leak of ["single observed", "no active evidence", "hazard on road", "(report)", ">official<", ">modelled<", ">operator<", "Road agency", ">automatic<"]) {
+        assert(!inc.includes(leak) && !log.includes(leak), `bg: English leaked in incidents/log: ${leak}`);
+      }
+    }
+
+    console.log(`PASS ${language}: cost-card, comparison, CSV export, unknown-traffic, stale/retry, S1-phases, E1-why, sources, incidents & log renderers`);
   }
 }
 

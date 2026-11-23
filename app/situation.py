@@ -5,6 +5,7 @@ Ported from the prototype (incidents.py). Counters carry a start time and an hou
 from datetime import datetime
 
 from . import network
+from .i18n_bg import KIND_BG, SOURCE_BG, group_bg, rule_bg
 
 
 def _hours(start, end):
@@ -67,42 +68,65 @@ def _repair(ids, impact, net):
 
 
 def _actions(result, confirmed, reported, suspected):
+    """Rule-based checklist. English `text` is canonical; `text_bg` is the parallel Bulgarian rendering."""
     actions = []
+
+    def add(priority, kind, text, text_bg):
+        actions.append({"priority": priority, "kind": kind, "text": text, "text_bg": text_bg})
+
     impact = result["impact"]
     if impact:
         for s in impact["settlements"]:
             people = f"{s['population']:,} people" if s["population"] else "population unknown"
+            people_bg = f"{group_bg(s['population'])} души" if s["population"] else "населението е неизвестно"
             if s["disconnected"]:
-                actions.append({"priority": "critical", "kind": "isolated", "text":
-                                f"{s['name']} ({people}) has no road access to a mapped hospital. Establish air or sea "
-                                f"medical evacuation capability, inform the mayor, check vulnerable residents and "
-                                f"consider a temporary medical post."})
+                add("critical", "isolated",
+                    f"{s['name']} ({people}) has no road access to a mapped hospital. Establish air or sea "
+                    f"medical evacuation capability, inform the mayor, check vulnerable residents and "
+                    f"consider a temporary medical post.",
+                    f"{s['name']} ({people_bg}) няма пътен достъп до картографирана болница. Осигурете "
+                    f"медицинска евакуация по въздух или море, уведомете кмета, проверете уязвимите жители и "
+                    f"обмислете временен медицински пункт.")
             elif (s["hospital_delta"] or 0) >= 10:
                 route = f" via {', '.join(s['route_after'])}" if s.get("route_after") else ""
-                actions.append({"priority": "high", "kind": "detour", "text":
-                                f"Ambulances for {s['name']} ({people}): route{route} to {s['hospital_after_name']}, "
-                                f"now {s['hospital_after']} min (+{s['hospital_delta']} min)."})
+                route_bg = f" през {', '.join(s['route_after'])}" if s.get("route_after") else ""
+                add("high", "detour",
+                    f"Ambulances for {s['name']} ({people}): route{route} to {s['hospital_after_name']}, "
+                    f"now {s['hospital_after']} min (+{s['hospital_delta']} min).",
+                    f"Линейки за {s['name']} ({people_bg}): маршрут{route_bg} до {s['hospital_after_name']}, "
+                    f"сега {s['hospital_after']} мин (+{s['hospital_delta']} мин).")
         top = result["repair_priority"][0] if result["repair_priority"] else None
         if top and len(result["repair_priority"]) > 1 and (top["reconnects_people"] or top["restores_access_people"]):
-            actions.append({"priority": "high", "kind": "repair", "text":
-                            f"Repair or provide a temporary crossing at {top['name']} first: it reconnects "
-                            f"{top['reconnects_people']:,} people and restores 30-minute access for "
-                            f"{top['restores_access_people']:,}."})
+            add("high", "repair",
+                f"Repair or provide a temporary crossing at {top['name']} first: it reconnects "
+                f"{top['reconnects_people']:,} people and restores 30-minute access for "
+                f"{top['restores_access_people']:,}.",
+                f"Първо ремонтирайте или осигурете временно преминаване при {top['name']}: това възстановява "
+                f"връзката за {group_bg(top['reconnects_people'])} души и 30-минутния достъп за "
+                f"{group_bg(top['restores_access_people'])}.")
         for i in confirmed:
-            actions.append({"priority": "medium", "kind": "closure", "text":
-                            f"Keep {i['name']} closed and signposted; place police at the approach junctions."})
+            add("medium", "closure",
+                f"Keep {i['name']} closed and signposted; place police at the approach junctions.",
+                f"Поддържайте {i['name']} затворен и сигнализиран; поставете полиция на подходните кръстовища.")
     for i in reported:
-        actions.append({"priority": "high", "kind": "verify", "text":
-                        f"Verify {i['name']} on site ({i['rule']}) and confirm or reopen it."})
+        add("high", "verify",
+            f"Verify {i['name']} on site ({i['rule']}) and confirm or reopen it.",
+            f"Проверете {i['name']} на място ({rule_bg(i['rule'])}) и потвърдете затварянето или отворете отново.")
     groups = {}
     for i in suspected:
-        reason = (i["evidence"][0]["source"] + ": " + i["evidence"][0]["kind"]) if i["evidence"] else "automatic flag"
-        groups.setdefault(reason, []).append(i["name"])
-    for reason, all_names in groups.items():
+        if i["evidence"]:
+            src, kind = i["evidence"][0]["source"], i["evidence"][0]["kind"]
+            key = (f"{src}: {kind}", f"{SOURCE_BG.get(src, src)}: {KIND_BG.get(kind, kind)}")
+        else:
+            key = ("automatic flag", "автоматичен сигнал")
+        groups.setdefault(key, []).append(i["name"])
+    for (reason, reason_bg), all_names in groups.items():
         names = list(dict.fromkeys(all_names))
         listed = ", ".join(names[:5]) + (" and others" if len(names) > 5 else "")
-        actions.append({"priority": "medium", "kind": "inspect", "text":
-                        f"Inspect {len(names)} crossing{'s' if len(names) > 1 else ''} ({listed}). Reason: {reason}."})
+        listed_bg = ", ".join(names[:5]) + (" и други" if len(names) > 5 else "")
+        add("medium", "inspect",
+            f"Inspect {len(names)} crossing{'s' if len(names) > 1 else ''} ({listed}). Reason: {reason}.",
+            f"Огледайте участъци: {len(names)} ({listed_bg}). Причина: {reason_bg}.")
     order = {"critical": 0, "high": 1, "medium": 2}
     return sorted(actions, key=lambda a: order[a["priority"]])
 
