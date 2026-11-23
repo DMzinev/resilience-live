@@ -74,7 +74,10 @@ def test_compare_checklist_names_parameters_that_reverse_the_ranking(client):
     assert sensitive["daily_isolation_eur_per_person"]["low_outcome"] == "reverses"
     assert checklist["caveats"] == pkg["response"]["comparison"]["decision_criteria"]["caveats"]
     assert checklist["user_supplied_inputs"] == ["economic.default_daily_isolation_cost_eur"]  # defaults stay team-owned
-
+    crit = pkg["response"]["comparison"]["ranking_stress_test"]["critical_switch"]
+    assert checklist["critical_switching_value"] == crit and crit["parameter"] == "journeys_a"
+    assert f"above {crit['value']}" in items["switching_value"]["check_en"]
+    assert f"над {crit['value']}" in items["switching_value"]["check_bg"]
 
 def test_scenario_checklist_is_tamper_checked_and_signoff_is_reported(client):
     pkg = _package(client, "scenario", {"crossings": ["X045", "X027"], "hours": 48, "journeys": 2500,

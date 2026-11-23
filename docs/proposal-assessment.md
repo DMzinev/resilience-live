@@ -173,6 +173,21 @@ documented default. This strengthens proposal §4.7 (assumption registry); the
 numbers are unchanged. Signed packages and live-incident source snapshots
 remain open.
 
+### Later follow-up: switching values (24 Nov 2026)
+
+The band-edge stress test said whether the ranking survives the team bands,
+not how far an assumption must move to change it. Each stressed assumption now
+also reports its switching value (EU cost-benefit appraisal practice): the
+value at which another option becomes cheapest, searched over the full valid
+input range. The smallest is named as the critical switch in the comparison
+statement, the UI, CSV Table 4b and the reviewer checklist. Two checks confirm
+the search: for the default it reproduces the analytic isolation break-even
+(9.58 EUR, −68 %), and for a priced bypass the setup switch equals base plus
+margin exactly. With isolation at 10 EUR the critical switch is Road A traffic
++2 %, which shows how fragile that ranking is. The checklist also missed tying
+parameters because it filtered on `"ties"` while the engine emits `"tie"`;
+this is fixed. The 10 EUR case is a sensitivity input, not an estimate.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

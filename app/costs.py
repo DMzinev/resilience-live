@@ -1306,6 +1306,71 @@ def _stress_value_text(v: float) -> str:
     return f"{v:,.0f}" if abs(v - round(v)) < 1e-9 else f"{v:,.2f}"
 
 
+_SWITCH_MAX_ITER = 10
+
+
+def _switch_round(v: float) -> float:
+    """Three significant digits, but never coarser than whole units."""
+    if v == 0:
+        return 0.0
+    return round(v, max(0, 2 - int(math.floor(math.log10(abs(v))))))
+
+
+def _option_advantage(res: dict[str, Any], base_code: str) -> tuple[float | None, str | None]:
+    """Cheapest rival's comprehensive EUR minus the base option's, and that rival; positive means the base still wins."""
+    vals: dict[str, float] = {}
+    for o in res.get("options") or []:
+        if o.get("option") in (1, 2, 3) and o.get("available"):
+            v = (o.get("science_indirect_breakdown") or {}).get("comprehensive_indirect_eur")
+            if v is not None:
+                vals[o["code"]] = float(v)
+    if base_code not in vals or len(vals) < 2:
+        return None, None
+    rival = min((c for c in vals if c != base_code), key=lambda c: (vals[c], c))
+    return vals[rival] - vals[base_code], rival
+
+
+def _locate_switch(
+    probe: Any, base_val: float, g_base: float, points: list[tuple[float, float | None, str | None]], tol: float,
+) -> dict[str, Any]:
+    """Find where the base option stops being cheapest, moving from the base value through the given points.
+
+    `points` are evaluated (value, advantage, rival) tuples ordered outward from the base. The first point with a
+    non-positive advantage brackets the switch, which is then located by Illinois false-position search.
+    """
+    prev_v, prev_g = base_val, g_base
+    for v, g, rival in points:
+        if g is None:
+            return {"status": "not_tested"}
+        if g > 0:
+            prev_v, prev_g = v, g
+            continue
+        a, ga, b, gb, rb = prev_v, prev_g, v, g, rival
+        last = 0
+        for _ in range(_SWITCH_MAX_ITER):
+            if abs(b - a) <= tol or gb == ga:
+                break
+            c = b - gb * (b - a) / (gb - ga)
+            gc, rc = probe(c)
+            if gc is None:
+                break
+            if gc > 0:
+                a, ga = c, gc
+                if last == 1:
+                    gb /= 2
+                last = 1
+            else:
+                b, gb, rb = c, gc, rc
+                if last == -1:
+                    ga /= 2
+                last = -1
+        x = b if gb == ga else b - gb * (b - a) / (gb - ga)
+        lo_x, hi_x = min(a, b), max(a, b)
+        x = min(hi_x, max(lo_x, x))
+        return {"status": "found", "value": _switch_round(x), "winner_code": rb}
+    return {"status": "none_to_limit"}
+
+
 def _ranking_stress_test(
     base_args: dict[str, Any],
     base_code: str | None,
@@ -1332,6 +1397,21 @@ def _ranking_stress_test(
             "обръщане на класирането и не е вероятност."
         ),
         "base_winner_code": base_code,
+        "switching_method_en": (
+            "Switching value: with all other inputs at base, the value at which the base option stops being lowest, "
+            "located by bracketing between the base, the band edge and the valid input limit, then false-position "
+            "search. 'None in valid range' means the ranking held at the band edge and at the limit; it does not prove "
+            "that no change occurs in between."
+        ),
+        "switching_method_bg": (
+            "Праг на обръщане: при всички останали входни данни на базово ниво, стойността, при която базовият вариант "
+            "престава да е с най-нисък разход; намира се чрез ограждане между базата, границата на диапазона и "
+            "валидната входна граница, след което с метода на хордите. „Няма във валидния диапазон“ означава, че "
+            "класирането се запазва на границата на диапазона и на валидната граница; това не доказва, че няма промяна "
+            "между тях."
+        ),
+        "switching_values": [],
+        "critical_switch": None,
         "status": "not_applicable",
         "tested_endpoints": 0,
         "held_endpoints": 0,
@@ -1347,8 +1427,28 @@ def _ranking_stress_test(
 
     reversals: list[dict[str, Any]] = []
     ties: list[dict[str, Any]] = []
+    switches: list[dict[str, Any]] = []
     closest: dict[str, Any] | None = None
     tested = held = 0
+
+    def _probe(name: str, v: float) -> tuple[float | None, str | None]:
+        try:
+            res = compare_repair_options(**{**base_args, name: v}, mc_draws=0, _stress=False, _corridor=corridor)
+        except ValueError:
+            return None, None
+        if res["comparison"]["status"] not in ("conditional_comparison", "tie"):
+            return None, None
+        return _option_advantage(res, base_code)
+
+    try:
+        g_base, _ = _option_advantage(
+            compare_repair_options(**base_args, mc_draws=0, _stress=False, _corridor=corridor), base_code,
+        )
+    except ValueError:
+        g_base = None
+    if g_base is not None and g_base <= 0:
+        g_base = None
+
     for name, band, label_en, label_bg, unit_en, unit_bg in _STRESS_PARAMS:
         base_val = base_args.get(name)
         if base_val is None:
@@ -1367,12 +1467,14 @@ def _ranking_stress_test(
             "parameter": name, "label_en": label_en, "label_bg": label_bg, "unit_en": unit_en, "unit_bg": unit_bg,
             "base_value": base_val, "factor_band": list(band),
         }
+        band_pts: dict[str, tuple[float, float | None, str | None]] = {}
         for side, factor in (("low", band[0]), ("high", band[1])):
             val = round(min(hi, max(lo, float(base_val) * factor)), 4)
             end: dict[str, Any] = {"value": val, "winner_code": None, "margin_eur": None, "outcome": "not_tested"}
             row[side] = end
             if abs(val - float(base_val)) < 1e-9:
                 continue
+            band_pts[side] = (val, None, None)
             try:
                 res = compare_repair_options(**{**base_args, name: val}, mc_draws=0, _stress=False, _corridor=corridor)
             except ValueError:
@@ -1380,6 +1482,7 @@ def _ranking_stress_test(
             comp = res["comparison"]
             if comp["status"] not in ("conditional_comparison", "tie"):
                 continue
+            band_pts[side] = (val, *_option_advantage(res, base_code))
             tested += 1
             end["margin_eur"] = comp["difference_vs_runner_up_eur"]
             hit = {
@@ -1399,8 +1502,36 @@ def _ranking_stress_test(
                 end["outcome"] = "reverses"
                 end["winner_code"] = comp["lower_cost_code"]
                 reversals.append({**hit, "winner_code": comp["lower_cost_code"]})
+        row["switching"] = {}
+        lo_limit = lo + 0.01 if spec.get("exclusive_min") and lo <= float(spec["min"]) else lo
+        for side, limit in (("low", lo_limit), ("high", hi)):
+            if g_base is None:
+                row["switching"][side] = {"status": "not_tested", "limit": limit}
+                continue
+            if abs(limit - float(base_val)) < 1e-9:
+                row["switching"][side] = {"status": "at_limit", "limit": limit}
+                continue
+            points = [band_pts[side]] if side in band_pts else []
+            if not points or (points[0][1] is not None and points[0][1] > 0 and abs(points[0][0] - limit) > 1e-9):
+                points.append((limit, *_probe(name, limit)))
+            sw = _locate_switch(
+                lambda v, _n=name: _probe(_n, v), float(base_val), g_base, points, max(abs(float(base_val)), 1.0) * 1e-3,
+            )
+            sw["limit"] = limit
+            if sw["status"] == "found":
+                sw["change_pct"] = round((sw["value"] - float(base_val)) / float(base_val) * 100, 1) if base_val else None
+                edge = row[side]["value"]
+                sw["within_band"] = sw["value"] >= edge if side == "low" else sw["value"] <= edge
+                switches.append({
+                    "parameter": name, "side": side, "label_en": label_en, "label_bg": label_bg,
+                    "unit_en": unit_en, "unit_bg": unit_bg, "base_value": base_val, **sw,
+                })
+            row["switching"][side] = sw
         result["rows"].append(row)
 
+    switches.sort(key=lambda s: (abs(s["change_pct"]) if s["change_pct"] is not None else math.inf, s["parameter"], s["side"]))
+    result["switching_values"] = switches
+    result["critical_switch"] = switches[0] if switches else None
     result.update({
         "tested_endpoints": tested, "held_endpoints": held, "tie_endpoints": len(ties),
         "reversals": reversals, "closest_margin": closest,
@@ -1457,6 +1588,25 @@ def _ranking_stress_test(
         result["statement_bg"] += (
             f" Най-малка запазена разлика: {closest['margin_eur']:,} € ({closest['label_bg']}, "
             f"{side_bg[closest['side']]}: {v} {closest['unit_bg']})."
+        )
+    crit = result["critical_switch"]
+    if crit is not None:
+        n_en, n_bg = _DECISION_LABELS.get(crit["winner_code"], (crit["winner_code"], crit["winner_code"]))
+        v = _stress_value_text(crit["value"])
+        pct = f" ({crit['change_pct']:+.0f}%)" if crit["change_pct"] is not None else ""
+        dir_en, dir_bg = ("below", "под") if crit["side"] == "low" else ("above", "над")
+        result["statement_en"] += (
+            f" Smallest single change that alters the ranking: {crit['label_en']} {dir_en} {v} {crit['unit_en']}{pct} "
+            f"makes {n_en} lowest."
+        )
+        result["statement_bg"] += (
+            f" Най-малката самостоятелна промяна, която променя класирането: {crit['label_bg']} {dir_bg} {v} "
+            f"{crit['unit_bg']}{pct} прави „{n_bg}“ с най-нисък разход."
+        )
+    elif g_base is not None:
+        result["statement_en"] += " No single assumption changes the ranking at the tested points of its valid input range."
+        result["statement_bg"] += (
+            " Нито едно допускане самостоятелно не променя класирането в тестваните точки на валидния си входен диапазон."
         )
     return result
 

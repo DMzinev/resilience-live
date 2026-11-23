@@ -147,6 +147,21 @@ for compatibility and must not be interpreted as confirmed displacement.
   total remains unknown. The same subtotal is in `science_indirect_breakdown.non_isolation_eur`.
   A break-even rate is a monetary comparison, **not** a safety recommendation or a requirement to
   value emergency access in euros.
+- **`comparison.ranking_stress_test` — conditions that reverse the ranking.** Each of up to ten
+  assumptions is moved alone to the edges of its team uncertainty band (the Monte Carlo bands,
+  clamped to the input bounds) and the comparison is re-run; each endpoint `holds`, `tie`s or
+  `reverses`. Each row also carries `switching.low` / `switching.high`: the value at which the
+  lowest comprehensive cost first changes when that assumption alone moves from the base to the
+  limit of its **valid input range**, not just its band. The search brackets the sign change of
+  (cheapest rival − leader) over the band edges and range limits, then refines it by false position
+  to three significant digits. Status is `found` (with `value`, `change_pct`, `winner_code` and
+  `within_band`), `none_to_limit`, `at_limit` (already at the bound) or `not_tested`.
+  `critical_switch` is the smallest relative change; CSV Table 4b exports both sides. For the
+  Tsarevo default it is isolation ≤ 9.58 EUR/person/day (−68 %), identical to
+  `switching_vs_winner`; with a 45,000 EUR bypass setup the setup switch equals base + margin,
+  since setup cost is additive. Only tested points are searched, so a ranking that flips and
+  flips back between them can be missed. Switching values describe the model, not probabilities;
+  they say how wrong one assumption must be before the advice changes.
 - **`hospital_constraint_breached`** is a legacy any-isolation warning, not a restoration deadline
   or an option-eligibility filter. It is true for a positive modelled population isolated for any
   positive duration, false when both inputs are known and either is zero, and null when population or
@@ -204,9 +219,9 @@ uploaded flood polygons or live incidents. The file holds:
 - `review_checklist`: bilingual checks derived only from the stored response,
   protected by `checklist_sha256`. It names the unverified and user-supplied
   assumptions and the data gaps. For compare runs it also lists the parameters
-  that tie or reverse the ranking inside their stress band, and the decision
-  caveats. For scenarios it adds the traffic source and the Monte Carlo draws
-  and seed.
+  that tie or reverse the ranking inside their stress band, the smallest
+  switching value (`critical_switching_value`), and the decision caveats. For
+  scenarios it adds the traffic source and the Monte Carlo draws and seed.
 - `reviewer_signoff`: blank fields (reviewer, organisation, date, outcome
   `accepted`, `accepted_with_caveats` or `rejected`, notes) for the reviewer to
   complete. No digest covers them, so they record a review but do not prove it.

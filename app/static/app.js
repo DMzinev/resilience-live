@@ -1209,14 +1209,23 @@ function downloadComparisonCsv() {
   const st = comp.ranking_stress_test;
   if (st && Array.isArray(st.rows) && st.rows.length) {
     const endCols = (e) => [value(e?.value), e?.outcome || "not_tested", e?.winner_code ?? "", value(e?.margin_eur)];
+    const swCols = (s) => [s?.status || "not_tested", s?.value ?? "", s?.change_pct ?? "", s?.winner_code ?? ""];
     rows.push(
       [],
       ["Table 4b: Ranking Stress Test (one assumption at a time, team uncertainty band edges)", st.status],
       ["Base lower-cost option", st.base_winner_code ?? ""],
-      ["Parameter", "Base Value", "Factor Band", "Low Value", "Low Outcome", "Low Winner", "Low Margin (EUR)", "High Value", "High Outcome", "High Winner", "High Margin (EUR)"],
-      ...st.rows.map((r) => [r.parameter, value(r.base_value), (r.factor_band || []).join("-"), ...endCols(r.low), ...endCols(r.high)]),
+      [
+        "Parameter", "Base Value", "Factor Band", "Low Value", "Low Outcome", "Low Winner", "Low Margin (EUR)", "High Value", "High Outcome", "High Winner", "High Margin (EUR)",
+        "Switch Below Status", "Switch Below Value", "Switch Below Change (%)", "Switch Below Winner",
+        "Switch Above Status", "Switch Above Value", "Switch Above Change (%)", "Switch Above Winner",
+      ],
+      ...st.rows.map((r) => [
+        r.parameter, value(r.base_value), (r.factor_band || []).join("-"), ...endCols(r.low), ...endCols(r.high),
+        ...swCols(r.switching?.low), ...swCols(r.switching?.high),
+      ]),
       ["Stress statement", tr(st.statement_bg, st.statement_en)],
       ["Stress method", tr(st.method_bg, st.method_en)],
+      ...(st.switching_method_en ? [["Switching value method", tr(st.switching_method_bg, st.switching_method_en)]] : []),
     );
   }
   rows.push(
@@ -1425,10 +1434,23 @@ function rankingStressHtml(comp) {
     if (end.outcome === "tie") return `<td class="txt-reported">${val} · ${tr("равенство", "tie")}</td>`;
     return `<td class="txt-confirmed">${val} · <b>→ ${esc(optLabel(end.winner_code))}</b></td>`;
   };
+  const switchPart = (sw, sign) => {
+    if (!sw || sw.status !== "found") return "";
+    const pct = sw.change_pct == null ? "" : ` (${sw.change_pct > 0 ? "+" : ""}${esc(num(sw.change_pct))}%)`;
+    return `<span class="${sw.within_band ? "txt-confirmed" : ""}">${sign} ${esc(num(sw.value))}${pct} → ${esc(optLabel(sw.winner_code))}</span>`;
+  };
+  const switchCell = (r) => {
+    const sw = r.switching || {};
+    const parts = [switchPart(sw.low, "≤"), switchPart(sw.high, "≥")].filter(Boolean);
+    if (parts.length) return `<td class="switching">${parts.join("<br>")}</td>`;
+    const states = [sw.low?.status, sw.high?.status];
+    const none = states.includes("none_to_limit") && states.every((s) => s === "none_to_limit" || s === "at_limit");
+    return `<td class="muted switching">${none ? tr("няма във валидния диапазон", "none in valid range") : "—"}</td>`;
+  };
   const rows = st.rows.map((r) => `
       <tr data-outcome="${[r.low?.outcome, r.high?.outcome].includes("reverses") ? "reverses" : "holds"}">
         <td>${esc(tr(r.label_bg, r.label_en))} <span class="muted">(${esc(num(r.base_value))} ${esc(tr(r.unit_bg, r.unit_en))})</span></td>
-        ${cell(r.low)}${cell(r.high)}
+        ${cell(r.low)}${cell(r.high)}${switchCell(r)}
       </tr>`).join("");
   const head = st.status === "reverses"
     ? tr(`Класирането се обръща в ${st.reversals.length} от ${st.tested_endpoints} проверки`, `Ranking reverses at ${st.reversals.length} of ${st.tested_endpoints} checks`)
@@ -1443,11 +1465,13 @@ function rankingStressHtml(comp) {
           <th>${tr("Допускане (база)", "Assumption (base)")}</th>
           <th>${tr("Долна граница", "Low edge")}</th>
           <th>${tr("Горна граница", "High edge")}</th>
+          <th>${tr("Праг на обръщане (промяна)", "Switching value (change)")}</th>
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>
       <p class="econ-note">${esc(tr(st.statement_bg || "", st.statement_en || ""))}</p>
       <p class="econ-note muted">${esc(tr(st.method_bg || "", st.method_en || ""))}</p>
+      ${st.switching_method_en ? `<p class="econ-note muted">${esc(tr(st.switching_method_bg || "", st.switching_method_en))}</p>` : ""}
     </div>`;
 }
 

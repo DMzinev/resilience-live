@@ -280,10 +280,17 @@ async function main() {
     assert(sheet.includes(context.esc(language === "en" ? stress.statement_en : stress.statement_bg)), `${language}: missing ranking stress statement`);
     for (const row of stress.rows) assert(sheet.includes(context.esc(language === "en" ? row.label_en : row.label_bg)), `${language}: missing stress row ${row.parameter}`);
     if (language === "bg") assert(!sheet.includes(context.esc(stress.statement_en)) && !sheet.includes("Ranking stress test"), "bg: English stress test leaked");
+    assert(sheet.includes(language === "en" ? "Switching value (change)" : "Праг на обръщане (промяна)"), `${language}: missing switching column`);
+    assert(sheet.includes(language === "en" ? "none in valid range" : "няма във валидния диапазон"), `${language}: missing no-switch label`);
+    assert(stress.critical_switch && sheet.includes(`≤ ${Number(stress.critical_switch.value).toLocaleString(context.locale(), { maximumFractionDigits: 2 })}`), `${language}: missing critical switching value`);
+    assert(sheet.includes(context.esc(language === "en" ? stress.switching_method_en : stress.switching_method_bg)), `${language}: missing switching method`);
+    if (language === "bg") assert(!sheet.includes("none in valid range") && !sheet.includes("Switching value"), "bg: English switching text leaked");
     context.SCEN_STATE.compare = reversingComparison;
     const reversingSheet = context.slide4SpreadsheetHtml();
     const firstReversal = reversingComparison.comparison.ranking_stress_test.reversals[0];
     assert(reversingSheet.includes('data-status="reverses"') && reversingSheet.includes(`→ ${context.esc(language === "en" ? "A first" : "Първо А")}`) && firstReversal.winner_code === "first_a", `${language}: missing ranking reversal`);
+    const revCrit = reversingComparison.comparison.ranking_stress_test.critical_switch;
+    assert(revCrit && revCrit.within_band && reversingSheet.includes(`<span class="txt-confirmed">≥ ${Number(revCrit.value).toLocaleString(context.locale(), { maximumFractionDigits: 2 })}`), `${language}: in-band switching value not highlighted`);
     context.SCEN_STATE.compare = comparison;
 
     context.SCEN_STATE.compare = unpricedComparison;
@@ -302,6 +309,7 @@ async function main() {
       assert(csv.startsWith("\uFEFF"), "CSV must preserve Bulgarian text");
       assert(csv.includes('"Table 4: Separate Monetary and Access Criteria"'), `${language}: missing decision export`);
       assert(csv.includes('"Table 4b: Ranking Stress Test (one assumption at a time, team uncertainty band edges)"'), `${language}: missing stress export`);
+      assert(csv.includes('"Switch Below Status","Switch Below Value","Switch Below Change (%)","Switch Below Winner"'), `${language}: missing switching export`);
       assert(csv.includes('"Stock Depletion Surcharge (EUR)","Bypass Setup Cost (EUR)","Any Hospital Isolation"'), `${language}: missing ledger terms`);
       assert(csv.includes(csvLine(["Run manifest (JSON)", JSON.stringify(editedComparison.run)])), `${language}: missing exact run provenance`);
       assert(csv.includes(csvLine(["Parameters (JSON)", JSON.stringify(editedComparison.parameters)])), `${language}: missing exact assumptions`);

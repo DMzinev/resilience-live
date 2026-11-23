@@ -244,7 +244,7 @@ def review_checklist(kind: str, response: dict[str, Any]) -> dict[str, Any]:
             }
             for r in stress.get("rows") or []
             if isinstance(r, dict) and {(r.get("low") or {}).get("outcome"), (r.get("high") or {}).get("outcome")}
-            & {"ties", "reverses"}
+            & {"tie", "reverses"}
         ]
         status = stress.get("status") or "not_available"
         if sensitive:
@@ -265,6 +265,21 @@ def review_checklist(kind: str, response: dict[str, Any]) -> dict[str, Any]:
                 "широки за местните условия; нито един тестван параметър не изравнява или обръща класирането.",
                 "$.comparison.ranking_stress_test",
             ))
+        crit = stress.get("critical_switch") if isinstance(stress.get("critical_switch"), dict) else None
+        if crit is not None:
+            pct = crit.get("change_pct")
+            pct_txt = f" ({pct:+.1f}%)" if isinstance(pct, (int, float)) else ""
+            below = crit.get("side") == "low"
+            items.append(_check(
+                "switching_value",
+                f"The smallest single change that alters the ranking is {crit.get('label_en')} "
+                f"{'below' if below else 'above'} {crit.get('value')} {crit.get('unit_en')}{pct_txt}. Confirm that "
+                "local evidence keeps this input on the base side of that value.",
+                f"Най-малката самостоятелна промяна, която променя класирането, е {crit.get('label_bg')} "
+                f"{'под' if below else 'над'} {crit.get('value')} {crit.get('unit_bg')}{pct_txt}. Потвърдете, че "
+                "местните данни държат тази входна стойност от страната на базата спрямо този праг.",
+                "$.comparison.ranking_stress_test.critical_switch",
+            ))
         criteria = comp.get("decision_criteria") or {}
         caveats = [c for c in criteria.get("caveats") or [] if isinstance(c, str)]
         if caveats:
@@ -276,6 +291,7 @@ def review_checklist(kind: str, response: dict[str, Any]) -> dict[str, Any]:
             ))
         checklist.update(
             decision_sensitive_parameters=sensitive,
+            critical_switching_value=crit,
             caveats=caveats,
             caveats_bg=[c for c in criteria.get("caveats_bg") or [] if isinstance(c, str)],
         )

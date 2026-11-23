@@ -142,6 +142,11 @@ optimization algorithms. Restoration sequence optimization comes later, only
 after its cost objective, resource constraints and unserved demand are
 defensible.
 
+Delivered: a one-at-a-time ranking stress test at the team band edges, plus
+switching values for each assumption over its full valid input range, with the
+smallest one named as the critical switch (see `docs/cost-model.md`,
+`ranking_stress_test`). Still open: joint (multi-assumption) stress tests.
+
 ### E. Reproducibility and analyst review
 
 Produce a review package containing the scenario inputs, source references,

@@ -166,6 +166,37 @@ def test_ranking_stress_test_names_single_assumption_reversals():
     tie = costs.compare_repair_options(journeys_a=0, daily_isolation_eur_per_person=0, emergency_logistics_eur_per_person_day=0, mc_draws=0)
     assert tie["comparison"]["ranking_stress_test"]["status"] == "not_applicable"
     assert tie["comparison"]["ranking_stress_test"]["rows"] == []
+    assert tie["comparison"]["ranking_stress_test"]["critical_switch"] is None
+
+
+def test_switching_values_locate_where_the_ranking_changes():
+    base = costs.compare_repair_options(mc_draws=0)["comparison"]
+    st = base["ranking_stress_test"]
+    rows = {r["parameter"]: r for r in st["rows"]}
+    iso = rows["daily_isolation_eur_per_person"]["switching"]["low"]
+    assert iso["status"] == "found" and iso["winner_code"] == "first_a" and not iso["within_band"]
+    assert iso["value"] == base["switching_vs_winner"]["isolation_eur_per_person_day"]  # matches the analytic break-even
+    below = costs.compare_repair_options(daily_isolation_eur_per_person=iso["value"] * 0.99, mc_draws=0, _stress=False)
+    above = costs.compare_repair_options(daily_isolation_eur_per_person=iso["value"] * 1.01, mc_draws=0, _stress=False)
+    assert (below["comparison"]["lower_cost_code"], above["comparison"]["lower_cost_code"]) == ("first_a", "bypass_b_then_a")
+    assert rows["seasonal_multiplier"]["switching"]["low"]["status"] == "at_limit"
+    assert rows["emergency_logistics_eur_per_person_day"]["switching"]["high"]["status"] == "none_to_limit"
+    crit = st["critical_switch"]
+    assert crit == st["switching_values"][0]
+    assert all(abs(s["change_pct"]) >= abs(crit["change_pct"]) for s in st["switching_values"])
+    assert "Smallest single change that alters the ranking" in st["statement_en"]
+    assert "Най-малката самостоятелна промяна" in st["statement_bg"]
+
+    priced = costs.compare_repair_options(bypass_setup_eur=45000, mc_draws=0)["comparison"]
+    setup = {r["parameter"]: r for r in priced["ranking_stress_test"]["rows"]}["bypass_setup_eur"]["switching"]["high"]
+    assert setup["value"] == 45000 + priced["difference_vs_runner_up_eur"]  # setup cost is additive, so the switch is exact
+
+    near = costs.compare_repair_options(daily_isolation_eur_per_person=10.0, mc_draws=0)["comparison"]["ranking_stress_test"]
+    for r in near["rows"]:
+        for side in ("low", "high"):
+            if r[side]["outcome"] == "reverses":
+                assert r["switching"][side]["status"] == "found" and r["switching"][side]["within_band"], r["parameter"]
+    assert near["critical_switch"]["parameter"] == "journeys_a" and near["critical_switch"]["side"] == "high"
 
 
 def test_hospital_isolation_warning_preserves_unknown_inputs():
