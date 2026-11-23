@@ -20,6 +20,7 @@ from typing import Any, Callable
 import httpx
 
 from .. import assumptions, network
+from ..i18n_bg import gaps_bg
 from . import tools, validator
 
 _MAX_CACHE_ENTRIES = 64
@@ -115,83 +116,159 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
         priority_actions.append({
             "action": f"Establish emergency medical evacuation or temporary access for {c3['people_isolated']} isolated residents.",
             "reason": f"{len(c3['disconnected_settlements'])} settlements have no road route to open life-critical care.",
+            "action_bg": f"Осигурете спешна медицинска евакуация или временен достъп за {c3['people_isolated']} изолирани жители.",
+            "reason_bg": f"Населени места без пътен маршрут до работещ жизненоважен обект: {len(c3['disconnected_settlements'])}.",
             "evidence_ids": ev_pool[:3],
         })
     if c2["life_critical_people"]:
         priority_actions.append({
             "action": "Propose operator verification and temporary crossing restoration priority.",
             "reason": f"{c2['life_critical_people']} residents lose 30-minute life-critical access.",
+            "action_bg": "Предложете проверка от оператора и приоритет за временно възстановяване на участъка.",
+            "reason_bg": f"{c2['life_critical_people']} жители губят 30-минутния достъп до жизненоважни услуги.",
             "evidence_ids": ev_pool[:3],
         })
     if c4["facilities_closed"]:
         priority_actions.append({
             "action": f"Reroute demand away from {c4['facilities_closed']} closed service facilities.",
             "reason": f"{c4['service_hours']} service-hours affected within hazard footprint.",
+            "action_bg": f"Пренасочете търсенето от затворените обекти за услуги: {c4['facilities_closed']}.",
+            "reason_bg": f"Засегнати часове услуги в полигона на опасността: {c4['service_hours']}.",
             "evidence_ids": ev_pool[:3],
         })
     if not priority_actions:
         priority_actions.append({
             "action": "Maintain monitoring and collect missing field/traffic inputs.",
             "reason": "Missing data stays unknown; operator confirmation required for closures.",
+            "action_bg": "Продължете наблюдението и съберете липсващите полеви данни и данни за трафика.",
+            "reason_bg": "Липсващите данни остават неизвестни; затварянията изискват потвърждение от оператор.",
             "evidence_ids": ev_pool[:3],
         })
 
-    parts: list[str] = [f"Scenario {scen['event_id']}:"]
+    parts: list[str] = []
+    parts_bg: list[str] = []
+
+    def say(en: str, bg: str) -> None:
+        parts.append(en)
+        parts_bg.append(bg)
+
+    say(f"Scenario {scen['event_id']}:", f"Сценарий {scen['event_id']}:")
     if c1.get("status") == "severed_no_detour":
         c1_val = c1["p50"] if c1["p50"] is not None else c1["person_hours"]
         bpd = c1.get("blocked_journeys_per_day")
         bpd_str = f" ({bpd} blocked journeys per day)" if bpd is not None else ""
-        parts.append(
+        bpd_bg = f" ({bpd} блокирани пътувания на ден)" if bpd is not None else ""
+        say(
             f"C1 detour delay: {c1_val} person-hours because the route is severed and no detours were taken"
-            f"{bpd_str}; trips are unserved, not free of loss."
+            f"{bpd_str}; trips are unserved, not free of loss.",
+            f"C1 забавяне от обходи: {c1_val} човеко-часа, защото маршрутът е прекъснат и не са осъществени обходи"
+            f"{bpd_bg}; пътуванията са необслужени, а не без загуба.",
         )
     elif c1["p50"] is not None:
-        parts.append(
-            f"C1 detour delay: P50 {c1['p50']} person-hours (P10 {c1['p10']} to P90 {c1['p90']}; assumption sensitivity)."
+        say(
+            f"C1 detour delay: P50 {c1['p50']} person-hours (P10 {c1['p10']} to P90 {c1['p90']}; assumption sensitivity).",
+            f"C1 забавяне от обходи: P50 {c1['p50']} човеко-часа (P10 {c1['p10']} до P90 {c1['p90']}; "
+            "чувствителност към допусканията).",
         )
     elif c1["person_hours"] is not None:
-        parts.append(f"C1 detour delay: {c1['person_hours']} person-hours (base estimate; sensitivity range unavailable).")
+        say(
+            f"C1 detour delay: {c1['person_hours']} person-hours (base estimate; sensitivity range unavailable).",
+            f"C1 забавяне от обходи: {c1['person_hours']} човеко-часа (базова оценка; няма диапазон на чувствителност).",
+        )
     else:
-        parts.append("C1 detour delay is unknown; inspect traffic, duration and model coverage.")
+        say(
+            "C1 detour delay is unknown; inspect traffic, duration and model coverage.",
+            "C1 забавянето от обходи е неизвестно; проверете трафика, продължителността и обхвата на модела.",
+        )
     if c1.get("status") == "partial_traffic":
-        parts.append("C1 is a partial estimate: some affected flows are excluded because traffic or OD coverage is incomplete.")
+        say(
+            "C1 is a partial estimate: some affected flows are excluded because traffic or OD coverage is incomplete.",
+            "C1 е частична оценка: някои засегнати потоци са изключени поради непълни данни за трафика или OD обхвата.",
+        )
 
     if c3["people_isolated"] is not None:
         if c3["p50"] is not None:
-            parts.append(
-                f"C3 wall-clock isolation: {c3['people_isolated']} people (P50 {c3['p50']} people x hours, P10 {c3['p10']} to P90 {c3['p90']}; assumption sensitivity)."
+            say(
+                f"C3 wall-clock isolation: {c3['people_isolated']} people (P50 {c3['p50']} people x hours, P10 {c3['p10']} to P90 {c3['p90']}; assumption sensitivity).",
+                f"C3 изолация в реално време: {c3['people_isolated']} души (P50 {c3['p50']} души × часове, "
+                f"P10 {c3['p10']} до P90 {c3['p90']}; чувствителност към допусканията).",
             )
         elif c3["person_hours"] is not None:
-            parts.append(
+            say(
                 f"C3 isolation: {c3['people_isolated']} people cut off; "
-                f"base exposure {c3['person_hours']} people x hours (sensitivity range unavailable)."
+                f"base exposure {c3['person_hours']} people x hours (sensitivity range unavailable).",
+                f"C3 изолация: {c3['people_isolated']} души са откъснати; "
+                f"базова експозиция {c3['person_hours']} души × часове (няма диапазон на чувствителност).",
             )
         else:
-            parts.append(f"C3 isolation: {c3['people_isolated']} people cut off (duration unknown).")
+            say(
+                f"C3 isolation: {c3['people_isolated']} people cut off (duration unknown).",
+                f"C3 изолация: {c3['people_isolated']} души са откъснати (продължителността е неизвестна).",
+            )
     else:
-        parts.append("C3 isolation is unknown because no life-critical facilities are mapped.")
+        say(
+            "C3 isolation is unknown because no life-critical facilities are mapped.",
+            "C3 изолацията е неизвестна, защото няма картографирани жизненоважни обекти.",
+        )
     if c3.get("unknown_population_settlements"):
-        parts.append("C3 excludes isolated settlements with unknown population; the estimate is partial.")
+        say(
+            "C3 excludes isolated settlements with unknown population; the estimate is partial.",
+            "C3 не включва изолирани населени места с неизвестно население; оценката е частична.",
+        )
 
     if c2["life_critical_people"] is not None:
-        parts.append(f"C2 life-critical access loss: {c2['life_critical_people']} people.")
+        say(
+            f"C2 life-critical access loss: {c2['life_critical_people']} people.",
+            f"C2 загуба на жизненоважен достъп: {c2['life_critical_people']} души.",
+        )
         if c2.get("life_critical_partial"):
-            parts.append("C2 excludes affected settlements with unknown population; the estimate is partial.")
+            say(
+                "C2 excludes affected settlements with unknown population; the estimate is partial.",
+                "C2 не включва засегнати населени места с неизвестно население; оценката е частична.",
+            )
         if c2.get("sensitivity_partial"):
-            parts.append("C2 sensitivity excludes settlements with unknown population that may cross the access threshold.")
+            say(
+                "C2 sensitivity excludes settlements with unknown population that may cross the access threshold.",
+                "Чувствителността на C2 не включва населени места с неизвестно население, които може да преминат прага на достъп.",
+            )
     if c4["facilities_closed"]:
-        parts.append(f"C4 service outage: {c4['facilities_closed']} facilities affected.")
+        say(
+            f"C4 service outage: {c4['facilities_closed']} facilities affected.",
+            f"C4 прекъсване на услуги: засегнати обекти – {c4['facilities_closed']}.",
+        )
     if c5["places_affected"]:
-        parts.append(
+        say(
             f"C5 footprint exposure: {c5['population_displaced']} residents at settlement points in or near "
-            "the footprint; this is not verified displacement or evacuation."
+            "the footprint; this is not verified displacement or evacuation.",
+            f"C5 експозиция в полигона: {c5['population_displaced']} жители в населени места в или близо до "
+            "полигона; това не е потвърдено разселване или евакуация.",
         )
         if c5.get("unknown_population_places"):
-            parts.append("C5 excludes settlements with unknown population; the estimate is partial.")
+            say(
+                "C5 excludes settlements with unknown population; the estimate is partial.",
+                "C5 не включва населени места с неизвестно население; оценката е частична.",
+            )
 
     gaps = list(scen.get("data_gaps") or [])
     if gaps:
-        parts.append("Data gaps: missing inputs are treated as unknown.")
+        say(
+            "Data gaps: missing inputs are treated as unknown.",
+            "Липсващи данни: липсващите входни данни се третират като неизвестни.",
+        )
+
+    narrative = " ".join(parts)
+    narrative_bg: str | None = " ".join(parts_bg)
+    bg_texts = [narrative_bg] + [f"{a['action_bg']} {a['reason_bg']}" for a in priority_actions]
+    en_texts = [narrative] + [f"{a['action']} {a['reason']}" for a in priority_actions]
+    if any(
+        sorted(validator.extract_narrative_numbers(bg)) != sorted(validator.extract_narrative_numbers(en))
+        for bg, en in zip(bg_texts, en_texts)
+    ):
+        # The Bulgarian text is only a rendering of the validated English: never let it carry other numbers.
+        narrative_bg = None
+        for a in priority_actions:
+            a.pop("action_bg", None)
+            a.pop("reason_bg", None)
 
     conf = "low" if len(gaps) >= 2 else ("medium" if gaps else "high")
     return {
@@ -203,8 +280,10 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
             for r in scen["assumptions"]["report"][:8]
         ],
         "data_gaps": gaps,
+        "data_gaps_bg": scen.get("data_gaps_bg") or gaps_bg(gaps),
         "confidence": conf,
-        "narrative": " ".join(parts),
+        "narrative": narrative,
+        "narrative_bg": narrative_bg,
         "mode": "deterministic_explainer",
         "attribution": scen.get("attribution") or [assumptions.CEMS_ATTRIBUTION, assumptions.OSM_ATTRIBUTION],
     }

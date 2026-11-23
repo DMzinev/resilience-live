@@ -17,6 +17,7 @@ from typing import Any
 
 from . import assumptions, config, network, od_demand
 from .geo import percentile
+from .i18n_bg import gaps_bg
 from .hazard_adapters.base import DurationEstimate, EdgeRef, HazardFootprint
 
 
@@ -908,6 +909,7 @@ def evaluate(
             }),
         },
         "data_gaps": list(dict.fromkeys(data_gaps)),
+        "data_gaps_bg": gaps_bg(list(dict.fromkeys(data_gaps))),
         "attribution": [assumptions.CEMS_ATTRIBUTION, assumptions.OSM_ATTRIBUTION],
     }
 

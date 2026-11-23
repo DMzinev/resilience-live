@@ -48,7 +48,7 @@ INJECTION_LEAK_RE = re.compile(
     re.I,
 )
 
-_TOKEN_NUM_RE = re.compile(r"(?<![A-Za-z0-9_.\-/])(\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9_.\-/])")
+_TOKEN_NUM_RE = re.compile(r"(?<![A-Za-z0-9_.\-/])(\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9_\-/]|\.\d)")
 _SCALED_NUM_RE = re.compile(
     r"(?<![A-Za-z0-9_.\-/])(\d[\d,]*(?:\.\d+)?)\s*(thousand|million|billion|k|m)\b",
     re.I,

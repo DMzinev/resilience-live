@@ -79,6 +79,49 @@ def test_deterministic_brief_discloses_partial_population_and_unverified_displac
     assert validator.validate_response(brief, outputs)
 
 
+def test_bulgarian_brief_and_gaps_mirror_validated_english():
+    from app import i18n_bg
+
+    cyrillic = lambda s: any("\u0400" <= ch <= "\u04FF" for ch in s)
+    base = network.load()
+    places = [{**p, "population": None} if p["name"] == "Sinemorets" else dict(p) for p in base.data["places"]]
+    partial_pop = network.Network({**base.data, "places": places})
+    displaced_fp = flood.from_closures(partial_pop, ["X045"], duration_hours=24)
+    displaced_fp.displaced_places = [next(p for p in places if p["name"] == "Sinemorets")]
+    scenarios = [
+        costs.evaluate(base, flood.from_closures(base, ["X027"], duration_hours=24), journeys=None, draws=0),
+        costs.evaluate(base, flood.from_closures(base, ["X027", "X045"], duration_hours=24),
+                       crossing_traffic={"X027": 2500}, draws=10),
+        costs.evaluate(base, flood.from_closures(base, ["X024"], duration_hours=24),
+                       crossing_traffic={"X024": 2500}, draws=10),
+        costs.evaluate(base, flood.from_closures(base, ["X027"], duration_hours=None), journeys=1000, draws=0),
+        costs.evaluate(partial_pop, displaced_fp, journeys=1000, draws=10),
+    ]
+    seen_gaps: set[str] = set()
+    for scenario in scenarios:
+        gaps = scenario["data_gaps"]
+        seen_gaps.update(gaps)
+        assert len(scenario["data_gaps_bg"]) == len(gaps)
+        untranslated = [g for g in gaps if i18n_bg.gap_bg(g) is None]
+        assert not untranslated
+        assert all(cyrillic(g) for g in scenario["data_gaps_bg"])
+
+        outputs = {"scenario": scenario, "data_gaps": gaps}
+        brief = analyst._deterministic_brief(outputs)
+        validator.validate_response(brief, outputs)
+        assert cyrillic(brief["narrative_bg"]) and brief["narrative_bg"].startswith("Сценарий")
+        assert sorted(validator.extract_narrative_numbers(brief["narrative_bg"])) == sorted(
+            validator.extract_narrative_numbers(brief["narrative"])
+        )
+        for action in brief["priority_actions"]:
+            assert cyrillic(action["action_bg"]) and cyrillic(action["reason_bg"])
+    assert len(seen_gaps) >= 8
+    names = [g for g in seen_gaps if "Sinemorets" in g or "X024" in g]
+    assert names and all(
+        ("Sinemorets" in i18n_bg.gap_bg(g)) or ("X024" in i18n_bg.gap_bg(g)) for g in names
+    )
+
+
 def test_scenario_tool_preserves_unknown_settlement_population_and_duration():
     base = network.load()
     places = [{**p, "population": None} if p["name"] == "Sinemorets" else dict(p) for p in base.data["places"]]
@@ -219,6 +262,8 @@ def test_core_adversarial_validator_cases():
     # 6-10. Raw digit, unknown evidence_id, empty evidence_ids, ungrounded crossing code, inverted P10 > P50
     with pytest.raises(validator.ValidationError, match="Numeric guardrail failed"):
         validator.validate_response(dict(good, narrative=good["narrative"] + " Extra 987654 hours."), tool_outputs)
+    with pytest.raises(validator.ValidationError, match="Numeric guardrail failed"):
+        validator.validate_response(dict(good, narrative=good["narrative"] + " Residents isolated: 987654."), tool_outputs)
     with pytest.raises(validator.ValidationError, match="unknown evidence_ids"):
         validator.validate_response(dict(good, priority_actions=[{"action": "Act", "reason": "Why", "evidence_ids": ["FAKE-999"]}]), tool_outputs)
     with pytest.raises(validator.ValidationError, match="missing required non-empty evidence_ids"):

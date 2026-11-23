@@ -1897,7 +1897,7 @@ function whyCardHtml(metricKey, cost, econ) {
   if (!metricKey) return "";
   const gapsList = [...new Set([
     ...(econ ? trList(econ.dataGapsBg, econ.dataGaps) : []),
-    ...((cost && cost.data_gaps) || []),
+    ...(cost ? trList(cost.data_gaps_bg, cost.data_gaps) : []),
   ])];
   const gapsTxt = gapsList.length ? gapsList.join(" · ") : tr("Няма отбелязани за това изчисление", "None reported for this run");
   const buildCard = (title, formula, quantities, rates, range) => `
@@ -2124,7 +2124,7 @@ function costCardsHtml(cost, brief, compact = true) {
         `Method range: ${fmt(methodRange.low)}–${fmt(methodRange.high)} p-h (assumed OD and maximum-detour proxy). Not a confidence interval.`
       ))}</div>`
     : "";
-  const gaps = Array.isArray(cost.data_gaps) ? cost.data_gaps : [];
+  const gaps = trList(cost.data_gaps_bg, Array.isArray(cost.data_gaps) ? cost.data_gaps : []);
   const gapsDrawerHtml = gaps.length
     ? `<details class="drawer"><summary>${tr("Липсващи данни и ограничения", "Data gaps & limitations")} (${gaps.length}) <span>▾</span></summary><ul class="gap-list">${gaps.map((g) => `<li class="muted">${esc(g)}</li>`).join("")}</ul></details>`
     : "";
@@ -2159,9 +2159,9 @@ function costCardsHtml(cost, brief, compact = true) {
     ${ov.interim_route_note ? `<div class="card txt-warn">${esc(tr("Няма моделиран маршрут до отворен жизненоважен обект в избраната мрежа. Алтернативата 4x4 не е оценена за полигонни заливания или затворени обекти.", ov.interim_route_note))}</div>` : ""}
     ${brief ? `<div class="card">
       <b>${tr("Обяснима обосновка", "Deterministic Briefing")}</b>
-      <span class="pill st-${brief.confidence === "high" ? "reopened" : brief.confidence === "medium" ? "suspected" : "reported"}">${esc(brief.confidence)}</span>
-      <p class="my-8">${esc(brief.narrative)}</p>
-      ${(brief.priority_actions || []).map((a) => `<div class="act high"><b>${esc(a.action)}</b><br><span class="muted">${esc(a.reason)} (${esc((a.evidence_ids || []).join(", "))})</span></div>`).join("")}
+      <span class="pill st-${brief.confidence === "high" ? "reopened" : brief.confidence === "medium" ? "suspected" : "reported"}">${esc(tr({ high: "висока увереност", medium: "средна увереност", low: "ниска увереност" }[brief.confidence] || brief.confidence, brief.confidence))}</span>
+      <p class="my-8">${esc(tr(brief.narrative_bg || brief.narrative, brief.narrative))}</p>
+      ${(brief.priority_actions || []).map((a) => `<div class="act high"><b>${esc(tr(a.action_bg || a.action, a.action))}</b><br><span class="muted">${esc(tr(a.reason_bg || a.reason, a.reason))} (${esc((a.evidence_ids || []).join(", "))})</span></div>`).join("")}
     </div>` : ""}
     <div class="table-wrap">
       <table><tr><th>${tr("Ниво", "Tier")}</th><th>${tr("Праг", "Threshold")}</th><th>${tr("Над прага", "Lose access")}</th><th>${tr("Изолирани", "Isolated")}</th></tr>

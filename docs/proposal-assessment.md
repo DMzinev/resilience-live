@@ -95,6 +95,22 @@ comparison checks execute the application's actual list-localization helper.
 The scenario model-details drawer still contains English briefing and data-gap
 text; this batch does not claim complete Bulgarian localization.
 
+### Later follow-up: Bulgarian briefing and numeric guardrail (24 Nov 2026)
+
+The deterministic briefing now carries a Bulgarian narrative and Bulgarian
+priority actions next to the validated English text, and every scenario data
+gap from the cost model and the fire/flood adapters has a Bulgarian template
+(`app/i18n_bg.py`). The Bulgarian text is dropped (falling back to English) if
+its numbers differ from the English narrative's numbers. The LLM paths remain
+English-only. Settlement names stay in Latin script because the bundled OSM
+extracts contain no Bulgarian names and reverse transliteration is ambiguous.
+
+While testing this, the numeric guardrail was found to skip any number placed
+directly before a sentence-ending period ("isolated: 987654."), so an
+ungrounded figure in that position would have passed validation. The number
+pattern now extracts it, with a regression test. Hyphenated ranges are still
+not extracted; that remains a known limitation.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

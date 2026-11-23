@@ -117,6 +117,13 @@ async function main() {
     context.SCEN_STATE.error = null;
     const cards = context.costCardsHtml(cost, cost.brief, false);
     assert(cards.includes("552") && cards.includes("C3"), `${language}: missing S2 cards`);
+    assert(cost.brief.narrative_bg && cost.data_gaps_bg.length === cost.data_gaps.length, "missing Bulgarian briefing fields");
+    assert(cards.includes(context.esc(language === "en" ? cost.brief.narrative : cost.brief.narrative_bg)), `${language}: missing localized briefing narrative`);
+    for (const a of cost.brief.priority_actions) assert(cards.includes(context.esc(language === "en" ? a.action : a.action_bg)), `${language}: missing localized priority action`);
+    for (const g of (language === "en" ? cost.data_gaps : cost.data_gaps_bg)) assert(cards.includes(context.esc(g)), `${language}: missing localized data gap`);
+    if (language === "bg") {
+      assert(!cards.includes(context.esc(cost.brief.narrative)) && !cards.includes(">low<") && !cards.includes(">medium<"), "bg: English briefing leaked");
+    }
     const unavailableRoute = structuredClone(cost);
     unavailableRoute.map_overlay.interim_route = null;
     unavailableRoute.map_overlay.interim_route_note = "4x4 alternative not evaluated <script>";
