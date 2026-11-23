@@ -48,7 +48,17 @@ INJECTION_LEAK_RE = re.compile(
     re.I,
 )
 
-_TOKEN_NUM_RE = re.compile(r"(?<![A-Za-z0-9_.\-/])(\d[\d,]*(?:\.\d+)?)(?![A-Za-z0-9_\-/]|\.\d)")
+_NUM_PAT = r"\d[\d,]*(?:\.\d+)?"
+# (?<!\d,) / ,\d stop backtracking into thousands groups ("1,200" must not yield "1" or "200").
+_NUM_LB = r"(?<![A-Za-z0-9_.\-/])(?<!\d,)"
+_TOKEN_NUM_RE = re.compile(rf"{_NUM_LB}({_NUM_PAT})(?![A-Za-z0-9_\-/]|\.\d|,\d)")
+_DASHES = "\\-\u2010\u2011\u2013\u2014"
+# Ranges ("5-7 days", "1,200–1,500") and compound adjectives ("30-minute") are extracted first;
+# the plain token pattern rejects a trailing hyphen, so these numbers would otherwise escape the check.
+_RANGE_NUM_RE = re.compile(
+    rf"{_NUM_LB}({_NUM_PAT})\s*[{_DASHES}]\s*({_NUM_PAT})(?![A-Za-z0-9_/]|\.\d|,\d|[{_DASHES}]\d)"
+)
+_COMPOUND_NUM_RE = re.compile(rf"{_NUM_LB}({_NUM_PAT})[\-\u2010\u2011](?=[A-Za-z\u0400-\u04FF])")
 _SCALED_NUM_RE = re.compile(
     r"(?<![A-Za-z0-9_.\-/])(\d[\d,]*(?:\.\d+)?)\s*(thousand|million|billion|k|m)\b",
     re.I,
@@ -106,6 +116,19 @@ _STANDARD_CAPITALIZED_WORDS = {
 }
 
 
+def _numeric_tokens(text: str) -> list[str]:
+    out: list[str] = []
+
+    def _take(m: re.Match[str]) -> str:
+        out.extend(g for g in m.groups() if g)
+        return " " * (m.end() - m.start())
+
+    text = _RANGE_NUM_RE.sub(_take, text)
+    text = _COMPOUND_NUM_RE.sub(_take, text)
+    out.extend(_TOKEN_NUM_RE.findall(text))
+    return out
+
+
 class ValidationError(ValueError):
     """Raised when an analyst response violates one or more guardrails."""
     def __init__(self, errors: list[str]):
@@ -124,7 +147,7 @@ def _collect_numbers(obj: Any, acc: set[str]) -> None:
         acc.add(f"{fval:.2f}".rstrip("0").rstrip("."))
         return
     if isinstance(obj, str):
-        for m in _TOKEN_NUM_RE.findall(obj):
+        for m in _numeric_tokens(obj):
             norm = m.replace(",", "")
             try:
                 fval = float(norm)
@@ -215,7 +238,7 @@ def extract_narrative_numbers(narrative: str) -> list[str]:
         scaled = float(raw_val.replace(",", "")) * mult
         out.append(f"{scaled:g}")
 
-    for raw in _TOKEN_NUM_RE.findall(cleaned):
+    for raw in _numeric_tokens(cleaned):
         norm = raw.replace(",", "")
         try:
             fval = float(norm)

@@ -108,8 +108,11 @@ extracts contain no Bulgarian names and reverse transliteration is ambiguous.
 While testing this, the numeric guardrail was found to skip any number placed
 directly before a sentence-ending period ("isolated: 987654."), so an
 ungrounded figure in that position would have passed validation. The number
-pattern now extracts it, with a regression test. Hyphenated ranges are still
-not extracted; that remains a known limitation.
+pattern now extracts it, with a regression test. A later pass closed the
+remaining gap: numeric ranges ("5-7 days", "1,200–1,500") and compound
+adjectives ("30-minute", "30-минутен") are now checked, and thousands groups no
+longer split into spurious tokens. The same tokenizer builds the allowed set
+from tool outputs, so quoted ranges stay grounded.
 
 A follow-up scan of the Bulgarian rendering found further English labels:
 service tiers, result labels, parameter units and owners, traffic-source codes,

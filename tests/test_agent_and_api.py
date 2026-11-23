@@ -265,6 +265,11 @@ def test_core_adversarial_validator_cases():
         validator.validate_response(dict(good, narrative=good["narrative"] + " Extra 987654 hours."), tool_outputs)
     with pytest.raises(validator.ValidationError, match="Numeric guardrail failed"):
         validator.validate_response(dict(good, narrative=good["narrative"] + " Residents isolated: 987654."), tool_outputs)
+    for padded in (" Between 1-987654 people.", " Expect a 987654-minute delay.", " Range 1,200\u2013987,654 trips."):
+        with pytest.raises(validator.ValidationError, match="Numeric guardrail failed"):
+            validator.validate_response(dict(good, narrative=good["narrative"] + padded), tool_outputs)
+    assert validator.extract_narrative_numbers("1,200-1,500 trips over 5-7 days") == ["1200", "1500", "5", "7"]
+    assert validator.extract_narrative_numbers("C1-C6, P10-P90, X024-X027 on 2026-11-24, 4x4-only") == []
     with pytest.raises(validator.ValidationError, match="unknown evidence_ids"):
         validator.validate_response(dict(good, priority_actions=[{"action": "Act", "reason": "Why", "evidence_ids": ["FAKE-999"]}]), tool_outputs)
     with pytest.raises(validator.ValidationError, match="missing required non-empty evidence_ids"):
