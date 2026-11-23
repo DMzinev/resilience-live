@@ -35,6 +35,10 @@ was provided. Legacy `hospital_constraint_breached` is an any-isolation warning,
 true/false when population and duration are known, null otherwise.
 The S1 CSV includes these criteria, actual settlement schedules, full cost components, run manifest,
 parameters and limitations; unknown values are exported as `Unknown`, not zero.
+Each option's `timeline` is the daily cumulative comprehensive cost under its one-crew schedule, and
+`permanent_repairs_complete_day` is when both permanent repairs finish (null for no action, which stops
+at the model horizon). The bypass option's bypass carries Road B traffic from `hospital_cut_days` until
+that day, so its timeline is longer than A+B. CSV Table 6 exports these schedules and daily values.
 
 `POST /v1/costs/scenario` reports population coverage alongside its existing
 C2/C3/C5 values. C2's `life_critical_partial` marks missing populations in the

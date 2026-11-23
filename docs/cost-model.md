@@ -160,6 +160,13 @@ including the isolation period **before** a temporary bypass opens. Its settleme
 the assumed rate while cut off, not a claim that isolation continues after reopening. Both the CSV
 ledger and on-screen/printable sum include stock-depletion and bypass-setup costs when present.
 
+**Cumulative cost of delay (`timeline`).** Daily cumulative `comprehensive_indirect_eur` under one crew
+working sequentially. Bypass setup is charged on day 0; the bypass carries Road B traffic only after it
+opens and until permanent Road B repair finishes (`permanent_repairs_complete_day` = setup + A + B; default
+day 10). Options 1 and 2 finish at A + B (day 9). No action has no completion day and stops at the
+model horizon, so it understates the cost of leaving roads closed longer. Permanent repair costs are
+assumed equal across options and excluded. CSV Table 6 exports the schedule and daily values.
+
 ## Монте Карло
 
 - Начално число **42**, **250** тегления — резултатите са възпроизводими.

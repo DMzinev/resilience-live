@@ -1527,6 +1527,7 @@ def compare_repair_options(
         byp_days: float | None,
         setup_eur: float,
         comp_eur: int | None,
+        byp_start: float | None = 0.0,
     ) -> list[dict[str, int]]:
         if (
             comp_eur is None
@@ -1534,6 +1535,7 @@ def compare_repair_options(
             or a_days is None
             or cut_days is None
             or byp_days is None
+            or byp_start is None
             or c1_a_ph_day is None
             or c1_b_bypass_ph_day is None
             or veh_km_a_day is None
@@ -1554,13 +1556,19 @@ def compare_repair_options(
         rate_cut = scaled_pop_b * (daily_isolation_eur_per_person + emergency_logistics_eur_per_person_day)
         thresh = stock_depletion_threshold_days
         has_depletion = thresh is not None and stock_depletion_multiplier > 1.0
-        total_days = max(1, math.ceil(horizon_days))
+        # The bypass carries B traffic only after commissioning, so the schedule can outlast A+B.
+        byp_end = byp_start + byp_days if byp_days > 0 else 0.0
+        total_days = max(1, math.ceil(max(horizon_days, a_days, cut_days, byp_end)))
+
+        def _overlap(start: float, end: float, d: int) -> float:
+            return max(0.0, min(float(d), end) - max(float(d - 1), start))
+
         cum = float(_round_half_up(setup_eur))
         out = [{"day": 0, "cumulative_eur": min(comp_eur, int(cum))}]
         for d in range(1, total_days + 1):
-            frac_a = min(1.0, max(0.0, a_days - (d - 1)))
-            frac_cut = min(1.0, max(0.0, cut_days - (d - 1)))
-            frac_byp = min(1.0, max(0.0, byp_days - (d - 1)))
+            frac_a = _overlap(0.0, a_days, d)
+            frac_cut = _overlap(0.0, cut_days, d)
+            frac_byp = _overlap(byp_start, byp_end, d)
             day_loss = frac_a * rate_a + frac_cut * rate_cut + frac_byp * rate_byp
             if has_depletion and thresh is not None:
                 excess_frac = max(0.0, min(float(d), cut_days) - max(float(d - 1), thresh))
@@ -1844,12 +1852,18 @@ def compare_repair_options(
     ]
 
     schedules = [
-        (horizon_days, horizon_days, 0.0 if horizon_days is not None else None, 0.0, o0),
-        (repair_days_a, horizon_days, 0.0 if repair_days_a is not None else None, 0.0, o1),
-        (horizon_days, repair_days_b, 0.0 if horizon_days is not None else None, 0.0, o2),
-        (opt3_a_days, bypass_days_b, opt3_bypass_days, bypass_setup_eur, o3),
+        (horizon_days, horizon_days, 0.0 if horizon_days is not None else None, 0.0, o0, 0.0),
+        (repair_days_a, horizon_days, 0.0 if repair_days_a is not None else None, 0.0, o1, 0.0),
+        (horizon_days, repair_days_b, 0.0 if horizon_days is not None else None, 0.0, o2, 0.0),
+        (opt3_a_days, bypass_days_b, opt3_bypass_days, bypass_setup_eur, o3, bypass_days_b),
     ]
-    for opt, (a_d, c_d, b_d, s_e, calc) in zip(options, schedules):
+    restored_days = (
+        None,
+        horizon_days,
+        horizon_days,
+        (bypass_days_b + horizon_days) if (bypass_days_b is not None and horizon_days is not None) else None,
+    )
+    for opt, (a_d, c_d, b_d, s_e, calc, b_start), restored in zip(options, schedules, restored_days):
         comp = calc["sb"]["comprehensive_indirect_eur"]
         t_parts = (calc["c1_eur"], calc["sb"]["astar_fuel_voc_eur"], calc["sb"]["astar_co2_eur"], calc["sb"]["bypass_setup_eur"])
         opt["transport_only_eur"] = sum(t_parts) if all(v is not None for v in t_parts) else None
@@ -1858,7 +1872,8 @@ def compare_repair_options(
             scaled_pop_b > 0 and opt["hospital_cut_days"] > 0
             if scaled_pop_b is not None and opt["hospital_cut_days"] is not None else None
         )
-        opt["timeline"] = _daily_cumulative_timeline(a_d, c_d, b_d, s_e, comp)
+        opt["permanent_repairs_complete_day"] = restored
+        opt["timeline"] = _daily_cumulative_timeline(a_d, c_d, b_d, s_e, comp, b_start)
 
     objective = "lowest_comprehensive_indirect_eur"
     tie_tolerance_eur = 1.0

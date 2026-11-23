@@ -165,9 +165,11 @@ def test_compare_timeline_uncertainty_transport_and_stock_depletion():
         sb = opt["science_indirect_breakdown"]
         comp = sb["comprehensive_indirect_eur"]
         tl = opt["timeline"]
-        assert len(tl) == 10  # Day 0..9
+        # One crew: options 0-2 end at A+B (9 d); the bypass option ends at setup+A+B (10 d).
+        end_day = 10 if opt["code"] == "bypass_b_then_a" else 9
+        assert len(tl) == end_day + 1
         assert tl[0]["day"] == 0
-        assert tl[-1]["day"] == 9
+        assert tl[-1]["day"] == end_day
         assert tl[-1]["cumulative_eur"] == comp
         assert all(tl[i]["cumulative_eur"] <= tl[i + 1]["cumulative_eur"] for i in range(len(tl) - 1))
 
@@ -191,6 +193,30 @@ def test_compare_timeline_uncertainty_transport_and_stock_depletion():
     assert missing["options"][1]["timeline"] == []
     assert missing["options"][1]["science_indirect_breakdown"]["uncertainty_range_eur"] is None
     assert missing["options"][1]["transport_only_eur"] is None
+
+
+def test_bypass_timeline_starts_at_commissioning_and_runs_to_permanent_repair():
+    def steps(tl):
+        return [tl[i + 1]["cumulative_eur"] - tl[i]["cumulative_eur"] for i in range(len(tl) - 1)]
+
+    base = costs.compare_repair_options()
+    first_a, bypass = base["options"][1], base["options"][3]
+    assert [o["permanent_repairs_complete_day"] for o in base["options"]] == [None, 9.0, 9.0, 10.0]
+    # Day 1 (setup): A detours + B isolation, exactly as option 1's first day; no bypass traffic yet.
+    assert abs(steps(bypass["timeline"])[0] - steps(first_a["timeline"])[0]) <= 1
+    # Days 9-10: only bypass detours remain until permanent B repair completes on day 10.
+    tail = steps(bypass["timeline"])[-5:]
+    assert max(tail) - min(tail) <= 2 and tail[-1] > 0
+    assert bypass["timeline"][-1]["cumulative_eur"] == bypass["science_indirect_breakdown"]["comprehensive_indirect_eur"]
+
+    frac = costs.compare_repair_options(bypass_days_b=2.5, bypass_setup_eur=45000)
+    opt3 = frac["options"][3]
+    tl = opt3["timeline"]
+    assert opt3["permanent_repairs_complete_day"] == 11.5
+    assert tl[-1]["day"] == 12 and tl[0]["cumulative_eur"] == 45000
+    # The forced final point only absorbs rounding: day 12 carries the remaining half bypass day.
+    rate_byp = steps(bypass["timeline"])[-1]
+    assert abs(steps(tl)[-1] - rate_byp / 2) <= 2
 
 
 def test_switching_isolation_rate_accounts_for_stock_depletion():

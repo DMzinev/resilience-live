@@ -211,6 +211,15 @@ async function main() {
       for (const row of editedComparison.comparison.decision_criteria.options) {
         assert(csv.includes(csvLine([row.code, row.non_isolation_eur, row.isolated_days, row.isolated_person_days, row.access_mode, row.pareto_efficient])), `${language}: changed decision row in export`);
       }
+      const bypassOpt = editedComparison.options.find(o => o.code === "bypass_b_then_a");
+      const lastDay = bypassOpt.timeline[bypassOpt.timeline.length - 1].day;
+      assert(bypassOpt.permanent_repairs_complete_day === bypassOpt.hospital_cut_days + bypassOpt.bypass_b_active_days && lastDay === Math.ceil(bypassOpt.permanent_repairs_complete_day), `${language}: bypass schedule ends before permanent repair`);
+      assert(csv.includes(csvLine([
+        bypassOpt.code, bypassOpt.road_a_closed_days, bypassOpt.hospital_cut_days, bypassOpt.bypass_b_active_days,
+        bypassOpt.hospital_cut_days, bypassOpt.permanent_repairs_complete_day, ...bypassOpt.timeline.map(pt => pt.cumulative_eur),
+      ])), `${language}: missing bypass schedule/timeline export`);
+      const noAction = editedComparison.options.find(o => o.option === 0);
+      assert(csv.includes(csvLine(["no_action", noAction.road_a_closed_days, noAction.hospital_cut_days, noAction.bypass_b_active_days, "Not applicable", "Not within model horizon"]).slice(0, -1)), `${language}: no-action schedule implies a repair`);
       const days = option.hospital_cut_days;
       const schedule = selected === 3
         ? `Isolated ${days} days; conditional 4x4 access from Day ${days}`

@@ -1152,6 +1152,26 @@ function downloadComparisonCsv() {
     ["Methodology", actual.methodology_note],
     ...econ.dataGaps.map((gap) => ["Data gap", gap]),
   );
+  const schedOpts = (actual.options || []).filter((o) => Array.isArray(o.timeline) && o.timeline.length);
+  if (schedOpts.length) {
+    const lastDay = Math.max(...schedOpts.flatMap((o) => o.timeline.map((pt) => pt.day)));
+    const dayCols = Array.from({ length: lastDay + 1 }, (_, d) => `Day ${d} (EUR)`);
+    rows.push(
+      [],
+      ["Table 6: One-Crew Restoration Schedule and Cumulative Comprehensive Cost"],
+      ["Blank day cells are beyond that option's modelled schedule; no-action stops at the model horizon, not at a repair."],
+      ["Option Code", "Road A Closed (days)", "Road B Cut Off (days)", "Temporary Bypass Carries B Traffic (days)", "Bypass Opens (day)", "Permanent Repairs Complete (day)", ...dayCols],
+      ...schedOpts.map((o) => {
+        const byDay = Object.fromEntries(o.timeline.map((pt) => [pt.day, pt.cumulative_eur]));
+        return [
+          o.code, value(o.road_a_closed_days), value(o.hospital_cut_days), value(o.bypass_b_active_days),
+          o.code === "bypass_b_then_a" ? value(o.hospital_cut_days) : "Not applicable",
+          o.permanent_repairs_complete_day == null ? "Not within model horizon" : String(o.permanent_repairs_complete_day),
+          ...dayCols.map((_, d) => (d in byDay ? String(byDay[d]) : "")),
+        ];
+      }),
+    );
+  }
   const csv = bom + rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
   downloadTextFile("resilience-watch-options-s1.csv", "text/csv;charset=utf-8;", csv);
 }
@@ -1350,6 +1370,10 @@ function delayCurveSvg(econ) {
       <span><span class="dot dot-reported" aria-hidden="true"></span>2: ${tr("Първо Б", "First B")}</span>
       <span><span class="dot dot-ok" aria-hidden="true"></span>3: ${tr("Обход Б", "Bypass B")}</span>
     </div>
+    <p class="econ-note muted">${tr(
+      "Една бригада: всяка крива свършва при завършване на постоянните ремонти; обходът поема трафика по Б едва след изграждането му. „Без действие“ спира в края на моделния хоризонт.",
+      "One crew: each curve ends when its permanent repairs finish; the bypass carries Road B traffic only after it opens. “No action” stops at the model horizon.",
+    )}</p>
   </div>`;
 }
 

@@ -63,6 +63,13 @@ assumptions, provenance and actual selected repair durations instead of fixed
 9/6/1-day settlement labels. Monetary break-even language does not override
 emergency-access requirements.
 
+The cumulative cost-of-delay curve now follows the same one-crew schedule as the
+totals: bypass detours start only after the bypass opens, and the bypass option
+runs until permanent Road B repair completes (default day 10, not day 9). Totals
+and rankings are unchanged; previously the chart front-loaded one bypass day into
+the isolation period. Each option reports `permanent_repairs_complete_day`, and the
+CSV exports the schedule and daily cumulative values.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |
