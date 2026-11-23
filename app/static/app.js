@@ -1245,6 +1245,13 @@ function downloadComparisonCsv() {
       ]),
       ["Driver", "Spearman Rho", "Favours Base When"],
       ...(js.drivers || []).map((d) => [d.parameter, d.spearman_rho, d.favours_base_when]),
+      ...(js.linked ? [
+        ["Linked run (related assumptions share one band position)", js.linked.status, "Groups", (js.linked.groups || []).map((g) => `${g.group}: ${g.parameters.join("+")}`).join("; ")],
+        ["Linked base lowest share", js.linked.held_share, "Linked lowest P90-regret option", js.linked.robust_code ?? "", "Conclusion changes", js.linked.changes_conclusion ? "yes" : "no"],
+        ...(js.linked.regret_by_option || []).map((r) => [
+          `linked:${r.code}`, r.lowest_share, value(r.mean_regret_eur), value(r.p50_regret_eur), value(r.p90_regret_eur), value(r.max_regret_eur),
+        ]),
+      ] : []),
       ["Joint stress statement", tr(js.statement_bg, js.statement_en)],
       ["Joint stress method", tr(js.method_bg, js.method_en)],
     );
@@ -1532,6 +1539,7 @@ function jointStressHtml(comp) {
         <tbody>${rows}</tbody>
       </table>
       ${drivers ? `<p class="econ-note">${tr("Най-голямо влияние върху разликата (рангова корелация на Спирман):", "Most influential on the margin (Spearman rank correlation):")} ${drivers}</p>` : ""}
+      ${js.linked ? `<p class="econ-note joint-linked" data-changes="${js.linked.changes_conclusion ? "1" : "0"}">${tr("Свързани допускания (заедно):", "Linked assumptions (moving together):")} ${tr(`водещият вариант е най-нисък в ${pct(js.linked.held_share)}`, `leader lowest in ${pct(js.linked.held_share)}`)}, ${tr("най-ниско съжаление P90", "lowest P90 regret")}: ${esc(optLabel(js.linked.robust_code))}${js.linked.changes_conclusion ? ` — <b class="txt-warn">${tr("изводът се променя", "conclusion changes")}</b>` : ""}</p>` : ""}
       <p class="econ-note">${esc(tr(js.statement_bg || "", js.statement_en || ""))}</p>
       <p class="econ-note muted">${esc(tr(js.method_bg || "", js.method_en || ""))}</p>
     </div>`;

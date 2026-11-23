@@ -1302,6 +1302,28 @@ _STRESS_PARAMS: tuple[tuple[str, tuple[float, float], str, str, str, str], ...] 
 )
 
 
+# Assumptions that plausibly move together: one appraisal price level, one tourist season, one set of
+# weather and contractor conditions. Linked draws give every member of a group the same band quantile.
+_STRESS_LINK_GROUPS: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
+    ("valuation", ("value_of_time_eur", "daily_isolation_eur_per_person", "emergency_logistics_eur_per_person_day"),
+     "valuation rates at one price level", "ставки за оценка при едно ценово равнище"),
+    ("season", ("journeys_a", "seasonal_multiplier"),
+     "seasonal traffic and population", "сезонен трафик и население"),
+    ("works", ("repair_days_a", "repair_days_b", "bypass_days_b"),
+     "works durations under the same weather and contractors", "срокове на работите при едно и също време и изпълнители"),
+)
+
+
+def _triangular_at(u: float, low: float, high: float, mode: float) -> float:
+    """Inverse CDF of the triangular distribution, so linked inputs can share one quantile."""
+    if high <= low:
+        return low
+    split = (mode - low) / (high - low)
+    if u < split:
+        return low + math.sqrt(u * (high - low) * (mode - low))
+    return high - math.sqrt((1.0 - u) * (high - low) * (high - mode))
+
+
 def _stress_value_text(v: float) -> str:
     return f"{v:,.0f}" if abs(v - round(v)) < 1e-9 else f"{v:,.2f}"
 
@@ -1642,79 +1664,21 @@ def _spearman(xs: list[float], ys: list[float]) -> float | None:
     return sum((a - mx) * (b - my) for a, b in zip(rx, ry)) / math.sqrt(sxx * syy)
 
 
-def _joint_stress_test(
+def _stress_draw_run(
+    params: list[dict[str, Any]],
     base_args: dict[str, Any],
-    base_code: str | None,
-    base_status: str,
-    bypass_available: bool,
+    base_code: str,
     corridor: dict[str, Any] | None,
-    draws: int,
+    n_draws: int,
+    linked: bool,
 ) -> dict[str, Any]:
-    """Re-run the full comparison with every stressed assumption drawn together inside its team band.
+    """Draw every stressed input, re-run the comparison and tally winners, regret and the base option's margin.
 
-    Unlike win_probabilities, which rescales stored cost components with shared factors (value of time and the
-    isolation rate move together, and both repair durations scale together), each draw here re-runs the engine with
-    independent triangular draws, so trade-offs between those inputs can change the ranking. The draws describe the
-    team bands; they are not calibrated probabilities. Regret is each option's comprehensive EUR minus the lowest
-    option's in the same draw: the extra cost of having chosen that option if those inputs turn out to be true.
+    Both runs consume one uniform per input in the same order (common random numbers); a linked group reuses its
+    first member's uniform, so differences between the runs come from the linking, not from different samples.
     """
-    result: dict[str, Any] = {
-        "method": "joint_band_draws_full_rerun",
-        "method_en": (
-            "All stressed assumptions are drawn together, independently and triangularly inside their team bands "
-            "(mode at the base value, clamped to valid input ranges), and the full comparison is re-run for each draw. "
-            "Regret is an option's cost minus the lowest cost in the same draw. Shares describe the uncalibrated team "
-            "bands, not probabilities, and the draws assume the inputs are independent."
-        ),
-        "method_bg": (
-            "Всички изследвани допускания се изтеглят едновременно, независимо и по триъгълно разпределение в рамките "
-            "на диапазоните на екипа (с връх в базовата стойност и в границите на валидните входни стойности), като "
-            "цялото сравнение се изчислява наново за всяко теглене. Съжалението е разходът на даден вариант минус "
-            "най-ниският разход в същото теглене. Дяловете описват некалибрираните диапазони на екипа, а не "
-            "вероятности, и тегленията приемат, че входните данни са независими."
-        ),
-        "base_winner_code": base_code,
-        "status": "not_applicable",
-        "draws": 0,
-        "evaluated": 0,
-        "seed": assumptions.MONTE_CARLO_SEED,
-        "parameters": [],
-        "held_share": None,
-        "tie_share": None,
-        "winner_shares": {},
-        "regret_by_option": [],
-        "robust_code": None,
-        "robust_matches_base": None,
-        "drivers": [],
-        "min_margin_eur": None,
-        "statement_en": "Joint stress test not run: it needs a single lower-cost option and Monte Carlo draws.",
-        "statement_bg": "Съвместният стрес тест не е изпълнен: нужни са единствен вариант с по-нисък разход и тегления Монте Карло.",
-    }
-    n_draws = min(int(draws or 0), _JOINT_STRESS_MAX_DRAWS)
-    if base_status != "conditional_comparison" or base_code is None or n_draws <= 0:
-        return result
-
-    params: list[dict[str, Any]] = []
-    for name, band, label_en, label_bg, unit_en, unit_bg in _STRESS_PARAMS:
-        base_val = base_args.get(name)
-        if base_val is None:
-            continue
-        if name in ("bypass_days_b", "bypass_setup_eur") and not bypass_available:
-            continue
-        if name == "bypass_setup_eur" and base_val <= 0:
-            continue
-        spec = assumptions.INPUT_BOUNDS[name]
-        lo, hi = float(spec["min"]), float(spec["max"])
-        if spec.get("exclusive_min"):
-            lo += 0.01
-        params.append({
-            "parameter": name, "label_en": label_en, "label_bg": label_bg, "unit_en": unit_en, "unit_bg": unit_bg,
-            "base_value": base_val, "factor_band": list(band), "lo": lo, "hi": hi,
-        })
-    if not params:
-        return result
-
     rng = random.Random(assumptions.MONTE_CARLO_SEED)
+    group_of = {name: g for g, members, _, _ in _STRESS_LINK_GROUPS for name in members} if linked else {}
     drawn: dict[str, list[float]] = {p["parameter"]: [] for p in params}
     advantage: list[float] = []
     costs_by_code: dict[str, list[float]] = {}
@@ -1722,8 +1686,17 @@ def _joint_stress_test(
     held = tied = evaluated = 0
     for _ in range(n_draws):
         kw = dict(base_args)
+        quantiles: dict[str, float] = {}
         for p in params:
-            factor = rng.triangular(p["factor_band"][0], p["factor_band"][1], 1.0)
+            lo_f, hi_f = p["factor_band"]
+            if not linked:
+                factor = rng.triangular(lo_f, hi_f, 1.0)
+            else:
+                u = rng.random()
+                group = group_of.get(p["parameter"])
+                if group is not None:
+                    u = quantiles.setdefault(group, u)
+                factor = _triangular_at(u, lo_f, hi_f, 1.0)
             kw[p["parameter"]] = round(min(p["hi"], max(p["lo"], float(p["base_value"]) * factor)), 4)
         if kw.get("bypass_days_b") is not None and kw.get("repair_days_b") is not None:
             kw["bypass_days_b"] = min(kw["bypass_days_b"], kw["repair_days_b"])
@@ -1755,14 +1728,6 @@ def _joint_stress_test(
             winners[comp["lower_cost_code"]] = winners.get(comp["lower_cost_code"], 0) + 1
             if comp["lower_cost_code"] == base_code:
                 held += 1
-    result["draws"] = n_draws
-    result["evaluated"] = evaluated
-    result["parameters"] = [{k: p[k] for k in ("parameter", "label_en", "label_bg", "factor_band")} for p in params]
-    if evaluated == 0:
-        result["statement_en"] = "Joint stress test not run: no draw produced a valid comparison."
-        result["statement_bg"] = "Съвместният стрес тест не е изпълнен: нито едно теглене не даде валидно сравнение."
-        return result
-
     regret_rows = []
     for code, regrets in costs_by_code.items():
         if len(regrets) != evaluated:
@@ -1776,6 +1741,103 @@ def _joint_stress_test(
             "max_regret_eur": _round_half_up(max(regrets)),
         })
     regret_rows.sort(key=lambda r: (r["p90_regret_eur"], r["mean_regret_eur"], r["code"]))
+    held_share = round(held / evaluated, 3) if evaluated else None
+    return {
+        "evaluated": evaluated, "held": held, "tied": tied, "winners": winners, "drawn": drawn,
+        "advantage": advantage, "regret_rows": regret_rows, "held_share": held_share,
+        "robust": regret_rows[0]["code"] if regret_rows else None,
+        "status": None if not evaluated else "holds_in_all_draws" if held == evaluated
+        else "changes_in_most_draws" if held_share < 0.5 else "changes_in_some_draws",
+    }
+
+
+def _joint_stress_test(
+    base_args: dict[str, Any],
+    base_code: str | None,
+    base_status: str,
+    bypass_available: bool,
+    corridor: dict[str, Any] | None,
+    draws: int,
+) -> dict[str, Any]:
+    """Re-run the full comparison with every stressed assumption drawn together inside its team band.
+
+    Unlike win_probabilities, which rescales stored cost components with shared factors (value of time and the
+    isolation rate move together, and both repair durations scale together), each draw here re-runs the engine with
+    independent triangular draws, so trade-offs between those inputs can change the ranking. The draws describe the
+    team bands; they are not calibrated probabilities. Regret is each option's comprehensive EUR minus the lowest
+    option's in the same draw: the extra cost of having chosen that option if those inputs turn out to be true.
+    """
+    result: dict[str, Any] = {
+        "method": "joint_band_draws_full_rerun",
+        "method_en": (
+            "All stressed assumptions are drawn together, independently and triangularly inside their team bands "
+            "(mode at the base value, clamped to valid input ranges), and the full comparison is re-run for each draw. "
+            "Regret is an option's cost minus the lowest cost in the same draw. Shares describe the uncalibrated team "
+            "bands, not probabilities. The main draws assume the inputs are independent; 'linked' repeats them with "
+            "related assumptions (valuation rates, season, works durations) sharing one position in their bands."
+        ),
+        "method_bg": (
+            "Всички изследвани допускания се изтеглят едновременно, независимо и по триъгълно разпределение в рамките "
+            "на диапазоните на екипа (с връх в базовата стойност и в границите на валидните входни стойности), като "
+            "цялото сравнение се изчислява наново за всяко теглене. Съжалението е разходът на даден вариант минус "
+            "най-ниският разход в същото теглене. Дяловете описват некалибрираните диапазони на екипа, а не "
+            "вероятности. Основните тегления приемат, че входните данни са независими; „linked“ ги повтаря, като "
+            "свързаните допускания (ставки за оценка, сезон, срокове на работите) заемат едно и също място в "
+            "диапазоните си."
+        ),
+        "base_winner_code": base_code,
+        "status": "not_applicable",
+        "draws": 0,
+        "evaluated": 0,
+        "seed": assumptions.MONTE_CARLO_SEED,
+        "parameters": [],
+        "held_share": None,
+        "tie_share": None,
+        "winner_shares": {},
+        "regret_by_option": [],
+        "robust_code": None,
+        "robust_matches_base": None,
+        "drivers": [],
+        "min_margin_eur": None,
+        "linked": None,
+        "statement_en": "Joint stress test not run: it needs a single lower-cost option and Monte Carlo draws.",
+        "statement_bg": "Съвместният стрес тест не е изпълнен: нужни са единствен вариант с по-нисък разход и тегления Монте Карло.",
+    }
+    n_draws = min(int(draws or 0), _JOINT_STRESS_MAX_DRAWS)
+    if base_status != "conditional_comparison" or base_code is None or n_draws <= 0:
+        return result
+
+    params: list[dict[str, Any]] = []
+    for name, band, label_en, label_bg, unit_en, unit_bg in _STRESS_PARAMS:
+        base_val = base_args.get(name)
+        if base_val is None:
+            continue
+        if name in ("bypass_days_b", "bypass_setup_eur") and not bypass_available:
+            continue
+        if name == "bypass_setup_eur" and base_val <= 0:
+            continue
+        spec = assumptions.INPUT_BOUNDS[name]
+        lo, hi = float(spec["min"]), float(spec["max"])
+        if spec.get("exclusive_min"):
+            lo += 0.01
+        params.append({
+            "parameter": name, "label_en": label_en, "label_bg": label_bg, "unit_en": unit_en, "unit_bg": unit_bg,
+            "base_value": base_val, "factor_band": list(band), "lo": lo, "hi": hi,
+        })
+    if not params:
+        return result
+
+    run = _stress_draw_run(params, base_args, base_code, corridor, n_draws, linked=False)
+    evaluated, held, tied, winners = run["evaluated"], run["held"], run["tied"], run["winners"]
+    drawn, advantage, regret_rows = run["drawn"], run["advantage"], run["regret_rows"]
+    result["draws"] = n_draws
+    result["evaluated"] = evaluated
+    result["parameters"] = [{k: p[k] for k in ("parameter", "label_en", "label_bg", "factor_band")} for p in params]
+    if evaluated == 0:
+        result["statement_en"] = "Joint stress test not run: no draw produced a valid comparison."
+        result["statement_bg"] = "??????????? ????? ???? ?? ? ????????: ???? ???? ??????? ?? ???? ??????? ?????????."
+        return result
+
     drivers = []
     for p in params:
         rho = _spearman(drawn[p["parameter"]], advantage)
@@ -1785,8 +1847,8 @@ def _joint_stress_test(
                 "spearman_rho": round(rho, 2), "favours_base_when": "higher" if rho > 0 else "lower",
             })
     drivers.sort(key=lambda d: (-abs(d["spearman_rho"]), d["parameter"]))
-    held_share = round(held / evaluated, 3)
-    robust = regret_rows[0]["code"] if regret_rows else None
+    held_share = run["held_share"]
+    robust = run["robust"]
     result.update({
         "held_share": held_share,
         "tie_share": round(tied / evaluated, 3),
@@ -1795,8 +1857,36 @@ def _joint_stress_test(
         "robust_code": robust,
         "robust_matches_base": robust == base_code if robust is not None else None,
         "drivers": drivers,
-        "status": "holds_in_all_draws" if held == evaluated else "changes_in_most_draws" if held_share < 0.5 else "changes_in_some_draws",
+        "status": run["status"],
     })
+
+    names = {p["parameter"] for p in params}
+    groups = [
+        {"group": g, "label_en": le, "label_bg": lb, "parameters": [m for m in members if m in names]}
+        for g, members, le, lb in _STRESS_LINK_GROUPS
+    ]
+    groups = [g for g in groups if len(g["parameters"]) >= 2]
+    lrun = _stress_draw_run(params, base_args, base_code, corridor, n_draws, linked=True) if groups else None
+    linked: dict[str, Any] | None = None
+    if lrun and lrun["evaluated"]:
+        l_eval = lrun["evaluated"]
+        linked = {
+            "method": "comonotonic_groups",
+            "groups": groups,
+            "evaluated": l_eval,
+            "held_share": lrun["held_share"],
+            "tie_share": round(lrun["tied"] / l_eval, 3),
+            "winner_shares": {c: round(n / l_eval, 3) for c, n in sorted(lrun["winners"].items())},
+            "regret_by_option": lrun["regret_rows"],
+            "robust_code": lrun["robust"],
+            "robust_matches_base": lrun["robust"] == base_code if lrun["robust"] is not None else None,
+            "min_margin_eur": _round_half_up(min(lrun["advantage"])),
+            "status": lrun["status"],
+        }
+        linked["changes_conclusion"] = bool(
+            lrun["robust"] != robust or (lrun["held_share"] >= 0.5) != (held_share >= 0.5)
+        )
+    result["linked"] = linked
 
     w_en, w_bg = _DECISION_LABELS.get(base_code, (base_code, base_code))
     pct = lambda s: f"{s * 100:.0f}%"  # noqa: E731
@@ -1848,6 +1938,26 @@ def _joint_stress_test(
     if top and held < evaluated:
         en += " Most influential on the margin: " + ", ".join(f"{d['label_en']} (ρ {d['spearman_rho']:+.2f})" for d in top) + "."
         bg += " Най-голямо влияние върху разликата: " + ", ".join(f"{d['label_bg']} (ρ {d['spearman_rho']:+.2f})" for d in top) + "."
+    if linked is not None:
+        rl_en, rl_bg = _DECISION_LABELS.get(linked["robust_code"], (linked["robust_code"], linked["robust_code"]))
+        same = linked["robust_code"] == base_code
+        en += (
+            f" When related assumptions move together ({'; '.join(g['label_en'] for g in groups)}), {w_en} is lowest "
+            f"in {pct(linked['held_share'])} of draws and "
+            + ("also has the lowest 90th-percentile regret." if same else f"{rl_en} has the lowest 90th-percentile regret.")
+        )
+        bg += (
+            f" Когато свързаните допускания се променят заедно ({'; '.join(g['label_bg'] for g in groups)}), „{w_bg}“ е "
+            f"с най-нисък разход в {pct(linked['held_share'])} от тегленията и "
+            + ("има и най-ниското съжаление при 90-ия процентил." if same
+               else f"„{rl_bg}“ има най-ниското съжаление при 90-ия процентил.")
+        )
+        if linked["changes_conclusion"]:
+            en += " The conclusion depends on whether these assumptions move together; agree how they are related before relying on it."
+            bg += " Изводът зависи от това дали тези допускания се променят заедно; съгласувайте връзката им, преди да разчитате на него."
+        else:
+            en += " Linking them does not change the conclusion."
+            bg += " Свързването им не променя извода."
     en += " Shares describe the team bands, not calibrated probabilities."
     bg += " Дяловете описват диапазоните на екипа, а не калибрирани вероятности."
     result["statement_en"] = en

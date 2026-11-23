@@ -157,6 +157,11 @@ def test_compare_checklist_flags_lower_regret_alternative(client):
     assert "(bypass_b_then_a) has a lower 90th-percentile regret" in item["check_en"]
     assert "по-ниско съжаление" in item["check_bg"] and item["evidence"] == "$.comparison.joint_stress_test"
     assert pkg["decision"]["lowest_p90_regret_code"] == "bypass_b_then_a"
+    linked = pkg["response"]["comparison"]["joint_stress_test"]["linked"]
+    assert checklist["joint_stress"]["linked_held_share"] == linked["held_share"]
+    assert checklist["joint_stress"]["linked_changes_conclusion"] is linked["changes_conclusion"]
+    assert f"and in {linked['held_share'] * 100:.0f}% when related assumptions move together" in item["check_en"]
+    assert "когато свързаните допускания се променят заедно" in item["check_bg"]
 
 def test_scenario_checklist_is_tamper_checked_and_signoff_is_reported(client):
     pkg = _package(client, "scenario", {"crossings": ["X045", "X027"], "hours": 48, "journeys": 2500,

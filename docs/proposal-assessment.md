@@ -240,6 +240,20 @@ reviewer to confirm them with the operator. The two figures still differ by
 method (one detour time versus the OD matrix); this aligns the inputs, it does
 not validate the operator's traffic estimate.
 
+### Later follow-up: linked assumptions in the joint stress test (24 Nov 2026)
+
+§3.5 asked to examine the joint seasonal assumptions for traffic and population.
+The joint stress test drew every assumption independently. It now also reports
+a linked run in which three groups share one band position: valuation rates,
+seasonal traffic and population, and works durations. Both runs use the same
+random numbers, so any difference comes from the linking. On the Tsarevo case
+no tested point changed the conclusion; linking made the leader more stable
+(bypass lowest in 82 % of linked draws versus 64 % independent at isolation
+10 EUR) because seasonal traffic and population pull in opposite directions.
+Independence was therefore the more cautious reading here, which supports the
+existing statements. Full linkage and independence are two extremes; the actual
+dependence is not estimated from data.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

@@ -296,6 +296,7 @@ async function main() {
     assert(joint && joint.status === "holds_in_all_draws" && sheet.includes('class="econ-box joint-stress" data-status="holds_in_all_draws"'), `${language}: missing joint stress block`);
     assert(sheet.includes(language === "en" ? "Joint stress test (all assumptions together)" : "Съвместен стрес тест (всички допускания заедно)"), `${language}: missing joint stress heading`);
     assert(sheet.includes(context.esc(language === "en" ? joint.statement_en : joint.statement_bg)), `${language}: missing joint stress statement`);
+    assert(joint.linked && sheet.includes('class="econ-note joint-linked" data-changes="0"') && sheet.includes(language === "en" ? "Linked assumptions (moving together):" : "Свързани допускания (заедно):"), `${language}: missing linked joint stress line`);
     assert(sheet.includes(`<b>100%</b> ${language === "en" ? "lowest in joint test" : "най-нисък в съвместния тест"}`), `${language}: cards do not use the joint share`);
     if (language === "bg") assert(!sheet.includes("Joint stress") && !sheet.includes("lowest in joint") && !sheet.includes("P90 regret"), "bg: English joint stress text leaked");
     context.SCEN_STATE.compare = splitComparison;
@@ -308,6 +309,7 @@ async function main() {
     context.downloadComparisonCsv();
     assert(context.downloadedCsv.includes('"Table 4c: Joint Stress Test (all assumptions drawn together inside team bands, full re-run)","changes_in_some_draws"'), `${language}: missing joint stress export`);
     assert(context.downloadedCsv.includes('"Lowest P90-regret option","bypass_b_then_a"') && context.downloadedCsv.includes('"Option","Lowest Share","Mean Regret (EUR)"'), `${language}: missing joint regret export`);
+    assert(context.downloadedCsv.includes('"Linked base lowest share"') && context.downloadedCsv.includes('"linked:bypass_b_then_a"'), `${language}: missing linked joint stress export`);
     context.SCEN_STATE.compare = comparison;
 
     context.SCEN_STATE.compare = unpricedComparison;

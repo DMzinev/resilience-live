@@ -332,8 +332,23 @@ def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[
             joint_summary = {
                 k: joint.get(k) for k in ("status", "evaluated", "seed", "held_share", "robust_code", "robust_matches_base")
             }
+            linked = joint.get("linked") if isinstance(joint.get("linked"), dict) else None
+            if linked:
+                joint_summary.update({
+                    "linked_held_share": linked.get("held_share"),
+                    "linked_robust_code": linked.get("robust_code"),
+                    "linked_changes_conclusion": linked.get("changes_conclusion"),
+                })
             share = joint.get("held_share")
             share_txt = f"{share * 100:.0f}%" if isinstance(share, (int, float)) else "?"
+            l_share = (linked or {}).get("held_share")
+            linked_en = linked_bg = ""
+            if isinstance(l_share, (int, float)):
+                linked_en = f" and in {l_share * 100:.0f}% when related assumptions move together"
+                linked_bg = f" и в {l_share * 100:.0f}%, когато свързаните допускания се променят заедно"
+            if linked and linked.get("changes_conclusion"):
+                linked_en += " (the conclusion changes; agree how these assumptions are related)"
+                linked_bg += " (изводът се променя; съгласувайте как са свързани тези допускания)"
             robust_note_en = (
                 "" if joint.get("robust_matches_base") else
                 f" Another option ({joint.get('robust_code')}) has a lower 90th-percentile regret; justify the choice."
@@ -345,13 +360,13 @@ def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[
             items.append(_check(
                 "joint_stress",
                 f"Joint stress test '{joint.get('status')}': the lower-cost option stays lowest in {share_txt} of "
-                f"{joint.get('evaluated')} draws (seed {joint.get('seed')}). Check that the team bands and the "
-                f"independence assumption fit local conditions, and report regret, not only the central ranking."
-                + robust_note_en,
+                f"{joint.get('evaluated')} draws (seed {joint.get('seed')}){linked_en}. Check that the team bands and "
+                f"the assumed links between inputs fit local conditions, and report regret, not only the central "
+                f"ranking." + robust_note_en,
                 f"Съвместен стрес тест '{joint.get('status')}': вариантът с по-нисък разход остава най-нисък в "
-                f"{share_txt} от {joint.get('evaluated')} тегления (начално число {joint.get('seed')}). Проверете дали "
-                "диапазоните на екипа и допускането за независимост отговарят на местните условия и докладвайте "
-                "съжалението, а не само централното класиране." + robust_note_bg,
+                f"{share_txt} от {joint.get('evaluated')} тегления (начално число {joint.get('seed')}){linked_bg}. "
+                "Проверете дали диапазоните на екипа и допуснатите връзки между входните данни отговарят на местните "
+                "условия и докладвайте съжалението, а не само централното класиране." + robust_note_bg,
                 "$.comparison.joint_stress_test",
             ))
         criteria = comp.get("decision_criteria") or {}

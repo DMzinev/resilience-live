@@ -201,8 +201,24 @@ for compatibility and must not be interpreted as confirmed displacement.
   the lower P90 regret (51,110 vs 93,841 EUR). At isolation 9 EUR with Road A traffic 2,500 the
   central-value leader is A first (52 % of draws), but the bypass has a slightly lower P90 regret
   (69,184 vs 71,552 EUR); the statement quotes both figures so the reader can judge whether the
-  difference matters. Independence between assumptions is itself an assumption, and shares
-  describe the team bands, not calibrated probabilities.
+  difference matters. Shares describe the team bands, not calibrated probabilities.
+- **`comparison.joint_stress_test.linked` — related assumptions moved together.** Independence is
+  itself an assumption, so the joint test is repeated with three groups that plausibly move
+  together sharing one position in their bands (comonotonic draws): valuation rates at one price
+  level (value of time, isolation and relief logistics rates), seasonal traffic and population
+  (`journeys_a`, `seasonal_multiplier`), and works durations under the same weather and contractors
+  (both repair durations and the bypass opening day). Occupancy and the bypass setup cost stay
+  independent. Both runs use common random numbers (one uniform per input in the same order; a
+  group reuses its first member's), so a difference between them comes from the linking, not from a
+  different sample. The block reports the same shares and regret rows plus `changes_conclusion`,
+  which is true when the lowest-P90-regret option differs or the leader's share crosses 50 %. On the
+  Tsarevo case no tested point changed the conclusion (isolation 6–20 EUR, traffic 1,500–6,500,
+  value of time 6–20, Road B repair 20–60 days); linking made the leader more stable, because
+  seasonal traffic (favouring A first) and seasonal population (favouring the bypass) offset each
+  other: at isolation 10 EUR the bypass is lowest in 82 % of linked draws versus 64 % independent.
+  Full correlation is the other extreme from independence; the true dependence lies in between
+  and is not estimated from data. UI cards show the linked share, CSV Table 4c exports the linked
+  rows, and the review checklist quotes both shares.
 - **`hospital_constraint_breached`** is a legacy any-isolation warning, not a restoration deadline
   or an option-eligibility filter. It is true for a positive modelled population isolated for any
   positive duration, false when both inputs are known and either is zero, and null when population or
@@ -263,7 +279,8 @@ uploaded flood polygons or live incidents. The file holds:
   that tie or reverse the ranking inside their stress band, the smallest
   switching value (`critical_switching_value`), the joint stress summary
   (`joint_stress`: status, draws, seed, leader share, lowest-P90-regret option;
-  flagged when that option differs from the leader), and the decision caveats.
+  flagged when that option differs from the leader; the linked run's share,
+  lowest-P90-regret option and `linked_changes_conclusion`), and the decision caveats.
   The `decision` summary adds `joint_stress_status` and
   `lowest_p90_regret_code`. For
   scenarios it adds the traffic source and the Monte Carlo draws and seed.

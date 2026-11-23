@@ -1,6 +1,7 @@
 """Repair-option comparison, detour search and live situation build."""
 from __future__ import annotations
 
+import random
 import re
 import time
 from datetime import datetime, timezone
@@ -231,6 +232,26 @@ def test_joint_stress_test_redraws_all_assumptions_and_reports_regret():
     assert costs.compare_repair_options(mc_draws=0)["comparison"]["joint_stress_test"]["status"] == "not_applicable"
     assert costs._spearman([1, 2, 3, 4], [10, 20, 30, 40]) == 1.0
     assert costs._spearman([1, 2, 3], [5, 5, 5]) is None
+
+
+def test_joint_stress_linked_run_moves_related_assumptions_together():
+    js = costs.compare_repair_options(daily_isolation_eur_per_person=10.0, mc_draws=200)["comparison"]["joint_stress_test"]
+    linked = js["linked"]
+    assert [g["group"] for g in linked["groups"]] == ["valuation", "season", "works"]
+    assert linked["groups"][1]["parameters"] == ["journeys_a", "seasonal_multiplier"]
+    # Linked, higher seasonal traffic (favours A first) comes with more residents (favours the bypass), so the
+    # leader is more stable than the independent draws suggest; the conclusion does not change.
+    assert linked["evaluated"] == js["evaluated"] == 200
+    assert linked["held_share"] > js["held_share"] + 0.1 and not linked["changes_conclusion"]
+    assert linked["robust_code"] == js["robust_code"] == "bypass_b_then_a"
+    assert "When related assumptions move together" in js["statement_en"]
+    assert "Linking them does not change the conclusion." in js["statement_en"]
+    assert "Свързването им не променя извода." in js["statement_bg"]
+    # The linked sampler maps the same uniforms to the same band values (common random numbers).
+    r1, r2 = random.Random(7), random.Random(7)
+    for _ in range(500):
+        assert abs(r1.triangular(0.8, 1.25, 1.0) - costs._triangular_at(r2.random(), 0.8, 1.25, 1.0)) < 1e-12
+    assert costs.compare_repair_options(mc_draws=0)["comparison"]["joint_stress_test"]["linked"] is None
 
 
 def test_hospital_isolation_warning_preserves_unknown_inputs():

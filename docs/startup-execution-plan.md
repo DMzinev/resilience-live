@@ -148,9 +148,11 @@ smallest one named as the critical switch (see `docs/cost-model.md`,
 `ranking_stress_test`), and a joint stress test that draws all assumptions
 together inside their bands, re-runs the full comparison per draw, and reports
 each option's share of draws, regret and the lowest-P90-regret option
-(`joint_stress_test`). Still open: correlated draws between assumptions (for
-example, season raising traffic and population together) and calibrated bands
-from local data.
+(`joint_stress_test`), repeated with related assumptions moving together
+(`joint_stress_test.linked`: valuation rates, seasonal traffic and population,
+works durations; common random numbers so differences come from the linking).
+Still open: dependence estimated from data rather than the two extremes, and
+calibrated bands from local data.
 
 ### E. Reproducibility and analyst review
 
