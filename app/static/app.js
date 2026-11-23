@@ -911,7 +911,7 @@ function paintMarkers() {
   const impact = ACTIVE_MODE === "live" && SNAP && SNAP.situation.impact;
   (impact ? impact.settlements : []).forEach((p) => L.circleMarker([p.lat, p.lon], {
     radius: p.disconnected ? 12 : 8, color: p.disconnected ? C.confirmed : C.reported, weight: 3, fill: false, dashArray: p.disconnected ? null : "4 3",
-  }).bindTooltip(`${esc(p.name)}: ${p.disconnected ? tr("отрязано от болница", "cut off from hospitals") : `+${p.hospital_delta ?? "?"} min`}`).addTo(settlementLayer));
+  }).bindTooltip(`${esc(p.name)}: ${p.disconnected ? tr("отрязано от болница", "cut off from hospitals") : `+${p.hospital_delta ?? "?"} ${tr("мин", "min")}`}`).addTo(settlementLayer));
   syncMapZoomClutter();
 }
 
@@ -1015,7 +1015,7 @@ async function whatIf(id) {
     const detourStr = severed
       ? tr("— (прекъснат, няма алтернативен път)", "— (severed, no alternative road)")
       : dMin == null ? tr("неизвестно", "unknown")
-      : `+${dMin} ${tr("мин", "min")}${dKm != null ? ` (+${dKm} km)` : ""}`;
+      : `+${dMin} ${tr("мин", "min")}${dKm != null ? ` (+${dKm} ${tr("км", "km")})` : ""}`;
     const c1Val = c1.person_hours == null
       ? tr("неизвестно", "unknown")
       : severed
@@ -2504,7 +2504,7 @@ function dynCompareHtml() {
   const ji = d.joint_closure_interaction || cs.joint_closure_interaction || null;
   return `<div class="card">
     <div class="top">
-      <b>${esc(d.case_study?.name || tr("Сравнение на два моста", "Two-bridge comparison"))}</b>
+      <b>${esc(d.case_study ? tr(d.case_study.name_bg || d.case_study.name, d.case_study.name) : tr("Сравнение на два моста", "Two-bridge comparison"))}</b>
       <span class="label">${esc(tr(comp.label_bg || "", comp.label_en || ""))}</span>
     </div>
     <div class="muted fs-115 mt-4">
@@ -3011,9 +3011,9 @@ function paintRepair(fit = false) {
 function openRepairUnit(id) {
   const u = REPAIR.units.find((x) => x.id === id), s = u.sensitivity;
   const html = `<b>#${u.greedy_step} ${esc(u.name)}</b><br>
-    <span class="muted">${esc(u.id)}, ${fmt(u.length_m)} m closed</span><br>
+    <span class="muted">${esc(u.id)}, ${fmt(u.length_m)} ${tr("м затворени", "m closed")}</span><br>
     B ${(u.share_b * 100).toFixed(1)}%, C ${(u.share_c * 100).toFixed(1)}%, A ${(u.share_a * 100).toFixed(1)}%<br>
-    ${fmt(u.cost_eur)} EUR, ${u.time_days} d (Monte Carlo P10–P90: ${s.rank_p10}–${s.rank_p90})`;
+    ${fmt(u.cost_eur)} €, ${u.time_days} ${tr("д", "d")} (${tr("ранг Монте Карло P10–P90", "Monte Carlo rank P10–P90")}: ${s.rank_p10}–${s.rank_p90})`;
   L.popup({ maxWidth: 340 }).setLatLng([u.lat, u.lon]).setContent(html).openOn(map);
 }
 function repairFocus(id) {
@@ -3099,11 +3099,11 @@ function renderRepairTab() {
     ${repairError ? staleBannerHtml(repairAt, repairError, "retryRepair") : ""}
     <div class="kpis">
       ${pt ? `
-        <div class="kpi"><b>${fmt(pt.funded_units)}/${fmt(pt.total_units)}</b><small>${pt.deferred_count > 0 ? tr("в бюджета", "funded") : `${t.closed_km} km`}</small></div>
+        <div class="kpi"><b>${fmt(pt.funded_units)}/${fmt(pt.total_units)}</b><small>${pt.deferred_count > 0 ? tr("в бюджета", "funded") : `${t.closed_km} ${tr("км", "km")}`}</small></div>
         <div class="kpi"><b>${(pt.total_funded_cost_eur / 1e6).toFixed(1)} M €</b><small>${tr(`за ${pt.finish_day}д (${SCEN_STATE.repairCrews}×)`, `in ${pt.finish_day}d (${SCEN_STATE.repairCrews}×)`)}</small></div>
         <div class="kpi"><b>${pt.days_to_restore_all_hospitals == null ? `${pt.hospital_share_restored_pct}%` : `${pt.days_to_restore_all_hospitals} ${tr("д", "d")}`}</b><small>${pt.days_to_restore_all_hospitals == null ? tr("болничен дял", "hospital share") : tr("до болници", "all hospitals")}</small></div>
       ` : `
-        <div class="kpi"><b>${fmt(t.repair_sections)}</b><small>${t.closed_km} km</small></div>
+        <div class="kpi"><b>${fmt(t.repair_sections)}</b><small>${t.closed_km} ${tr("км", "km")}</small></div>
         <div class="kpi"><b>${(t.cost_eur / 1e6).toFixed(1)} M €</b><small>${tr("ремонт", "cost")}</small></div>
         <div class="kpi"><b>${fmt(t.people_without_life_critical_access_at_start)}</b><small>${tr("без болница", "cut off")}</small></div>
       `}
@@ -3134,7 +3134,7 @@ function renderRepairTab() {
       <span><span class="dot dot-confirmed" aria-hidden="true"></span>P1 #1–10</span>
       <span><span class="dot dot-reported" aria-hidden="true"></span>P2 #11–30</span>
       <span><span class="dot dot-suspected" aria-hidden="true"></span>P3 #31+</span>
-      <button type="button" class="link-btn" data-action="fitall">${tr("Цялата област", "Fit all 187")}</button>
+      <button type="button" class="link-btn" data-action="fitall">${tr(`Покажи всички ${fmt(REPAIR.units.length)}`, `Fit all ${fmt(REPAIR.units.length)}`)}</button>
       <button type="button" class="link-btn" data-action="repairCsv">${tr("Експорт CSV", "Export CSV")}</button>
       <button type="button" class="link-btn" data-action="copyLink">${tr("Копирай линк", "Copy link")}</button>
       <button type="button" class="link-btn" id="repairReload">${tr("Презареди", "Reload")}</button>

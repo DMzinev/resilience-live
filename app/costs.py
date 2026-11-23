@@ -1517,6 +1517,7 @@ def _dynamic_corridor_inputs(region: str, crossing_a: str, crossing_b: str) -> d
         "case_study": {
             "id": f"dynamic_{region}_{crossing_a}_{crossing_b}",
             "name": f"{region}: {crossing_a} vs {crossing_b}",
+            "name_bg": f"{region}: {crossing_a} срещу {crossing_b}",
             "dynamic_from_network": True,
             "scope_note": f"Computed dynamically on '{region}' graph via shortest-path and A* detours.",
             "frozen_inputs": {
@@ -1642,6 +1643,7 @@ def compare_repair_options(
         case_study_meta = {
             "id": "tsarevo_s1_x027_x045",
             "name": "Tsarevo, X027 & X045",
+            "name_bg": "Царево, X027 и X045",
             "is_fixture": True,
             "dynamic_from_network": False,
             "scope_note": "Case-study inputs frozen from burgas_south_rezovo and burgas_south_4x4_tracks graph runs; supply region + crossing_a + crossing_b to compute dynamically.",

@@ -18,6 +18,7 @@ async function main() {
   const unknownComparison = await post("/v1/costs/compare", { journeys_a: null });
   const unpricedComparison = await post("/v1/costs/compare", { daily_isolation_eur_per_person: null, mc_draws: 0 });
   const reversingComparison = await post("/v1/costs/compare", { daily_isolation_eur_per_person: 10, mc_draws: 0 });
+  const dynComparison = await post("/v1/costs/compare", { region: "burgas_south", crossing_a: "X027", crossing_b: "X045", mc_draws: 0 });
   const editedComparison = await post("/v1/costs/compare", {
     repair_days_a: 4, repair_days_b: 7, bypass_days_b: 2, bypass_setup_eur: 45000,
     stock_depletion_threshold_days: 3, stock_depletion_multiplier: 2, mc_draws: 0,
@@ -100,6 +101,9 @@ async function main() {
       return context.reviewPkg;
     },
     setTimeout: () => 0,
+    REPAIR: { units: [{ id: "U1", name: "Road <b>", greedy_step: 1, length_m: 1200, share_b: 0.5, share_c: 0.3, share_a: 0.2, cost_eur: 250000, time_days: 4, lat: 42, lon: 27, sensitivity: { rank_p10: 1, rank_p90: 3 } }] },
+    L: { popup: () => ({ setLatLng: () => ({ setContent: html => { context.repairPopupHtml = html; return { openOn: () => {} }; } }) }) },
+    map: {},
     downloadTextFile: (filename, _mimeType, text) => { context.downloadedCsv = text; context.downloadedName = filename; },
     ACTIVE_REGION: "burgas_south", scenarioLayer: null,
     panelFeedShell: html => html,
@@ -137,7 +141,9 @@ async function main() {
     section("function renderSources()", "function renderLog()") +
     section("const evHtml =", "function panelFeedShell(") +
     section("function renderIncidents()", "function renderSources()") +
-    section("function renderLog()", "function dynCompareHtml()"),
+    section("function renderLog()", "function dynCompareHtml()") +
+    section("function dynCompareHtml()", "async function runDynCompare(") +
+    section("function openRepairUnit(", "function repairFocus("),
     context,
   );
   for (const language of ["en", "bg"]) {
@@ -202,6 +208,17 @@ async function main() {
     assert(popupEl.innerHTML.includes("–"), `${language}: popup hides unknown C2/C3`);
     assert(popupEl.innerHTML.includes(language === "en" ? "life-critical services" : "жизненоважни услуги"), `${language}: popup mislabels life-critical access as hospitals only`);
     const sheet = context.slide4SpreadsheetHtml();
+    context.SCEN_STATE.dynCompare = dynComparison;
+    const dynCard = context.dynCompareHtml();
+    const dynName = language === "en" ? dynComparison.case_study.name : dynComparison.case_study.name_bg;
+    assert(dynName && dynCard.includes(context.esc(dynName)), `${language}: missing localized dynamic comparison title`);
+    if (language === "bg") assert(!dynCard.includes(context.esc(dynComparison.case_study.name)), "bg: English dynamic comparison title leaked");
+    context.SCEN_STATE.dynCompare = null;
+    context.openRepairUnit("U1");
+    const unitPopup = context.repairPopupHtml;
+    assert(unitPopup.includes("Road &lt;b&gt;") && unitPopup.includes("1–3"), `${language}: repair popup lost name escaping or rank range`);
+    assert(unitPopup.includes(language === "en" ? "m closed" : "м затворени") && unitPopup.includes(language === "en" ? "Monte Carlo rank" : "ранг Монте Карло"), `${language}: repair popup not localized`);
+    if (language === "bg") assert(!/m closed|EUR|Monte Carlo/.test(unitPopup), "bg: English repair popup leaked");
     assert(sheet.includes(language === "en" ? "Case-study fixture" : "Казус-образец (фиксирани данни)"), `${language}: missing fixture badge`);
     assert(sheet.includes('data-action="reviewPackage"') && sheet.includes(language === "en" ? ">Review package</button>" : ">Пакет за проверка</button>"), `${language}: missing review package export`);
     context.SCEN_STATE.compareRequest = { journeys_a: 2500, repair_days_a: 3 };
