@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import assumptions, config, costs, galileo, http as feeds, network, repair_plan, review, voi
+from . import assumptions, config, costs, galileo, http as feeds, network, od_demand, repair_plan, review, voi
 from .agent import analyst, tools as agent_tools
 from .engine import Engine
 from .hazard_adapters import flood as flood_adapter
@@ -501,8 +501,14 @@ class CostScenario(BaseModel):
     buffer_m: Optional[float] = Field(None, ge=0, le=5000)
     closure_confirmations: Optional[list[ClosureConfirmation]] = Field(None, max_length=20)
     include_brief: bool = False
+    calibrate_counts: bool = False
     draws: int = Field(assumptions.MONTE_CARLO_DRAWS, ge=0, le=2000)
     seed: int = Field(assumptions.MONTE_CARLO_SEED, ge=-2147483648, le=2147483647)
+
+
+class TrafficCalibrationRequest(BaseModel):
+    region: str = "burgas_south"
+    crossing_traffic: dict[str, float]
 
 
 class RepairComparisonRequest(BaseModel):
@@ -765,6 +771,8 @@ def _attach_evidence_only(res: dict, net, fp, confs: list[dict], rerun_fn, zero_
         fp_e = dc_replace(fp, closed_edges=[r for r in fp.closed_edges if r.edge_index not in edges],
                           affected_crossings=[c for c in fp.affected_crossings if c not in assumed])
         ce["evidence_only"] = costs.evidence_only_comparison(res, rerun_fn(fp_e), "assumed_open", confirmed=bool(confs))
+    if "evidence_only" in ce:
+        res["evidence_ledger"] = costs.build_evidence_ledger(res, kind="scenario")
 
 
 def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostScenario,
@@ -791,6 +799,7 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
         tuple((c.crossing, c.status, c.source, c.owner, c.observed_at) for c in body.closure_confirmations)
         if body.closure_confirmations else None,
         body.include_brief,
+        body.calibrate_counts,
         body.draws,
         body.seed,
         agent_tools.replay_file_version(body.event_id) if is_replay else None,
@@ -819,7 +828,7 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
         net=net, footprint=fp, hours=body.hours, journeys=body.journeys, crossing_traffic=mapped_ct,
         occupancy=occupancy, traffic_mode=body.traffic_mode,
         seasonal_multiplier=body.seasonal_multiplier, value_of_time=body.value_of_time,
-        draws=body.draws, seed=body.seed,
+        draws=body.draws, seed=body.seed, calibrate_counts=body.calibrate_counts,
     )
     if operator_used:
         res["operator_inputs"] = agent_tools.operator_provenance(body.event_id, operator_used)
@@ -828,7 +837,7 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
         lambda footprint: agent_tools.run_scenario(
             net=net, footprint=footprint, hours=body.hours, journeys=body.journeys, crossing_traffic=mapped_ct,
             occupancy=occupancy, traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
-            value_of_time=body.value_of_time, draws=0, seed=body.seed,
+            value_of_time=body.value_of_time, draws=0, seed=body.seed, calibrate_counts=body.calibrate_counts,
         ),
         (lambda: agent_tools.load_replay_fire(net, body.event_id, buffer_m=0)) if is_replay else None,
     )
@@ -940,6 +949,25 @@ async def post_cost_scenario(request: Request, body: CostScenario):
     _check_compute_rate_limit(request)
     try:
         return await asyncio.to_thread(_compute_cost_scenario, request.app.state.net, _engine(request), body)
+    except ValueError as err:
+        raise HTTPException(422, str(err))
+
+
+@app.post("/v1/calibrate/traffic")
+async def post_calibrate_traffic(request: Request, body: TrafficCalibrationRequest):
+    """Leave-one-out OD gravity beta calibration and IPF fit across 2-20 supplied crossing counts."""
+    _check_compute_rate_limit(request)
+    if not 2 <= len(body.crossing_traffic) <= 20:
+        raise HTTPException(422, "crossing_traffic must contain between 2 and 20 crossings.")
+    try:
+        base_net = request.app.state.net
+        net = base_net if body.region == "burgas_south" else await asyncio.to_thread(network.load_region, body.region)
+        for val in body.crossing_traffic.values():
+            assumptions.check_bound("journeys", float(val))
+        mapped_ct = _map_crossing_traffic(base_net, body.region, net, body.crossing_traffic)
+        if not mapped_ct or len(mapped_ct) < 2:
+            raise ValueError("crossing_traffic must resolve to at least 2 distinct crossings.")
+        return await asyncio.to_thread(od_demand.calibrate_gravity_beta, net, mapped_ct)
     except ValueError as err:
         raise HTTPException(422, str(err))
 

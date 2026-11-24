@@ -138,9 +138,15 @@ and names omitted settlements the closure cuts off or delays (lower bound;
 their trips are not in C1), shown in the scenario report and C1 explanation and
 raised in the review checklist (see `docs/cost-model.md`). Road-class default
 traffic now anchors at each closed crossing instead of being spread over all
-place pairs, which had understated road-class C1 and missed trips. Still open:
-validation against held-out counts and lifting the 50-place cap with evidence
-that it changes decisions.
+place pairs, which had understated road-class C1 and missed trips. Added opt-in
+multiplicative IPF count calibration (`calibrate_counts=true`) on the fixed
+no-closure baseline, leave-one-out traffic validation and bounded gravity-beta
+calibration (`POST /v1/calibrate/traffic` with `low_power_warning` when fewer
+than 3 crossings have baseline OD paths), plus a top-level `evidence_ledger`
+on scenarios and repair comparisons summarizing observed/derived/assumed/unknown
+counts, closure shares and up to 3 sensitivity-ranked leverage actions. Still
+open: external validation against held-out real-world AADT / OD surveys and
+lifting the 50-place cap with evidence that it changes decisions.
 
 Next, validate traffic allocation against held-out counts. Compare methods on
 the same fixed baseline; do not silently renormalize away blocked trips.

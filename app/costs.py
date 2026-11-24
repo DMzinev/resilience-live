@@ -538,6 +538,7 @@ def evaluate(
     thresholds: dict[str, float] | None = None,
     draws: int = assumptions.MONTE_CARLO_DRAWS,
     seed: int = assumptions.MONTE_CARLO_SEED,
+    calibrate_counts: bool = False,
 ) -> dict[str, Any]:
     """Compute C1-C6 indirect costs and seeded Monte Carlo P10/P50/P90 ranges."""
     _validate_evaluate_args(
@@ -692,6 +693,7 @@ def evaluate(
             crossing_traffic=od_ct,
             occupancy=eff_occupancy if eff_occupancy is not None else assumptions.DEFAULT_OCCUPANCY,
             hours=dur_hours if dur_hours is not None else 24.0,
+            calibrate_counts=calibrate_counts,
         )
         od_res["traffic_input_source"] = traffic_input_source
         if rc_off_od:
@@ -996,6 +998,7 @@ def evaluate(
             "thresholds": dict(sorted(thresholds.items())) if thresholds else None,
             "draws": draws,
             "seed": seed,
+            **({"calibrate_counts": True} if calibrate_counts else {}),
             "footprint": {
                 "source": footprint.source,
                 "confidence": footprint.confidence,
@@ -1016,7 +1019,7 @@ def evaluate(
         ],
     )
 
-    return {
+    out = {
         "run": run_manifest,
         "hazard": footprint.hazard,
         "event_id": footprint.event_id,
@@ -1184,6 +1187,8 @@ def evaluate(
         "data_gaps_bg": gaps_bg(list(dict.fromkeys(data_gaps))),
         "attribution": [assumptions.CEMS_ATTRIBUTION, assumptions.OSM_ATTRIBUTION],
     }
+    out["evidence_ledger"] = build_evidence_ledger(out, kind="scenario")
+    return out
 
 
 # Tsarevo S1 case study (Road A = X027 on II-99, Road B = X045 on III-9901): values frozen from graph runs on
@@ -3098,7 +3103,7 @@ def compare_repair_options(
         }],
     )
 
-    return _bg_number_grouping({
+    out = {
         "run": comp_run_manifest,
         "case_study": case_study_meta,
         "joint_closure_interaction": joint_interaction,
@@ -3202,4 +3207,320 @@ def compare_repair_options(
                 emergency_logistics_eur_per_person_day, assumptions.DEFAULT_EMERGENCY_LOGISTICS_EUR_PER_PERSON_DAY,
             ),
         )),
-    })
+    }
+    out["evidence_ledger"] = build_evidence_ledger(out, kind="compare")
+    return _bg_number_grouping(out)
+
+
+_PRIORITY_RANK = {"high": 0, "medium": 1, "low": 2}
+_TIER_BG_LABELS = {
+    "life_critical": "жизненоважни",
+    "essential": "основни",
+    "community": "общностни / икономически",
+}
+
+
+def _scenario_leverage_actions(result: dict[str, Any]) -> list[tuple[str, float, dict[str, str]]]:
+    actions: list[tuple[str, float, dict[str, str]]] = []
+    ce = result.get("closure_evidence") or {}
+    assumed_cids = [str(c) for c in (ce.get("assumed_crossings") or [])]
+    eo_rows = [
+        m for m in ((ce.get("evidence_only") or {}).get("metrics") or [])
+        if isinstance(m, dict) and isinstance(m.get("assumed_share"), (int, float)) and m["assumed_share"] > 0
+    ]
+    if eo_rows:
+        top_m = max(eo_rows, key=lambda m: (float(m["assumed_share"]), m.get("key") == "c1_person_hours"))
+        share = float(top_m["assumed_share"])
+        share_pct = round(share * 100.0, 1)
+        cids_txt = ", ".join(assumed_cids[:5]) if assumed_cids else "assumed crossings"
+        cids_bg = ", ".join(assumed_cids[:5]) if assumed_cids else "допуснатите преходи"
+        prio = "high" if share >= 0.25 else "medium"
+        actions.append((prio, 1.0 + share, {
+            "priority": prio,
+            "title_en": f"Confirm {len(assumed_cids)} assumed closure(s) on site" if assumed_cids else "Confirm assumed closures on site",
+            "title_bg": f"Потвърдете на терен {len(assumed_cids)} допуснати затваряния" if assumed_cids else "Потвърдете на терен допуснатите затваряния",
+            "detail_en": (
+                f"{share_pct:g}% of {top_m.get('label', top_m.get('key'))} rests on assumed closures; "
+                f"confirm {cids_txt} with the road operator."
+            ),
+            "detail_bg": (
+                f"{share_pct:g}% от „{top_m.get('label_bg', top_m.get('key'))}“ се основава на допуснати затваряния; "
+                f"потвърдете {cids_bg} с пътния оператор."
+            ),
+        }))
+    elif assumed_cids:
+        is_ev = ce.get("basis") not in ("analyst_selected", None)
+        prio = "high" if is_ev else "medium"
+        cids_txt = ", ".join(assumed_cids[:5])
+        actions.append((prio, 1.1 if is_ev else 0.4, {
+            "priority": prio,
+            "title_en": f"Verify assumed closure status for {cids_txt}",
+            "title_bg": f"Проверете статуса на затваряне за {cids_txt}",
+            "detail_en": (
+                f"{len(assumed_cids)} closed crossing(s) ({cids_txt}) rest on an assumption "
+                f"({ce.get('basis', 'assumed')}); confirm passability on site."
+            ),
+            "detail_bg": (
+                f"{len(assumed_cids)} затворен(и) преход(а) ({cids_txt}) се основават на допускане "
+                f"({ce.get('basis', 'assumed')}); потвърдете проходимостта на терен."
+            ),
+        }))
+
+    comps = result.get("components") or {}
+    c1 = comps.get("C1_detour_delay") or {}
+    c1_status = c1.get("status")
+    od = c1.get("od") or {}
+    unk_cids = [str(c) for c in (od.get("unknown_traffic_crossings") or [])]
+    if c1_status in ("unknown", "unknown_traffic", "partial_traffic"):
+        cids_note = f" ({', '.join(unk_cids[:5])})" if unk_cids else ""
+        score = 1.5 if c1_status in ("unknown", "unknown_traffic") else 1.3
+        actions.append(("high", score, {
+            "priority": "high",
+            "title_en": "Supply observed daily traffic counts for C1",
+            "title_bg": "Добавете наблюдавани дневни преброявания на трафика за C1",
+            "detail_en": (
+                f"C1 traffic status is '{c1_status}'{cids_note}; supply per-crossing daily vehicles "
+                "(crossing_traffic) so detour delay and C6 valuation are not partial or unknown."
+            ),
+            "detail_bg": (
+                f"Статусът на трафика за C1 е „{c1_status}“{cids_note}; задайте дневен трафик по преходи "
+                "(crossing_traffic), за да не остават C1 и C6 частични или неизвестни."
+            ),
+        }))
+    elif c1_status == "assumed_fallback":
+        actions.append(("medium", 0.6, {
+            "priority": "medium",
+            "title_en": "Replace road-class traffic defaults with counts",
+            "title_bg": "Заменете допусканията по клас път с реални преброявания",
+            "detail_en": (
+                "C1 currently uses assumed road-class default volumes; supply observed crossing_traffic "
+                "counts to anchor OD flows."
+            ),
+            "detail_bg": (
+                "C1 в момента използва допуснати стойности по клас път; задайте наблюдавани преброявания в "
+                "crossing_traffic за закотвяне на OD потоците."
+            ),
+        }))
+    else:
+        residuals = od.get("crossing_traffic_residuals") or {}
+        mism = [cid for cid, row in sorted(residuals.items()) if isinstance(row, dict) and row.get("mismatch")]
+        if mism:
+            actions.append(("medium", 0.5, {
+                "priority": "medium",
+                "title_en": "Reconcile OD flows to supplied crossing counts",
+                "title_bg": "Съгласувайте OD потоците със зададените преброявания",
+                "detail_en": (
+                    f"OD assignment differs from supplied counts at {', '.join(mism[:5])}; "
+                    "re-run with calibrate_counts=true or inspect count consistency."
+                ),
+                "detail_bg": (
+                    f"OD разпределението се различава от зададените стойности при {', '.join(mism[:5])}; "
+                    "стартирайте с calibrate_counts=true или проверете преброяванията."
+                ),
+            }))
+
+    if (result.get("assumptions") or {}).get("duration_hours") is None and result.get("closed_edge_count", 0) > 0:
+        actions.append(("high", 1.6, {
+            "priority": "high",
+            "title_en": "Supply closure duration (hours)",
+            "title_bg": "Задайте продължителност на затварянето (часове)",
+            "detail_en": (
+                "Closure duration is unknown; supply expected or observed hours to compute "
+                "time-integrated C1, C3, C4, and C5."
+            ),
+            "detail_bg": (
+                "Продължителността на затварянето е неизвестна; задайте очаквани или наблюдавани часове "
+                "за изчисляване на C1, C3, C4 и C5."
+            ),
+        }))
+
+    tiers = (comps.get("C2_access_loss") or {}).get("tiers") or {}
+    thresh_candidates: list[tuple[float, float, int, int, str, str, dict[str, Any], dict[str, Any]]] = []
+    for tkey, tdict in tiers.items():
+        if not isinstance(tdict, dict) or tdict.get("threshold_min") is None:
+            continue
+        thresh = float(tdict["threshold_min"])
+        for row in tdict.get("threshold_crossings") or ():
+            if not isinstance(row, dict) or row.get("status") != "detour" or row.get("after_min") is None:
+                continue
+            margin = abs(float(row["after_min"]) - thresh)
+            delta = float(row.get("delta_min") or 0.0)
+            thresh_candidates.append((
+                margin,
+                delta,
+                0 if tkey == "life_critical" else 1,
+                -(int(row.get("population") or 0)),
+                str(row.get("name") or ""),
+                tkey,
+                tdict,
+                row,
+            ))
+    if thresh_candidates:
+        margin, _delta, _, _, _, tkey, tdict, row = min(thresh_candidates)
+        thresh = float(tdict["threshold_min"])
+        prio = "high" if (tkey == "life_critical" and margin <= 5.0) else "medium"
+        tlabel = tdict.get("label") or tkey
+        tlabel_bg = _TIER_BG_LABELS.get(tkey, str(tlabel))
+        delta_s = f"+{row['delta_min']:g}" if row.get("delta_min") is not None else "?"
+        pop_s = f"{row['population']:,}" if row.get("population") is not None else "unknown"
+        pop_bg = f"{row['population']:,}" if row.get("population") is not None else "неизвестно"
+        actions.append((prio, 1.2 - min(margin, 15.0) / 30.0, {
+            "priority": prio,
+            "title_en": f"Verify travel time near {thresh:g}-min threshold ({row['name']})",
+            "title_bg": f"Проверете времето за пътуване край прага {thresh:g} мин ({row['name']})",
+            "detail_en": (
+                f"{row['name']} ({pop_s} residents) crosses the {tlabel} {thresh:g}-min threshold from "
+                f"{row['before_min']} to {row['after_min']} min ({delta_s} min); confirm road speed and facility access."
+            ),
+            "detail_bg": (
+                f"{row['name']} ({pop_bg} жители) преминава прага от {thresh:g} мин за {tlabel_bg} услуги от "
+                f"{row['before_min']} на {row['after_min']} мин ({delta_s} мин); потвърдете скоростта и достъпа."
+            ),
+        }))
+
+    cov = od.get("coverage") or {}
+    excl = cov.get("excluded_places_affected") or []
+    if excl:
+        names = ", ".join(str(r.get("name")) for r in excl[:4])
+        excl_pop = int(cov.get("excluded_population_affected") or sum(r.get("population") or 0 for r in excl))
+        actions.append(("medium", 0.7, {
+            "priority": "medium",
+            "title_en": f"Account for {len(excl)} omitted OD settlement(s)",
+            "title_bg": f"Отчетете {len(excl)} изключени селища извън OD модела",
+            "detail_en": (
+                f"{len(excl)} settlement(s) outside the {cov.get('node_limit', 50)}-place OD limit "
+                f"({names}; population {excl_pop:,}) are cut off or delayed; their trips are not in C1."
+            ),
+            "detail_bg": (
+                f"{len(excl)} селища извън лимита от {cov.get('node_limit', 50)} места в OD модела "
+                f"({names}; население {excl_pop:,}) губят връзка или се бавят; пътуванията им не са в C1."
+            ),
+        }))
+    return actions
+
+
+def _compare_leverage_actions(result: dict[str, Any]) -> list[tuple[str, float, dict[str, str]]]:
+    actions: list[tuple[str, float, dict[str, str]]] = []
+    comp = result.get("comparison") or {}
+    rst = comp.get("ranking_stress_test") or {}
+    crit = rst.get("critical_switch")
+    if isinstance(crit, dict):
+        w_en, w_bg = _DECISION_LABELS.get(crit.get("winner_code"), (str(crit.get("winner_code")), str(crit.get("winner_code"))))
+        v_txt = _stress_value_text(float(crit["value"]))
+        b_txt = _stress_value_text(float(crit["base_value"]))
+        pct = f" ({crit['change_pct']:+.1f}%)" if crit.get("change_pct") is not None else ""
+        dir_en, dir_bg = ("below", "под") if crit.get("side") == "low" else ("above", "над")
+        within = bool(crit.get("within_band"))
+        chg = abs(float(crit["change_pct"])) if crit.get("change_pct") is not None else math.inf
+        prio = "high" if within or chg <= 25.0 else "medium"
+        actions.append((prio, 1.5 if prio == "high" else 0.8, {
+            "priority": prio,
+            "title_en": f"Verify {crit['label_en']} (critical ranking switch)",
+            "title_bg": f"Проверете „{crit['label_bg']}“ (критичен праг за обръщане)",
+            "detail_en": (
+                f"Smallest single change that flips the ranking: moving {crit['label_en']} from {b_txt} "
+                f"{dir_en} {v_txt} {crit['unit_en']}{pct} makes {w_en} lowest."
+            ),
+            "detail_bg": (
+                f"Най-малката самостоятелна промяна, която обръща класирането: промяна на „{crit['label_bg']}“ "
+                f"от {b_txt} {dir_bg} {v_txt} {crit['unit_bg']}{pct} прави „{w_bg}“ с най-нисък разход."
+            ),
+        }))
+
+    jst = comp.get("joint_stress_test") or {}
+    drivers = jst.get("drivers") or []
+    if jst.get("status") not in (None, "not_applicable") and drivers:
+        drv = drivers[0]
+        rho = float(drv["spearman_rho"])
+        held = jst.get("held_share")
+        prio = "high" if (abs(rho) >= 0.4 or (isinstance(held, (int, float)) and held < 0.8)) else "medium"
+        held_str = f"{held * 100:.0f}%" if isinstance(held, (int, float)) else "unknown"
+        held_bg = f"{held * 100:.0f}%" if isinstance(held, (int, float)) else "неизвестен дял"
+        fav_en = drv.get("favours_base_when", "higher")
+        fav_bg = "по-висока" if fav_en == "higher" else "по-ниска"
+        actions.append((prio, 1.2 if prio == "high" else 0.7, {
+            "priority": prio,
+            "title_en": f"Narrow uncertainty on {drv['label_en']} (top joint driver)",
+            "title_bg": f"Стеснете несигурността за „{drv['label_bg']}“ (водещ фактор)",
+            "detail_en": (
+                f"Top Spearman driver of ranking margin in joint stress draws (ρ = {rho:+.2f}, "
+                f"base leader holds in {held_str} of draws; favours base when {fav_en})."
+            ),
+            "detail_bg": (
+                f"Водещ фактор на Спирман за разликата при съвместните тегления (ρ = {rho:+.2f}, "
+                f"базовият лидер води в {held_bg} от тегленията; благоприятства базата при {fav_bg} стойност)."
+            ),
+        }))
+
+    gaps = [g for g in (result.get("data_gaps") or []) if isinstance(g, str)]
+    gaps_bg_list = [g for g in (result.get("data_gaps_bg") or []) if isinstance(g, str)]
+    if gaps:
+        def _is_missing_gap(text: str) -> bool:
+            low = text.lower()
+            return ("missing required" in low) or ("unknown" in low)
+
+        best_idx = min(range(len(gaps)), key=lambda i: (0 if _is_missing_gap(gaps[i]) else 1, i))
+        gap_en = gaps[best_idx]
+        gap_bg = gaps_bg_list[best_idx] if best_idx < len(gaps_bg_list) else gap_en
+        is_missing = _is_missing_gap(gap_en)
+        prio = "high" if is_missing else "medium"
+        actions.append((prio, 1.4 if is_missing else 0.5, {
+            "priority": prio,
+            "title_en": "Resolve missing or unknown comparison gap" if is_missing else "Review comparison scope limitation",
+            "title_bg": "Попълнете липсващи или неизвестни данни" if is_missing else "Прегледайте ограничението на обхвата",
+            "detail_en": gap_en,
+            "detail_bg": gap_bg,
+        }))
+    return actions
+
+
+def build_evidence_ledger(result: dict[str, Any], *, kind: str) -> dict[str, Any]:
+    """Summarize observed/derived/assumed/unknown evidence counts and top-3 leverage actions."""
+    if kind not in ("scenario", "compare"):
+        raise ValueError(f"Unsupported evidence ledger kind: {kind}")
+
+    ce = result.get("closure_evidence")
+    if isinstance(ce, dict):
+        ce_counts = ce.get("counts") or {}
+        counts = {
+            "observed": int(ce_counts.get("observed") or 0),
+            "derived": int(ce_counts.get("derived") or 0),
+            "assumed": int(ce_counts.get("assumed") or 0),
+            "unknown": int(ce_counts.get("unknown") or 0),
+        }
+    elif kind == "compare":
+        frozen = ((result.get("case_study") or {}).get("frozen_inputs") or {})
+        assumed_n = sum(1 for k in ("road_a_crossing", "road_b_crossing") if frozen.get(k)) or 2
+        counts = {
+            "observed": 0,
+            "derived": 0,
+            "assumed": assumed_n,
+            "unknown": len(result.get("data_gaps") or []),
+        }
+    else:
+        counts = {"observed": 0, "derived": 0, "assumed": 0, "unknown": 0}
+
+    total_classified = counts["observed"] + counts["derived"] + counts["assumed"]
+    if total_classified > 0:
+        closure_shares = {
+            k: round(counts[k] / total_classified, 3)
+            for k in ("observed", "derived", "assumed")
+        }
+    else:
+        closure_shares = {"observed": 0.0, "derived": 0.0, "assumed": 0.0}
+
+    raw_actions = (
+        _scenario_leverage_actions(result)
+        if kind == "scenario"
+        else _compare_leverage_actions(result)
+    )
+    ranked = sorted(
+        enumerate(raw_actions),
+        key=lambda item: (_PRIORITY_RANK[item[1][0]], -item[1][1], item[0]),
+    )
+    return {
+        "kind": kind,
+        "counts": counts,
+        "closure_shares": closure_shares,
+        "top_leverage_actions": [item[1][2] for item in ranked[:3]],
+    }

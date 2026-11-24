@@ -1,6 +1,6 @@
 # API v1
 
-Интерактивна документация при работещ сървър: `/docs`. Изчислителните заявки (`/v1/scenario`, `/v1/costs/*`, `/v1/analyst/explain`, `/v1/hazards/{id}/footprint`, `/v1/galileo/cap/*`) са ограничени до 30 на минута от един адрес.
+Интерактивна документация при работещ сървър: `/docs`. Изчислителните заявки (`/v1/scenario`, `/v1/costs/*`, `/v1/calibrate/traffic`, `/v1/analyst/explain`, `/v1/hazards/{id}/footprint`, `/v1/galileo/cap/*`) са ограничени до 30 на минута от един адрес.
 
 | Метод и път | Предназначение |
 |---|---|
@@ -21,6 +21,7 @@
 | `GET /v1/hazards` | живи инциденти и пакетирани реплей събития |
 | `GET /v1/hazards/{event_id}/footprint` | `HazardFootprint` (затворени ребра, обекти, пропуски) |
 | `POST /v1/costs/scenario` | разходи C1–C6 + картов слой с диапазон P10–P90; `crossings` са ID от `burgas_south` за вариантите `burgas_south_*` и собствени ID за `gabrovo` и `emsr738` |
+| `POST /v1/calibrate/traffic` | калибриране на гравитационния параметър `beta` по leave-one-out крос-валидация и IPF напасване за 2–20 прехода с броене |
 | `POST /v1/hazards/upload` | сечение на качен GeoJSON полигон с пътната мрежа + C1–C6, `closure_confirmations` и по избор `include_brief` |
 | `POST /v1/costs/compare` | условно сравнение Път А / Път Б (казус Царево по подразбиране или `region` + `crossing_a` + `crossing_b`); `comparison.decision_criteria` дава отделно евро без изолация и човеко-дни изолация, Парето набор и праг на стойността на изолацията |
 | `POST /v1/priority/plan` | много-екипен и бюджетен план за ремонти по регион (вкл. болничен филтър и тегла B/C/A) |
@@ -149,6 +150,30 @@ invalidate results even when its size and modification time are unchanged.
 Cached nested outputs are copied on storage and retrieval. Analyst cache keys
 also include the selected provider configuration; external LLM processing
 remains opt-in.
+
+`POST /v1/costs/scenario` accepts an optional boolean `calibrate_counts`
+(default `false`). When `true` alongside `crossing_traffic` (or
+`traffic_mode: "road_class_default"`), OD pair flows traversing counted
+crossings are scaled via multiplicative Iterative Proportional Fitting (Furness
+projection) on the fixed no-closure baseline, surfacing convergence and residual
+diagnostics in `components.C1_detour_delay.od.ipf_calibration`. Existing default
+(`calibrate_counts: false`) flows and `run_id` hashes are unchanged.
+
+`POST /v1/calibrate/traffic` accepts `{"region": "burgas_south", "crossing_traffic": {...}}`
+with 2 to 20 crossing counts (each in `0..200000` vehicles/day; `burgas_south`
+IDs are mapped automatically onto `burgas_south_*` variants). It evaluates
+leave-one-out traffic validation over the 17-point grid `[0.02, ..., 0.10]` and
+returns `default_beta`, `best_beta`, `default_beta_mape_pct`,
+`best_beta_mape_pct`, `improvement_pct_points`, `ipf_feasible`,
+`ipf_converged`, `ipf_max_abs_residual`, `loo_rows`, `ipf_residuals`, `grid`,
+`low_power_warning` (`true` when fewer than 3 crossings have baseline OD paths),
+and bilingual caveats (`caveat_en`, `caveat_bg`).
+
+Both `POST /v1/costs/scenario` and `POST /v1/costs/compare` return a top-level
+`evidence_ledger` summarizing `counts` (`observed`, `derived`, `assumed`,
+`unknown`), `closure_shares`, and up to three sensitivity-ranked bilingual
+`top_leverage_actions` (`priority`, `title_en`, `title_bg`, `detail_en`,
+`detail_bg`).
 
 ## Пример
 

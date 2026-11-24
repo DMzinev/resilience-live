@@ -251,6 +251,7 @@ def run_scenario(
     value_of_time: float | None = None,
     draws: int = assumptions.MONTE_CARLO_DRAWS,
     seed: int = assumptions.MONTE_CARLO_SEED,
+    calibrate_counts: bool = False,
 ) -> dict[str, Any]:
     """Run deterministic indirect-cost evaluation (C1-C6 + Monte Carlo P10/P50/P90)."""
     net = net or network.load()
@@ -276,6 +277,7 @@ def run_scenario(
         value_of_time=value_of_time,
         draws=draws,
         seed=seed,
+        calibrate_counts=calibrate_counts,
     )
 
 
