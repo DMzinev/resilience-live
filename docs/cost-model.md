@@ -101,6 +101,32 @@ places (2.3% of known population, plus 26 places without population data), and
 example X042 cuts off Asparuhovo and Sarnevo, which C3 also counts as isolated.
 The bundled Burgas South extract is fully covered.
 
+### Closure evidence: observed, derived and assumed closures
+
+Every scenario labels each closed crossing by the evidence behind it
+(`closure_evidence`):
+
+| Basis | How the closure is known | Class |
+|---|---|---|
+| `closure_record` | Closure record or operator confirmation in the live incident (fusion F1) | observed |
+| `observed_hazard` | Flooding, road damage, a restriction or a report at the crossing (F2/F3); the closure is inferred | derived |
+| `hazard_footprint`, inside | Road inside or touching the mapped hazard extent | derived |
+| `hazard_footprint`, buffer only | Road closed only by the safety buffer around the extent | assumed |
+| `early_warning` | Early warning or context only (F4) | assumed |
+| `analyst_selected` | Crossing list chosen by the analyst (what-if or historical reconstruction) | assumed |
+| `unspecified` | No provenance supplied | assumed |
+
+Before this change, analyst crossing lists and live incidents were costed as
+"Road agency (DATEX II) / Operator confirmation" with confidence `reported`
+whatever the evidence. Analyst lists now carry confidence `assumed` and a
+what-if source; live incidents name their rule and evidence sources. When any
+closure outside an analyst list is assumed, a data gap and a review-checklist
+item name the crossings to confirm with the road operator. On EMSR738, X060 is
+inside the burnt area while X059 (111 m) and X061 (163 m) are closed only by
+the 500 m buffer, so 2 of 3 closed crossings and 6 of 18 closed edges rest on
+the buffer assumption. Cost values are unchanged; this labels the basis of the
+existing estimate.
+
 When supplied traffic includes a closed crossing that no baseline OD path
 uses, the model cannot estimate its disruption: C1 and missed trips are unknown,
 not zero, and no C6 amount is reported. Where other affected flows lack an

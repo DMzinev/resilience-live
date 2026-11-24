@@ -244,6 +244,14 @@ async function main() {
     Object.assign(fullCov.components.C1_detour_delay.od.coverage, { populated_places: 35, modelled_places: 35, unknown_population_places: 0, excluded_places_affected: [], excluded_population_affected: 0 });
     const fullCovCards = context.costCardsHtml(fullCov, null, false);
     assert(fullCovCards.includes(language === "en" ? "The OD model covers all 35 populated places" : "OD моделът обхваща всички 35 населени места") && !fullCovCards.includes("omitted affected"), `${language}: complete OD coverage must be stated plainly`);
+    assert(cost.closure_evidence && cost.closure_evidence.basis === "hazard_footprint", "S2 response must carry hazard-footprint closure evidence");
+    assert(cards.includes(language === "en" ? "Closure evidence: 0 observed · 1 derived · 2 assumed" : "Основание за затварянията: 0 наблюдавани · 1 изведени · 2 допуснати"), `${language}: missing closure evidence summary`);
+    assert(cards.includes(language === "en" ? `buffer only (111${dec}2)` : `само в буфера (111${dec}2)`) && cards.includes(language === "en" ? "inside extent (0)" : "в обхвата (0)"), `${language}: closure evidence must split inside-extent from buffer-only crossings`);
+    assert(cards.includes(context.esc(language === "en" ? cost.closure_evidence.note : cost.closure_evidence.note_bg)), `${language}: missing localized closure evidence note`);
+    const incCost = structuredClone(cost);
+    incCost.closure_evidence = { basis: "closure_record", class: "observed", source: "Live incident X1-1", counts: { observed: 1, derived: 0, assumed: 0 }, note: "Closure record.", note_bg: "Запис за затваряне.", incident: { id: "X1-1", status: "confirmed", evidence: [{ kind: "closure", source: "Operator <b>", observed_at: "2026-11-24T01:00:00Z" }] }, crossings: [{ id: "X1", name: "Bridge <i>", road: "I-9", class: "observed" }] };
+    const incCards = context.costCardsHtml(incCost, null, false);
+    assert(incCards.includes(language === "en" ? "Closure evidence: 1 observed · 0 derived · 0 assumed" : "Основание за затварянията: 1 наблюдавани · 0 изведени · 0 допуснати") && incCards.includes("closure · Operator &lt;b&gt; · 2026-11-24T01:00:00Z") && incCards.includes("Bridge &lt;i&gt;") && !incCards.includes("Bridge <i>") && !incCards.includes("distance, m") && !incCards.includes("разстояние, м"), `${language}: wrong incident closure evidence rendering`);
 
     context.popupCost = structuredClone(unsupportedCost);
     context.popupCost.map_overlay = null;

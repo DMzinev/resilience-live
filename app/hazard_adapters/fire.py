@@ -100,6 +100,7 @@ def from_geojson(
         displaced_places=displaced_places,
         data_gaps=gaps,
         buffer_m=buf,
+        closure_basis={"basis": "hazard_footprint"},
     )
 
 

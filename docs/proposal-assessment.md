@@ -278,6 +278,20 @@ affects; the scenario report, C1 explanation, data gaps and review checklist
 show it in English and Bulgarian. C1 values are unchanged; this discloses the
 scope of the existing estimate rather than extending it.
 
+### Later follow-up: observed, derived and assumed closures (24 Nov 2026)
+
+The "satellite flags, human confirms" principle (Proposal v2) requires the cost to
+say whether a closure was observed or assumed. The implementation costed
+analyst crossing lists and suspected live incidents with the source "Road agency
+(DATEX II) / Operator confirmation" and confidence `reported`, so a what-if
+looked like a reported closure. Each scenario now carries `closure_evidence`,
+which classes every closed crossing as observed, derived or assumed from the
+fusion evidence, the mapped hazard extent (inside versus buffer only) or the
+analyst's selection. On EMSR738, 2 of 3 closed crossings are closed only by the
+500 m buffer. Assumed closures raise a data gap and a review-checklist item; the
+scenario report shows the split in English and Bulgarian. Cost values are
+unchanged.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

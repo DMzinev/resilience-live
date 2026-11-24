@@ -122,7 +122,7 @@ def get_footprint(
     """Return a HazardFootprint dict for a live incident, replay event, or crossing list."""
     net = net or (engine.net if engine else network.load())
     if crossing_ids:
-        fp = flood.from_closures(
+        fp = flood.analyst_closures(
             net,
             crossing_ids,
             event_id=event_id,
@@ -133,12 +133,12 @@ def get_footprint(
     if engine is not None and engine.snapshot:
         for inc in engine.snapshot.get("incidents") or []:
             if inc["id"] == event_id or inc["crossing"] == event_id:
-                fp = flood.from_closures(
+                fp = flood.incident_closures(
                     net,
                     [inc["crossing"]],
+                    inc,
                     event_id=inc["id"],
                     duration_hours=hours if hours is not None else (inc.get("params") or {}).get("expected_hours") or 24.0,
-                    confidence="reported",
                     notes=[f"Live incident status={inc['status']} ({inc.get('rule')})"],
                 )
                 return fp.to_dict()
@@ -223,12 +223,17 @@ def operator_provenance(event_id: str | None, used: dict[str, float]) -> dict[st
 
 
 def operator_footprint(net, crossing_ids: list[str], event_id: str, hours: float | None,
-                       operator: dict[str, float]) -> HazardFootprint:
-    """Closure footprint for a live incident; the operator's expected_hours fills a missing duration."""
+                       operator: dict[str, float], incident: dict[str, Any] | None = None) -> HazardFootprint:
+    """Closure footprint for a live incident; the operator's expected_hours fills a missing duration.
+
+    The closure basis comes from the incident's fused evidence (closure record, observed hazard or
+    early warning only).
+    """
     if hours is None and operator.get("expected_hours") is not None:
-        return flood.from_closures(net, crossing_ids, event_id=event_id, duration_hours=operator["expected_hours"],
-                                   duration_source="operator report (expected_hours)")
-    return flood.from_closures(net, crossing_ids, event_id=event_id, duration_hours=hours)
+        return flood.incident_closures(net, crossing_ids, incident, event_id=event_id,
+                                       duration_hours=operator["expected_hours"],
+                                       duration_source="operator report (expected_hours)")
+    return flood.incident_closures(net, crossing_ids, incident, event_id=event_id, duration_hours=hours)
 
 
 def run_scenario(
@@ -250,7 +255,7 @@ def run_scenario(
     """Run deterministic indirect-cost evaluation (C1-C6 + Monte Carlo P10/P50/P90)."""
     net = net or network.load()
     if footprint is None and crossings:
-        footprint = flood.from_closures(
+        footprint = flood.analyst_closures(
             net,
             crossings,
             event_id=",".join(crossings),

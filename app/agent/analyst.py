@@ -400,7 +400,7 @@ def explain_scenario(
             fp_dict = tools.get_footprint(event_id, engine=source, net=eff_net, hours=hours)
             cids = fp_dict.get("affected_crossings") or []
             operator = tools.operator_inputs(inc)
-            fp_obj = tools.operator_footprint(eff_net, cids, event_id, hours, operator)
+            fp_obj = tools.operator_footprint(eff_net, cids, event_id, hours, operator, incident=inc)
             crossing_traffic, occupancy, operator_used = tools.apply_operator_inputs(
                 eff_net, fp_obj, operator, hours=hours, journeys=journeys, crossing_traffic=None,
                 occupancy=occupancy, traffic_mode=traffic_mode,

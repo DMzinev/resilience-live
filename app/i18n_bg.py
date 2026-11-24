@@ -63,6 +63,9 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
                 r"their trips are not in C1\.$"),
      "Населени места извън лимита на OD модела от {limit} места (население {pop}), които губят връзка "
      "или пътуват по-дълго до най-близкото моделирано място: {n}; техните пътувания не са в C1."),
+    (re.compile(r"^(?P<n>\d+) of (?P<m>\d+) closed crossing\(s\) rest on an assumption, "
+                r"not an observation at the road: (?P<names>.+)\.$"),
+     "{n} от {m} затворени прехода се основават на допускане, а не на наблюдение на пътя: {names}."),
     (re.compile(r"^Unknown traffic volume for closed crossing\(s\): (?P<ids>.*); "
                 r"unanchored flows excluded and not valued in EUR\.$"),
      "Неизвестен трафик за затворени участъци: {ids}; незакотвените потоци са изключени и не са остойностени в EUR."),

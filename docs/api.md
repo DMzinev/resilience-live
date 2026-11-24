@@ -83,6 +83,18 @@ When C1 uses the OD model, `components.C1_detour_delay.od.coverage` reports
 `before_min`, `after_min`, `delta_min` to the nearest modelled place) and
 `excluded_population_affected`. Omitted settlements' trips are not in C1.
 
+Every scenario response carries a top-level `closure_evidence` object:
+`basis` (`closure_record`, `observed_hazard`, `early_warning`,
+`hazard_footprint`, `analyst_selected` or `unspecified`), overall `class`,
+`source`, `confidence`, `event_id`, `crossings` (rows: `id`, `name`, `road`,
+`class`, plus `position` and `distance_m` for a mapped hazard extent), `counts`
+per class (`observed`, `derived`, `assumed`), `assumed_crossings` and an
+English/Bulgarian `note`. A mapped extent also reports `buffer_m`,
+`edges_inside`, `edges_buffer_only`, `facilities_closed` and
+`settlements_in_footprint`; a live incident adds `incident` with its rule and up
+to 10 evidence entries. The run manifest records the basis in
+`inputs.footprint.closure_basis`.
+
 The S1 `map_overlay.interim_route` also excludes closed life-critical facilities.
 A destination at the settlement's graph node has zero travel time and may have
 no polyline coordinates. The alternative 4x4 reference network is evaluated only

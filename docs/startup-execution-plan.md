@@ -109,6 +109,16 @@ meaningful unknown/no-overlap distinctions and test coordinate systems,
 timestamps, geometry boundaries, incomplete feeds and changed replay files.
 Updating a source must invalidate every dependent cache.
 
+Delivered: every scenario response carries `closure_evidence`, which labels each
+closed crossing observed (closure record or operator confirmation), derived
+(observed hazard at the road, or inside a mapped hazard extent) or assumed
+(early warning only, safety buffer only, or analyst-selected). Analyst crossing
+lists are now labelled as what-if or historical reconstructions instead of
+reported road-agency closures. Assumed closures raise a data gap, show in the
+scenario report and add a review checklist item (see `docs/cost-model.md`).
+Still open: reporting the share of cost that rests on assumed closures, and
+operator confirmation workflows for buffer-only closures.
+
 ### B. C1 demand and transport effects
 
 Expose OD coverage, omitted populated nodes, count-assignment residuals,

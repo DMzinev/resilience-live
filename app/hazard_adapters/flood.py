@@ -12,7 +12,28 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .. import assumptions
-from .base import DurationEstimate, EdgeRef, HazardFootprint, match_network_to_geometry
+from .base import DurationEstimate, EdgeRef, HazardFootprint, incident_closure_basis, match_network_to_geometry
+
+ANALYST_SOURCE = "Analyst-selected closures (what-if or historical reconstruction)"
+
+
+def analyst_closures(net, crossing_ids: list[str], **kwargs: Any) -> HazardFootprint:
+    """Closures an analyst chose: nothing in the input says the crossings are closed."""
+    return from_closures(net, crossing_ids, source=ANALYST_SOURCE, confidence="assumed",
+                         closure_basis={"basis": "analyst_selected"}, **kwargs)
+
+
+def incident_closures(net, crossing_ids: list[str], incident: dict[str, Any] | None,
+                      **kwargs: Any) -> HazardFootprint:
+    """Closures of a live incident, labelled with what its fused evidence actually shows."""
+    basis = incident_closure_basis(incident)
+    inc = basis.get("incident") or {}
+    sources = sorted({str(e.get("source")) for e in inc.get("evidence") or [] if e.get("source")})
+    source = f"Live incident {inc.get('id')}: {inc.get('rule')}" if inc else "Live incident (record unavailable)"
+    if sources:
+        source += f"; evidence from {', '.join(sources)}"
+    confidence = "reported" if basis["basis"] in ("closure_record", "observed_hazard") else "assumed"
+    return from_closures(net, crossing_ids, source=source, confidence=confidence, closure_basis=basis, **kwargs)
 
 
 def from_closures(
@@ -28,9 +49,15 @@ def from_closures(
     p90_hours: float | None = None,
     confidence: str = "reported",
     notes: list[str] | None = None,
+    closure_basis: dict[str, Any] | None = None,
 ) -> HazardFootprint:
-    """Build a HazardFootprint from reported/confirmed crossing closures."""
+    """Build a HazardFootprint from a list of closed crossings.
+
+    closure_basis records what the closures rest on (see base.CLOSURE_CLASS); without it the
+    closures are 'unspecified' and treated as assumed.
+    """
     obs = observed_at or datetime.now(timezone.utc)
+    basis = dict(closure_basis or {"basis": "unspecified"})
     if not crossing_ids:
         return HazardFootprint(
             hazard="flood",
@@ -49,6 +76,7 @@ def from_closures(
             ),
             notes=list(notes or []) + ["No closed crossings supplied; status unknown without feed input."],
             data_gaps=["No closure or flood polygon inputs supplied."],
+            closure_basis=basis,
         )
 
     unknown = [cid for cid in crossing_ids if cid not in net.crossings]
@@ -90,6 +118,7 @@ def from_closures(
         ),
         notes=list(notes or []),
         affected_crossings=list(dict.fromkeys(crossing_ids)),
+        closure_basis=basis,
     )
 
 
@@ -167,4 +196,5 @@ def from_geojson(
         displaced_places=displaced_places,
         data_gaps=gaps,
         buffer_m=buf,
+        closure_basis={"basis": "hazard_footprint"},
     )

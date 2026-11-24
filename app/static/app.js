@@ -2312,6 +2312,32 @@ function odCoverageHtml(od) {
     </details>`;
 }
 
+function closureEvidenceHtml(ce) {
+  const rows = ce && Array.isArray(ce.crossings) ? ce.crossings : [];
+  if (!rows.length) return "";
+  const n = ce.counts || {};
+  const cls = { observed: tr("наблюдавано", "observed"), derived: tr("изведено", "derived"), assumed: tr("допуснато", "assumed") };
+  const pos = { inside: tr("в обхвата", "inside extent"), buffer: tr("само в буфера", "buffer only"), unknown: tr("неизвестно", "unknown") };
+  const pill = (c) => `<span class="pill st-${c === "observed" ? "reopened" : c === "derived" ? "reported" : "suspected"}">${esc(cls[c] || c)}</span>`;
+  const geo = ce.basis === "hazard_footprint";
+  const summary = tr(
+    `Основание за затварянията: ${n.observed || 0} наблюдавани · ${n.derived || 0} изведени · ${n.assumed || 0} допуснати`,
+    `Closure evidence: ${n.observed || 0} observed · ${n.derived || 0} derived · ${n.assumed || 0} assumed`,
+  );
+  const m1 = (v) => esc(Number(v).toLocaleString(locale(), { maximumFractionDigits: 1 }));
+  const inc = ce.incident;
+  return `<details class="drawer"${n.assumed ? " open" : ""}>
+      <summary>${esc(summary)} <span>▾</span></summary>
+      <p class="muted">${esc(tr(ce.note_bg || ce.note, ce.note))}</p>
+      <p class="muted">${esc(tr("Източник:", "Source:"))} ${esc(ce.source || "—")}${geo && ce.buffer_m != null ? ` · ${esc(tr(`буфер ${ce.buffer_m} м; ${ce.edges_inside} ребра в обхвата, ${ce.edges_buffer_only} само в буфера`, `buffer ${ce.buffer_m} m; ${ce.edges_inside} edges inside the extent, ${ce.edges_buffer_only} in the buffer only`))}` : ""}</p>
+      ${inc && Array.isArray(inc.evidence) && inc.evidence.length ? `<p class="muted">${esc(tr(`Инцидент ${inc.id} (${inc.status}), доказателства:`, `Incident ${inc.id} (${inc.status}), evidence:`))} ${inc.evidence.map((e) => esc(`${e.kind || "?"} · ${e.source || "?"}${e.observed_at ? ` · ${e.observed_at}` : ""}`)).join("; ")}</p>` : ""}
+      <div class="table-wrap"><table>
+        <tr><th>${tr("Преход", "Crossing")}</th><th>${tr("Път", "Road")}</th><th>${tr("Основание", "Basis")}</th>${geo ? `<th>${tr("Положение (разстояние, м)", "Position (distance, m)")}</th>` : ""}</tr>
+        ${rows.map((r) => `<tr><td>${esc(r.name || r.id)} <span class="muted">(${esc(r.id)})</span></td><td>${esc(r.road || "—")}</td><td>${pill(r.class)}</td>${geo ? `<td>${esc(pos[r.position] || r.position || "—")}${r.distance_m == null ? "" : ` (${m1(r.distance_m)})`}</td>` : ""}</tr>`).join("")}
+      </table></div>
+    </details>`;
+}
+
 function costCardsHtml(cost, brief, compact = true) {
   if (SCEN_STATE.loading || SCEN_STATE.uploadLoading) return `<div class="card muted" role="status">${tr("Изчисляване на сценария…", "Computing scenario…")}</div>`;
   const staleBanner = SCEN_STATE.error ? staleBannerHtml(cost ? SCEN_STATE.costAt : null, SCEN_STATE.error, "retryScenario") : "";
@@ -2436,6 +2462,7 @@ function costCardsHtml(cost, brief, compact = true) {
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>
     ${/^c[1-5]$/.test(WHY_KEY || "") ? whyCardHtml(WHY_KEY, cost, null) : ""}
+    ${closureEvidenceHtml(cost.closure_evidence)}
     ${partialTrafficHtml}${partialPopulationHtml}${unservedBadgeHtml}${odLineHtml}${c1.c1_method === "od_gravity" ? odCoverageHtml(od) : ""}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(tr(ov.interim_route.label_bg || ov.interim_route.label, ov.interim_route.label))}</div>` : ""}
     ${ov.interim_route_note ? `<div class="card txt-warn">${esc(tr("Няма моделиран маршрут до отворен жизненоважен обект в избраната мрежа. Алтернативата 4x4 не е оценена за полигонни заливания или затворени обекти.", ov.interim_route_note))}</div>` : ""}

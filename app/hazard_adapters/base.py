@@ -57,6 +57,8 @@ class HazardFootprint:
     displaced_places: list[dict[str, Any]] = field(default_factory=list)
     data_gaps: list[str] = field(default_factory=list)
     buffer_m: float = 0.0
+    # What the closures rest on: {"basis": one of CLOSURE_CLASS, "incident": {...} for live incidents}
+    closure_basis: dict[str, Any] = field(default_factory=dict)
 
     def closed_edge_indices(self) -> frozenset[int]:
         return frozenset(ref.edge_index for ref in self.closed_edges)
@@ -80,7 +82,60 @@ class HazardFootprint:
             "notes": list(self.notes),
             "data_gaps": list(self.data_gaps),
             "has_overlap": bool(self.closed_edges or self.closed_facilities or self.displaced_places),
+            "closure_basis": dict(self.closure_basis),
         }
+
+
+# observed: a record says the crossing is closed. derived: the closure is inferred from a hazard
+# observed at the road. assumed: nothing was observed at the road (safety buffer, early warning,
+# analyst what-if or a closure list without provenance).
+CLOSURE_CLASS = {
+    "closure_record": "observed",
+    "observed_hazard": "derived",
+    "hazard_footprint": "derived",
+    "early_warning": "assumed",
+    "analyst_selected": "assumed",
+    "unspecified": "assumed",
+}
+_STRONG_HAZARD_KINDS = {"inundation", "hazard_on_road", "restriction", "report"}
+
+
+def _text(value: Any, limit: int = 300) -> str | None:
+    return None if value is None else str(value)[:limit]
+
+
+def incident_closure_basis(incident: dict[str, Any] | None) -> dict[str, Any]:
+    """Closure basis of a live incident from the evidence fusion used (rules F1-F4).
+
+    A closure record or operator confirmation is an observed closure; observed flooding, road
+    damage, a restriction or a report is a hazard from which the closure is derived; anything
+    else (an early warning or context only) leaves the closure assumed. A record without an
+    evidence list falls back to the fusion rule it was opened under.
+    """
+    if not isinstance(incident, dict):
+        return {"basis": "unspecified"}
+    evidence = [e for e in incident.get("evidence") or [] if isinstance(e, dict)]
+    kinds = {e.get("kind") for e in evidence}
+    rule = str(incident.get("rule") or "")
+    if "closure" in kinds or (not evidence and rule.startswith("F1")):
+        basis = "closure_record"
+    elif kinds & _STRONG_HAZARD_KINDS or (not evidence and rule[:2] in ("F2", "F3")):
+        basis = "observed_hazard"
+    else:
+        basis = "early_warning"
+    return {
+        "basis": basis,
+        "incident": {
+            "id": _text(incident.get("id"), 80),
+            "status": _text(incident.get("status"), 40),
+            "rule": _text(incident.get("rule"), 120),
+            "opened_at": _text(incident.get("opened_at"), 40),
+            "evidence": [
+                {k: _text(e.get(k)) for k in ("signal", "source", "kind", "confidence", "observed_at", "ref")}
+                for e in evidence[:10]
+            ],
+        },
+    }
 
 
 # ---------------------------------------------------------------------------

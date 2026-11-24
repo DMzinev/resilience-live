@@ -18,7 +18,7 @@ from typing import Any
 from . import assumptions, config, network, od_demand
 from .geo import percentile
 from .i18n_bg import gaps_bg
-from .hazard_adapters.base import DurationEstimate, EdgeRef, HazardFootprint
+from .hazard_adapters.base import CLOSURE_CLASS, DurationEstimate, EdgeRef, HazardFootprint
 
 
 def _build_run_manifest(
@@ -339,6 +339,92 @@ def _run_monte_carlo_draws(
     return c1_s, c2_s, c3_pop_s, c3_ph_s, c4_s, c5_s
 
 
+_CLOSURE_NOTES = {
+    "closure_record": (
+        "A closure record or operator confirmation says these crossings are closed.",
+        "Запис за затваряне или потвърждение от оператор сочи, че тези преходи са затворени.",
+    ),
+    "observed_hazard": (
+        "Flooding, road damage, a restriction or a report was observed at these crossings; the closure itself is inferred.",
+        "При тези преходи е наблюдавано наводнение, щета по пътя, ограничение или сигнал; самото затваряне е изведено.",
+    ),
+    "early_warning": (
+        "Only an early warning or context points to these crossings; the closure is assumed, not observed.",
+        "За тези преходи има само ранно предупреждение или контекст; затварянето е допускане, а не наблюдение.",
+    ),
+    "hazard_footprint": (
+        "Closures follow from the mapped hazard extent: roads inside it are derived, roads closed only by the safety buffer are assumed.",
+        "Затварянията следват от картирания обхват на бедствието: пътищата в него са изведени, а затворените само заради буферната зона са допускане.",
+    ),
+    "analyst_selected": (
+        "The analyst chose these closures (what-if or historical reconstruction); no feed record in the input confirms them.",
+        "Анализаторът е избрал тези затваряния (хипотеза или историческа реконструкция); нито един запис в данните не ги потвърждава.",
+    ),
+    "unspecified": (
+        "The closure list carries no provenance, so it is treated as assumed.",
+        "Списъкът със затваряния няма посочен източник и се третира като допускане.",
+    ),
+}
+
+
+def _closure_evidence(net, footprint: HazardFootprint, edge_set: frozenset[int], closed_cids: list[str]) -> dict[str, Any]:
+    """Classify each closed crossing as observed, derived or assumed from the footprint's closure basis."""
+    cb = footprint.closure_basis or {}
+    basis = cb.get("basis")
+    if basis not in CLOSURE_CLASS:
+        basis = "hazard_footprint" if any(r.distance_m is not None for r in footprint.closed_edges) else "unspecified"
+    crossings_map = getattr(net, "crossings", None) or {}
+    dists: dict[str, list[float]] = {}
+    edges_inside = edges_buffer = 0
+    for ref in footprint.closed_edges:
+        if ref.edge_index not in edge_set:
+            continue
+        if ref.distance_m is not None:
+            if ref.distance_m <= 0:
+                edges_inside += 1
+            else:
+                edges_buffer += 1
+        if ref.crossing_id and ref.distance_m is not None:
+            dists.setdefault(ref.crossing_id, []).append(float(ref.distance_m))
+    rows = []
+    for cid in sorted(set(closed_cids) | {c for c in footprint.affected_crossings if c in crossings_map}):
+        c = crossings_map.get(cid) or {}
+        row: dict[str, Any] = {"id": cid, "name": c.get("name"), "road": c.get("road")}
+        if basis == "hazard_footprint":
+            d = min(dists[cid]) if dists.get(cid) else None
+            row["distance_m"] = d
+            row["position"] = "unknown" if d is None else ("inside" if d <= 0 else "buffer")
+            row["class"] = "derived" if d is not None and d <= 0 else "assumed"
+        else:
+            row["class"] = CLOSURE_CLASS[basis]
+        rows.append(row)
+    counts = {k: sum(1 for r in rows if r["class"] == k) for k in ("observed", "derived", "assumed")}
+    note, note_bg = _CLOSURE_NOTES[basis]
+    out: dict[str, Any] = {
+        "basis": basis,
+        "class": CLOSURE_CLASS[basis],
+        "source": footprint.source,
+        "confidence": footprint.confidence,
+        "event_id": footprint.event_id,
+        "crossings": rows,
+        "counts": counts,
+        "assumed_crossings": [r["id"] for r in rows if r["class"] == "assumed"],
+        "note": note,
+        "note_bg": note_bg,
+    }
+    if basis == "hazard_footprint":
+        out.update({
+            "buffer_m": footprint.buffer_m,
+            "edges_inside": edges_inside,
+            "edges_buffer_only": edges_buffer,
+            "facilities_closed": len(footprint.closed_facilities),
+            "settlements_in_footprint": len(footprint.displaced_places),
+        })
+    if isinstance(cb.get("incident"), dict):
+        out["incident"] = cb["incident"]
+    return out
+
+
 def evaluate(
     net,
     footprint: HazardFootprint | None = None,
@@ -374,6 +460,7 @@ def evaluate(
             closed_edges=[EdgeRef(edge_index=ei) for ei in sorted(closed_edges or frozenset())],
             confidence="assumed",
             duration_hours=DurationEstimate(hours=hours, source="user" if hours is not None else "unknown", is_unknown=hours is None),
+            closure_basis={"basis": "analyst_selected"},
         )
 
     edge_set = closed_edges if closed_edges is not None else footprint.closed_edge_indices()
@@ -390,6 +477,14 @@ def evaluate(
         for cid, c in (getattr(net, "crossings", None) or {}).items()
         if edge_set & set(c.get("edges") or ())
     })
+    closure_evidence = _closure_evidence(net, footprint, edge_set, closed_cids)
+    if closure_evidence["basis"] != "analyst_selected" and closure_evidence["assumed_crossings"]:
+        assumed_rows = [r for r in closure_evidence["crossings"] if r["class"] == "assumed"]
+        named = ", ".join(f"{r.get('name') or r['id']} ({r['id']})" for r in assumed_rows[:5])
+        data_gaps.append(
+            f"{len(assumed_rows)} of {len(closure_evidence['crossings'])} closed crossing(s) rest on an assumption, "
+            f"not an observation at the road: {named}."
+        )
 
     traffic_input_source = "unknown"
     traffic_source = "unknown"
@@ -762,6 +857,7 @@ def evaluate(
             "footprint": {
                 "source": footprint.source,
                 "confidence": footprint.confidence,
+                "closure_basis": closure_evidence["basis"],
                 "geometry": footprint.geometry,
                 "buffer_m": footprint.buffer_m,
                 "closed_facilities": footprint.closed_facilities,
@@ -783,6 +879,7 @@ def evaluate(
         "has_overlap": bool(edge_set or unique_closed_facs or footprint.displaced_places),
         "closed_edge_count": len(edge_set),
         "affected_crossings": list(footprint.affected_crossings),
+        "closure_evidence": closure_evidence,
         "top_settlements": settlement_impacts[:10],
         "duration_cost_band": duration_cost_band,
         "headline": {

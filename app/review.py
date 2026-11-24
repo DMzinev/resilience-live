@@ -432,6 +432,38 @@ def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[
                 "проверете дали местният трафик там е важен, преди да сравнявате варианти по C1.",
                 "$.components.C1_detour_delay.od.coverage",
             ))
+        ce = response.get("closure_evidence")
+        rows = ce.get("crossings") if isinstance(ce, dict) else None
+        if isinstance(rows, list) and rows:
+            counts = ce.get("counts") or {}
+            assumed = [r for r in rows if isinstance(r, dict) and r.get("class") == "assumed"]
+            names = ", ".join(f"{r.get('name') or r.get('id')} ({r.get('id')})" for r in assumed[:5])
+            names += ", …" if len(assumed) > 5 else ""
+            split_en = (f"{counts.get('observed', 0)} observed, {counts.get('derived', 0)} derived from the hazard "
+                        f"extent and {counts.get('assumed', 0)} assumed")
+            split_bg = (f"{counts.get('observed', 0)} наблюдавани, {counts.get('derived', 0)} изведени от обхвата "
+                        f"на бедствието и {counts.get('assumed', 0)} допуснати")
+            if ce.get("basis") == "analyst_selected":
+                act_en = ("All closures were chosen by the analyst. Label the result as a what-if or a historical "
+                          "reconstruction and state where the closure list came from.")
+                act_bg = ("Всички затваряния са избрани от анализатора. Обозначете резултата като хипотеза или "
+                          "историческа реконструкция и посочете откъде е списъкът със затваряния.")
+            elif assumed:
+                act_en = (f"Confirm these with the road operator before quoting the cost as observed: {names}. "
+                          "Until then, report the cost as resting partly on assumed closures.")
+                act_bg = (f"Потвърдете ги с пътния оператор, преди да представяте разхода като наблюдаван: {names}. "
+                          "Дотогава посочвайте, че разходът отчасти почива на допуснати затваряния.")
+            else:
+                act_en = "Keep the evidence references with the result so the closures can be traced."
+                act_bg = "Пазете препратките към доказателствата заедно с резултата, за да може затварянията да се проследят."
+            items.append(_check(
+                "closure_evidence",
+                f"Closed crossings: {split_en}. {act_en}",
+                f"Затворени преходи: {split_bg}. {act_bg}",
+                "$.closure_evidence",
+            ))
+            checklist["closure_evidence"] = {"basis": ce.get("basis"), "counts": counts,
+                                             "assumed_crossings": [r.get("id") for r in assumed]}
     checklist["items"] = items
     return checklist
 

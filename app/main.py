@@ -674,9 +674,9 @@ def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: s
         eff_hours = hours if hours is not None else 24.0
         if crossings:
             mapped = network.region_crossings(base_net, region, net, crossings)
-            fp = flood_adapter.from_closures(net, mapped, event_id=",".join(mapped), duration_hours=eff_hours)
+            fp = flood_adapter.analyst_closures(net, mapped, event_id=",".join(mapped), duration_hours=eff_hours)
             return net, fp, mapped, {}
-        fp = flood_adapter.from_closures(net, [], event_id="none", duration_hours=eff_hours)
+        fp = flood_adapter.analyst_closures(net, [], event_id="none", duration_hours=eff_hours)
         return net, fp, [], {}
     if event_id:
         if event_id.upper().startswith("EMSR"):
@@ -695,7 +695,7 @@ def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: s
             fp_dict = agent_tools.get_footprint(event_id, engine=source, net=net, hours=hours, buffer_m=buffer_m)
             affected = fp_dict.get("affected_crossings") or []
         operator = agent_tools.operator_inputs(inc)
-        fp = agent_tools.operator_footprint(net, affected, event_id, hours, operator)
+        fp = agent_tools.operator_footprint(net, affected, event_id, hours, operator, incident=inc)
         return net, fp, None, operator
     raise ValueError("Provide either 'crossings' or 'event_id'.")
 
