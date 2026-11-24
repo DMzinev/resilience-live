@@ -171,8 +171,13 @@ async function main() {
     await context.downloadReviewPackage(scenBtn, "scenario");
     assert(context.postedReview.kind === "scenario" && context.postedReview.request === context.SCEN_STATE.costRequest, `${language}: scenario review package must post the displayed scenario request`);
     assert(context.downloadedName === "resilience-review-99ff00aa11bb.json", `${language}: wrong scenario review package name ${context.downloadedName}`);
-    context.SCEN_STATE.cost = undefined;
     context.SCEN_STATE.costRequest = undefined;
+    context.SCEN_STATE.uploadRequest = { geojson: {}, region: "burgas_south", event_id: "sample" };
+    const uploadCards = context.costCardsHtml(cost, cost.brief, false);
+    assert(uploadCards.includes('data-action="closureReports"') && !uploadCards.includes('data-action="reviewPackage"'), `${language}: upload run must allow closure reports without unsupported review package`);
+    assert(uploadCards.includes("motorway: 8000") && !uploadCards.includes('{"motorway":8000'), `${language}: object assumptions must format with spaces for wrapping`);
+    context.SCEN_STATE.cost = undefined;
+    context.SCEN_STATE.uploadRequest = undefined;
     if (language === "bg") {
       assert(!cards.includes(context.esc(cost.brief.narrative)) && !cards.includes(">low<") && !cards.includes(">medium<"), "bg: English briefing leaked");
     }
@@ -318,6 +323,7 @@ async function main() {
       assert(card.includes(expected), `${language}: card ${option.option} price differs from objective`);
     }
     const dc = comparison.comparison.decision_criteria;
+    assert((sheet.match(/<div class="table-wrap"><table class="dc-table">/g) || []).length === 3, `${language}: all dc-tables must be wrapped for mobile scroll`);
     assert(sheet.includes(language === "en" ? "Decision without monetising isolation" : "Решение без парична оценка на изолацията"), `${language}: missing separate access criterion`);
     assert(sheet.includes(context.esc(language === "en" ? dc.statement_en : dc.statement_bg)), `${language}: missing decision statement`);
     for (const row of dc.options) {

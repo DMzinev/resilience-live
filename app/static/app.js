@@ -1435,7 +1435,7 @@ function decisionCriteriaHtml(comp) {
   return `
     <div class="econ-box decision-criteria" data-status="${esc(dc.status || "")}">
       <b>${tr("Решение без парична оценка на изолацията", "Decision without monetising isolation")}</b>
-      <table class="dc-table">
+      <div class="table-wrap"><table class="dc-table">
         <thead><tr>
           <th>${tr("Вариант", "Option")}</th>
           <th>${tr("Разход без изолация", "Cost excl. isolation")}</th>
@@ -1444,7 +1444,7 @@ function decisionCriteriaHtml(comp) {
           <th>${tr("Ефективен", "Efficient")}</th>
         </tr></thead>
         <tbody>${rows}</tbody>
-      </table>
+      </table></div>
       <p class="econ-note">${esc(tr(dc.statement_bg || "", dc.statement_en || ""))}</p>
       ${caveats ? `<p class="econ-note muted">${caveats}</p>` : ""}
     </div>`;
@@ -1491,7 +1491,7 @@ function rankingStressHtml(comp) {
   return `
     <div class="econ-box ranking-stress" data-status="${esc(st.status || "")}">
       <b>${tr("Стрес тест на класирането (по едно допускане)", "Ranking stress test (one assumption at a time)")}: ${head}</b>
-      <table class="dc-table">
+      <div class="table-wrap"><table class="dc-table">
         <thead><tr>
           <th>${tr("Допускане (база)", "Assumption (base)")}</th>
           <th>${tr("Долна граница", "Low edge")}</th>
@@ -1499,7 +1499,7 @@ function rankingStressHtml(comp) {
           <th>${tr("Праг на обръщане (промяна)", "Switching value (change)")}</th>
         </tr></thead>
         <tbody>${rows}</tbody>
-      </table>
+      </table></div>
       <p class="econ-note">${esc(tr(st.statement_bg || "", st.statement_en || ""))}</p>
       <p class="econ-note muted">${esc(tr(st.method_bg || "", st.method_en || ""))}</p>
       ${st.switching_method_en ? `<p class="econ-note muted">${esc(tr(st.switching_method_bg || "", st.switching_method_en))}</p>` : ""}
@@ -1531,7 +1531,7 @@ function jointStressHtml(comp) {
   return `
     <div class="econ-box joint-stress" data-status="${esc(js.status || "")}">
       <b>${tr("Съвместен стрес тест (всички допускания заедно)", "Joint stress test (all assumptions together)")}: ${head}</b>
-      <table class="dc-table">
+      <div class="table-wrap"><table class="dc-table">
         <thead><tr>
           <th>${tr("Вариант", "Option")}</th>
           <th>${tr("Най-нисък в", "Lowest in")}</th>
@@ -1540,7 +1540,7 @@ function jointStressHtml(comp) {
           <th>${tr("Макс. съжаление", "Max regret")}</th>
         </tr></thead>
         <tbody>${rows}</tbody>
-      </table>
+      </table></div>
       ${drivers ? `<p class="econ-note">${tr("Най-голямо влияние върху разликата (рангова корелация на Спирман):", "Most influential on the margin (Spearman rank correlation):")} ${drivers}</p>` : ""}
       ${js.linked ? `<p class="econ-note joint-linked" data-changes="${js.linked.changes_conclusion ? "1" : "0"}">${tr("Свързани допускания (заедно):", "Linked assumptions (moving together):")} ${tr(`водещият вариант е най-нисък в ${pct(js.linked.held_share)}`, `leader lowest in ${pct(js.linked.held_share)}`)}, ${tr("най-ниско съжаление P90", "lowest P90 regret")}: ${esc(optLabel(js.linked.robust_code))}${js.linked.changes_conclusion ? ` — <b class="txt-warn">${tr("изводът се променя", "conclusion changes")}</b>` : ""}</p>` : ""}
       <p class="econ-note">${esc(tr(js.statement_bg || "", js.statement_en || ""))}</p>
@@ -2574,7 +2574,7 @@ function costCardsHtml(cost, brief, compact = true) {
     ${thresholdCrossingsHtml(tiers)}
     <div class="assump-list">
       <table><tr><th>${tr("Параметър", "Parameter")}</th><th>${tr("Стойност", "Value")}</th><th>${tr("Източник", "Source")}</th></tr>
-        ${assumpRows.map((a) => `<tr><td><code>${esc(a.name)}</code></td><td>${esc(typeof a.value === "object" ? JSON.stringify(a.value) : trTerm(a.value))} ${esc(trTerm(a.unit || ""))}</td><td class="muted">${esc(trTerm(a.owner))}</td></tr>`).join("")}
+        ${assumpRows.map((a) => `<tr><td><code>${esc(a.name)}</code></td><td>${esc(a.value && typeof a.value === "object" ? (Array.isArray(a.value) ? a.value.join(", ") : Object.entries(a.value).map(([k, v]) => `${k}: ${v}`).join(", ")) : trTerm(a.value))} ${esc(trTerm(a.unit || ""))}</td><td class="muted">${esc(trTerm(a.owner))}</td></tr>`).join("")}
       </table>
     </div>
     ${SCEN_STATE.costRequest && cost === SCEN_STATE.cost ? `<div class="mt-8"><button type="button" class="ghost" data-action="reviewPackage" data-kind="scenario" title="${tr("Пакет за независима проверка на този сценарий: входове, резултат, SHA-256 и списък за проверка; повтаря се с scripts/rerun_review.py", "Independent review package for this scenario: inputs, output, SHA-256 and reviewer checklist; rerun with scripts/rerun_review.py")}">${tr("Пакет за проверка", "Review package")}</button></div>` : ""}`;
