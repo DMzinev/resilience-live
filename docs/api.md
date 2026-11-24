@@ -68,6 +68,13 @@ tier. These are modelled routes, not a guarantee of medical capability or capaci
 Missing population and duration remain null. The list is capped at ten; it is not
 a complete count of affected settlements.
 
+Each modelled tier in `components.C2_access_loss.tiers` also lists every
+settlement that crosses that tier's access threshold in `threshold_crossings`:
+`name`, `population` (null when unknown), `status` (`detour` or `isolated`),
+`before_min`, `after_min`, `delta_min` and `after_facility`. Rows are ordered
+smallest travel-time change first, isolated rows last. A tier without mapped
+facilities reports `threshold_crossings: null` (unknown), not an empty list.
+
 The S1 `map_overlay.interim_route` also excludes closed life-critical facilities.
 A destination at the settlement's graph node has zero travel time and may have
 no polyline coordinates. The alternative 4x4 reference network is evaluated only

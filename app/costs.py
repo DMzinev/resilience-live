@@ -160,6 +160,7 @@ def _evaluate_single_tier(
             "unknown_population_settlements": [],
             "unknown_access_population_settlements": [],
             "sensitivity_unknown_population_settlements": [],
+            "threshold_crossings": None,
             "note": f"No {spec['label']} facilities in bundled network extract.",
         }
 
@@ -175,6 +176,7 @@ def _evaluate_single_tier(
     unknown_iso_places: list[str] = []
     unknown_access_places: list[str] = []
     sensitivity_unknown_places: list[str] = []
+    crossings: list[dict[str, Any]] = []
     for p in net.data["places"]:
         raw_pop = p.get("population")
         pop = (raw_pop or 0) * seasonal_multiplier
@@ -211,6 +213,15 @@ def _evaluate_single_tier(
             lost += pop
             if raw_pop is None:
                 unknown_access_places.append(p["name"])
+            crossings.append({
+                "name": p["name"],
+                "population": round(pop) if raw_pop is not None else None,
+                "status": "isolated" if ts is None else "detour",
+                "before_min": round(tb, 1),
+                "after_min": round(ts, 1) if ts is not None else None,
+                "delta_min": round(ts - tb, 1) if ts is not None else None,
+                "after_facility": facility_names.get(scen_origins.get(p["node"])) if ts is not None else None,
+            })
         if raw_pop is None and tb is not None:
             min_speed, max_speed = assumptions.SPEED_FACTOR_BOUNDS
             if threshold > 0:
@@ -255,6 +266,12 @@ def _evaluate_single_tier(
         "unknown_population_settlements": unknown_iso_places,
         "unknown_access_population_settlements": unknown_access_places,
         "sensitivity_unknown_population_settlements": sensitivity_unknown_places,
+        "threshold_crossings": sorted(crossings, key=lambda r: (
+            r["status"] == "isolated",
+            r["delta_min"] if r["delta_min"] is not None else 0.0,
+            -(r["population"] or 0),
+            r["name"],
+        )),
     }
 
 

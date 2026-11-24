@@ -237,6 +237,49 @@ def test_small_service_delay_crossing_access_threshold_has_settlement_explanatio
     assert row["status"] == "detour" and row["delta_min"] == 0.2
     assert row["service_after_name"] == "Other care"
     assert row["hospital_after_min"] == row["service_after_min"] == 30.1
+    assert result["components"]["C2_access_loss"]["tiers"]["life_critical"]["threshold_crossings"] == [{
+        "name": "Village", "population": 50, "status": "detour", "before_min": 29.9, "after_min": 30.1,
+        "delta_min": 0.2, "after_facility": "Other care",
+    }]
+
+
+def test_non_life_critical_threshold_crossing_is_listed_and_reaches_review_checklist():
+    from app import review
+
+    facilities = [
+        {"name": "Clinic", "node": 3, "lat": 42, "lon": 27.03, "tier": "life_critical"},
+        {"name": "Near shop", "node": 1, "lat": 42, "lon": 27.01, "tier": "essential"},
+        {"name": "Far shop", "node": 2, "lat": 42, "lon": 27.02, "tier": "essential"},
+    ]
+    net = network.Network({
+        "region": "essential-threshold-case",
+        "nodes": [[42, 27], [42, 27.01], [42, 27.02], [42, 27.03]],
+        "edges": [
+            {"a": 0, "b": 1, "min": 44.8, "oneway": False, "road": "A"},
+            {"a": 0, "b": 2, "min": 45.3, "oneway": False, "road": "B"},
+            {"a": 0, "b": 3, "min": 10.0, "oneway": False, "road": "C"},
+        ],
+        "crossings": [], "hospitals": [], "services": facilities,
+        "places": [{"name": "Village", "node": 0, "population": 80}],
+    })
+    fp = flood.from_closures(net, [], duration_hours=24)
+    fp.closed_facilities = [facilities[1]]
+    result = costs.evaluate(net, fp, journeys=1000, draws=0)
+    tiers = result["components"]["C2_access_loss"]["tiers"]
+    assert result["top_settlements"] == [] and tiers["life_critical"]["threshold_crossings"] == []
+    assert tiers["community"]["threshold_crossings"] is None  # no mapped facilities: unknown, not an empty list
+    assert tiers["essential"]["people_losing_access"] == 80
+    assert tiers["essential"]["threshold_crossings"] == [{
+        "name": "Village", "population": 80, "status": "detour", "before_min": 44.8, "after_min": 45.3,
+        "delta_min": 0.5, "after_facility": "Far shop",
+    }]
+
+    checklist = review.review_checklist("scenario", result)
+    item = next(i for i in checklist["items"] if i["id"] == "threshold_crossings")
+    assert checklist["smallest_threshold_crossing"]["tier"] == "essential"
+    assert "Village (Essential, 45-minute threshold): 44.8 to 45.3 min (+0.5)" in item["check_en"]
+    assert "Village (основни, праг 45 мин)" in item["check_bg"]
+    assert item["evidence"] == "$.components.C2_access_loss.tiers"
 
 
 def test_acceptance_5_s2_emsr738_end_to_end_with_nsi_2021_and_cems_duration():

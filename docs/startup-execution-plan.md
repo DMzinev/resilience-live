@@ -131,6 +131,13 @@ A future capacity-aware assessment must distinguish reachability from a
 facility's actual ability to serve demand. Do not add capacity numbers without
 a source.
 
+Delivered: every modelled service tier lists each settlement that crosses its
+access threshold, with before/after minutes, the new nearest open facility and
+smallest change first (`threshold_crossings`, see `docs/cost-model.md`). The
+scenario report shows the list and the C2 explanation names the smallest
+crossing; the review checklist asks for local confirmation of travel times near
+the threshold. Still open: calibrated thresholds and capacity evidence.
+
 ### D. Existing comparison and sensitivity tools
 
 Make every recommendation conditional on its named objective, input completeness

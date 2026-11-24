@@ -129,6 +129,17 @@ less than one minute. Its capped detail list must not be summed as a substitute
 for the full component totals. Reachability to the assumed service tier does not
 establish a destination's capability, available beds or operational capacity.
 
+Every modelled tier also carries the complete `threshold_crossings` list from
+the same routing pass, so essential and community crossings are explained per
+settlement, not only life-critical ones. The list is ordered smallest change
+first because C2 is a step function: a whole settlement's population enters the
+count when its travel time passes the threshold, whether by 0.2 or 40 minutes.
+The scenario review checklist names the smallest such change and asks the
+reviewer to confirm base travel times near the threshold with local routing or
+ambulance records. On the bundled Burgas South graph, closing X063 is the only
+single-crossing closure with a detour crossing (Kondolovo, 22.7 to 69.2 minutes,
+life-critical); other crossings there arise from isolation.
+
 ### C3 — изолация
 
 Хора × часове без достъп до мрежата. **C1 и C3 никога не се събират.**

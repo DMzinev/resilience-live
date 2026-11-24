@@ -209,6 +209,18 @@ async function main() {
     const partialPopulation = context.costCardsHtml(partialTiers, null, false);
     assert(partialPopulation.includes(language === "en" ? "Partial population estimates:" : "Частични оценки на населението:"), `${language}: missing partial population warning`);
     assert(context.whyCardHtml("c5", partialTiers, null).includes(language === "en" ? "not verified displacement" : "не е потвърдено разселване"), `${language}: missing footprint limitation`);
+    const crossing = structuredClone(cost);
+    for (const t of Object.values(crossing.components.C2_access_loss.tiers)) t.threshold_crossings = [];
+    crossing.components.C2_access_loss.tiers.life_critical.threshold_crossings = [
+      { name: "Cut <b>", population: null, status: "isolated", before_min: 12, after_min: null, delta_min: null, after_facility: null },
+      { name: "Edge village", population: 40, status: "detour", before_min: 29.9, after_min: 30.1, delta_min: 0.2, after_facility: "Other care" },
+    ];
+    const crossCards = context.costCardsHtml(crossing, null, false);
+    const dec = language === "en" ? "." : ",";
+    assert(crossCards.includes(language === "en" ? "Settlements crossing an access threshold (2)" : "Селища, преминаващи прага за достъп (2)"), `${language}: missing threshold crossing list`);
+    assert(crossCards.includes(`29${dec}9 → 30${dec}1`) && crossCards.includes(`+0${dec}2`) && crossCards.includes("Cut &lt;b&gt;") && !crossCards.includes("Cut <b>"), `${language}: wrong threshold crossing row`);
+    assert(crossCards.indexOf("Edge village") < crossCards.indexOf("Cut &lt;b&gt;"), `${language}: smallest threshold change must be listed first`);
+    assert(context.whyCardHtml("c2", crossing, null).includes(`Edge village 29${dec}9→30${dec}1`), `${language}: C2 why-card must name the smallest threshold crossing`);
 
     context.popupCost = structuredClone(unsupportedCost);
     context.popupCost.map_overlay = null;

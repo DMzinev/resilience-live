@@ -254,6 +254,17 @@ Independence was therefore the more cautious reading here, which supports the
 existing statements. Full linkage and independence are two extremes; the actual
 dependence is not estimated from data.
 
+### Later follow-up: threshold crossings for every service tier (24 Nov 2026)
+
+§4.3 defines access loss by service-tier thresholds (30/45/60 minutes). Only
+life-critical crossings had settlement-level rows, inside a ten-row list ranked
+by population, so essential and community crossings and small changes could not
+be traced to a settlement. Each modelled tier now lists every crossing with
+before/after minutes and the new nearest facility, smallest change first; the
+scenario report and C2 explanation show it in English and Bulgarian, and the
+review checklist names the smallest crossing. This explains the existing totals;
+the thresholds themselves remain uncalibrated team assumptions.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

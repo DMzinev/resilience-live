@@ -9,7 +9,8 @@ after export and whether a rerun reproduces it, not who produced it. Only wall-c
 timestamps are excluded from the digest; every number, label and data gap is covered.
 
 Each package also carries a reviewer checklist derived from the stored response (unverified and
-user-supplied assumptions, data gaps, ranking stress test and caveats), protected by its own
+user-supplied assumptions, data gaps, ranking stress test, caveats and, for scenarios, the smallest
+service-access threshold crossing), protected by its own
 checksum, and a blank ``reviewer_signoff`` block that the reviewer completes and that no digest covers.
 
 Scenarios that follow a live incident also carry a ``source_snapshot``: the incident record and the
@@ -35,6 +36,7 @@ _MAX_SNAPSHOT_CROSSINGS = 20
 # Wall-clock fields that change on every identical rerun (verified empirically); excluded from the digest.
 VOLATILE_RUN_KEYS = ("generated_at",)
 VOLATILE_SOURCE_KEYS = ("retrieved_at",)
+_TIER_LABELS_BG = {"life_critical": "жизненоважни", "essential": "основни", "community": "общностни / икономически"}
 
 
 def _strip_volatile(response: dict[str, Any]) -> dict[str, Any]:
@@ -395,8 +397,56 @@ def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[
             f"началното число ({mc.get('monte_carlo_seed')}), а не само централна стойност.",
             "$.assumptions",
         ))
+        crossing = _smallest_threshold_crossing(response)
+        if crossing is not None:
+            tier_bg = _TIER_LABELS_BG.get(crossing["tier"], crossing["tier"])
+            items.append(_check(
+                "threshold_crossings",
+                f"{crossing['count']} settlement–tier pair(s) cross a service-access threshold. The smallest change "
+                f"is {crossing['name']} ({crossing['tier_label']}, {crossing['threshold_min']:g}-minute threshold): "
+                f"{crossing['before_min']:g} to {crossing['after_min']:g} min (+{crossing['delta_min']:g}). A whole "
+                "settlement switches at the threshold, so confirm base travel times near it with local routing or "
+                "ambulance records before relying on C2.",
+                f"{crossing['count']} двойки селище–ниво преминават прага за достъп до услуга. Най-малката промяна е "
+                f"{crossing['name']} ({tier_bg}, праг {crossing['threshold_min']:g} мин): от "
+                f"{crossing['before_min']:g} на {crossing['after_min']:g} мин (+{crossing['delta_min']:g}). Цялото "
+                "селище преминава прага наведнъж, затова потвърдете базовите времена за пътуване около прага с "
+                "местно маршрутизиране или данни на спешната помощ, преди да разчитате на C2.",
+                "$.components.C2_access_loss.tiers",
+            ))
+            checklist["smallest_threshold_crossing"] = crossing
     checklist["items"] = items
     return checklist
+
+
+def _smallest_threshold_crossing(response: dict[str, Any]) -> dict[str, Any] | None:
+    """Smallest travel-time change that moves a settlement across a service-access threshold."""
+    c2 = (response.get("components") or {}).get("C2_access_loss") or {}
+    tiers = c2.get("tiers") if isinstance(c2.get("tiers"), dict) else {}
+    count = 0
+    best: dict[str, Any] | None = None
+    for key, tier in sorted(tiers.items()):
+        rows = tier.get("threshold_crossings") if isinstance(tier, dict) else None
+        if not isinstance(rows, list) or not isinstance(tier.get("threshold_min"), (int, float)):
+            continue
+        count += len(rows)
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("delta_min"), (int, float)):
+                continue
+            if best is None or row["delta_min"] < best["delta_min"]:
+                best = {
+                    "tier": key,
+                    "tier_label": tier.get("label") or key,
+                    "threshold_min": tier.get("threshold_min"),
+                    "name": row.get("name"),
+                    "before_min": row.get("before_min"),
+                    "after_min": row.get("after_min"),
+                    "delta_min": row["delta_min"],
+                }
+    if best is None:
+        return None
+    best["count"] = count
+    return best
 
 
 def checklist_digest(checklist: Any) -> str:

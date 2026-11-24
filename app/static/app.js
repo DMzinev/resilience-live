@@ -2199,10 +2199,16 @@ function whyCardHtml(metricKey, cost, econ) {
   if (metricKey === "c2") {
     const tierStr = Object.values(c2.tiers || {}).map((t) => `${trTerm(t.label)}: ${fmt(t.people_losing_access)}`).join(", ") || "—";
     const weightedLabel = c2.label === "Partial (modelled)" ? tr("тегловно (частично)", "weighted (partial)") : tr("тегловно", "weighted");
+    const crossRows = thresholdCrossingRows(Object.values(c2.tiers || {}));
+    const smallest = crossRows.find((r) => r.delta_min != null);
+    const m1 = (v) => Number(v).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const crossTxt = crossRows.length
+      ? ` · ${tr(`${crossRows.length} селища×нива над прага`, `${crossRows.length} settlement×tier crossings`)}${smallest ? ` (${tr("най-малка промяна", "smallest change")}: ${smallest.name} ${m1(smallest.before_min)}→${m1(smallest.after_min)} ${tr("мин", "min")}, ${tr("праг", "threshold")} ${smallest.tier.threshold_min})` : ""}`
+      : "";
     return buildCard(
       tr("C2 — Достъп до болница (>30 мин)", "C2 — Access loss (>30 min)"),
       tr("Брой жители в селища над прага за достъп по отворения OSM граф × сезонен множител.", "Sum of residents whose fastest open OSM route crosses access thresholds × seasonal multiplier."),
-      `T1 (>30 ${tr("мин", "min")}): ${fmt(c2.life_critical_people)} · ${weightedLabel} ${fmt(c2.weighted_people)} (${tierStr})`,
+      `T1 (>30 ${tr("мин", "min")}): ${fmt(c2.life_critical_people)} · ${weightedLabel} ${fmt(c2.weighted_people)} (${tierStr})${crossTxt}`,
       `${tr("Сезон", "Season")} ×${season} · OSM + ${owners}`,
       `P10–P90: ${fmt(c2.p10)}–${fmt(c2.p90)} (P50 ${fmt(c2.p50)}, ${draws} MC)${c2.sensitivity_partial ? tr(" · частичен обхват", " · partial coverage") : ""}`,
     );
@@ -2239,6 +2245,29 @@ function whyCardHtml(metricKey, cost, econ) {
     );
   }
   return "";
+}
+
+function thresholdCrossingRows(tiers) {
+  return tiers.flatMap((t) => (t.threshold_crossings || []).map((r) => ({ ...r, tier: t })))
+    .sort((a, b) => (a.status === "isolated") - (b.status === "isolated") || (a.delta_min ?? 0) - (b.delta_min ?? 0) || (b.population ?? 0) - (a.population ?? 0));
+}
+
+function thresholdCrossingsHtml(tiers) {
+  const rows = thresholdCrossingRows(tiers);
+  if (!rows.length) return "";
+  const shown = rows.slice(0, 25);
+  const min1 = (v) => esc(Number(v).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
+  const after = (r) => r.after_min == null ? esc(tr("няма маршрут", "no route")) : min1(r.after_min);
+  const change = (r) => r.delta_min == null ? esc(tr("изолирано", "isolated")) : `+${min1(r.delta_min)}`;
+  return `<details class="drawer">
+      <summary>${tr(`Селища, преминаващи прага за достъп (${rows.length})`, `Settlements crossing an access threshold (${rows.length})`)} <span>▾</span></summary>
+      <p class="muted">${tr("Подредени от най-малката промяна. Цялото селище преминава прага наведнъж, затова малка промяна във времето може да премести всички жители в C2.", "Smallest change first. A whole settlement switches at the threshold, so a small travel-time change can move all its residents into C2.")}</p>
+      <div class="table-wrap"><table>
+        <tr><th>${tr("Населено място", "Settlement")}</th><th>${tr("Ниво (праг)", "Tier (threshold)")}</th><th>${tr("Жители", "Residents")}</th><th>${tr("Преди → след, мин", "Before → after, min")}</th><th>${tr("Промяна, мин", "Change, min")}</th></tr>
+        ${shown.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(trTerm(r.tier.label))} (${r.tier.threshold_min})</td><td>${r.population == null ? esc(tr("неизвестно", "unknown")) : fmt(r.population)}</td><td>${min1(r.before_min)} → ${after(r)}${r.after_facility ? ` <span class="muted">(${esc(r.after_facility)})</span>` : ""}</td><td>${change(r)}</td></tr>`).join("")}
+      </table></div>
+      ${rows.length > shown.length ? `<p class="muted">${tr(`Още ${rows.length - shown.length} в API отговора и пакета за проверка.`, `${rows.length - shown.length} more in the API response and review package.`)}</p>` : ""}
+    </details>`;
 }
 
 function costCardsHtml(cost, brief, compact = true) {
@@ -2379,6 +2408,7 @@ function costCardsHtml(cost, brief, compact = true) {
         ${tiers.map((t) => `<tr><td>${esc(trTerm(t.label))}</td><td>${t.threshold_min} ${tr("мин", "min")}</td><td>${t.people_losing_access == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_losing_access)}${t.unknown_access_population_settlements?.length ? tr(" (частично)", " (partial)") : ""}</td><td>${t.people_isolated == null ? esc(tr("неизвестно", "unknown")) : fmt(t.people_isolated)}${t.unknown_population_settlements?.length ? tr(" (частично)", " (partial)") : ""}</td></tr>`).join("")}
       </table>
     </div>
+    ${thresholdCrossingsHtml(tiers)}
     <div class="assump-list">
       <table><tr><th>${tr("Параметър", "Parameter")}</th><th>${tr("Стойност", "Value")}</th><th>${tr("Източник", "Source")}</th></tr>
         ${assumpRows.map((a) => `<tr><td><code>${esc(a.name)}</code></td><td>${esc(typeof a.value === "object" ? JSON.stringify(a.value) : trTerm(a.value))} ${esc(trTerm(a.unit || ""))}</td><td class="muted">${esc(trTerm(a.owner))}</td></tr>`).join("")}
