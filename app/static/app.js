@@ -158,6 +158,7 @@ let SCEN_STATE = {
   voiError: null,
   uploadLoading: false,
   uploadError: null,
+  uploadRequest: null,
   compare: null,
   compareLoading: false,
   compareError: null,
@@ -714,7 +715,7 @@ const ACTIONS = {
   retryLive: () => retryLiveSituation(),
   retryCompare: () => fetchS1Compare(),
   retryS1Phases: () => fetchS1Phases(),
-  retryScenario: () => runSelectedScenario(),
+  retryScenario: () => (SCEN_STATE.uploadRequest ? submitFloodUpload(SCEN_STATE.uploadRequest) : runSelectedScenario()),
   retryRepair: () => loadRepair(true),
   retryRepairPlan: () => fetchRepairPlan(),
   retryDynCompare: () => runDynCompare($("#anCmpA")?.value || "X027", $("#anCmpB")?.value || "X045"),
@@ -1817,6 +1818,7 @@ async function selectMode(mode) {
     SCEN_STATE.loading = false;
     SCEN_STATE.cost = null;
     SCEN_STATE.costRequest = null;
+    SCEN_STATE.uploadRequest = null;
     SCEN_STATE.brief = null;
     try {
       await loadNetwork("burgas_south", true);
@@ -1882,6 +1884,7 @@ async function runSelectedScenario(seqOverride) {
       if (mySeq !== scenReqSeq) return;
       SCEN_STATE.cost = cached.cost;
       SCEN_STATE.costRequest = payload;
+      SCEN_STATE.uploadRequest = null;
       SCEN_STATE.brief = cached.brief;
       SCEN_STATE.costAt = new Date().toISOString();
       return;
@@ -1896,6 +1899,7 @@ async function runSelectedScenario(seqOverride) {
     SCEN_CACHE[cacheKey] = { cost: costJson, brief: briefJson };
     SCEN_STATE.cost = costJson;
     SCEN_STATE.costRequest = payload;
+    SCEN_STATE.uploadRequest = null;
     SCEN_STATE.brief = briefJson;
     SCEN_STATE.costAt = new Date().toISOString();
   } catch (err) {
@@ -2385,7 +2389,8 @@ function closureEvidenceHtml(ce, editable = false) {
 
 async function applyClosureReports(el) {
   const box = el.closest(".closure-ev");
-  const req = SCEN_STATE.costRequest;
+  const isUpload = !SCEN_STATE.costRequest && Boolean(SCEN_STATE.uploadRequest);
+  const req = isUpload ? SCEN_STATE.uploadRequest : SCEN_STATE.costRequest;
   if (!box || !req) return;
   const msg = box.querySelector(".cr-msg");
   const source = (box.querySelector(".cr-source")?.value || "").trim();
@@ -2407,18 +2412,21 @@ async function applyClosureReports(el) {
     if (msg) msg.textContent = tr("Посочете източник (поне 3 знака) и отговорник (поне 2 знака).", "Give a source (at least 3 characters) and an owner (at least 2 characters).");
     return;
   }
-  SCEN_STATE.closureReports[`${ACTIVE_MODE}:${req.region || "burgas_south"}`] = list;
-  if (ACTIVE_MODE === "s1" || ACTIVE_MODE === "s2") return runSelectedScenario();
+  if (!isUpload) {
+    SCEN_STATE.closureReports[`${ACTIVE_MODE}:${req.region || "burgas_south"}`] = list;
+    if (ACTIVE_MODE === "s1" || ACTIVE_MODE === "s2") return runSelectedScenario();
+  }
   const payload = { ...req };
   delete payload.closure_confirmations;
   if (list.length) payload.closure_confirmations = list;
+  if (isUpload) return submitFloodUpload(payload);
   const mySeq = ++scenReqSeq;
   SCEN_STATE.loading = true; SCEN_STATE.error = null;
   renderSituation(); renderAnalystTab();
   try {
     const cost = await postJson("/v1/costs/scenario", { ...payload, include_brief: true });
     if (mySeq !== scenReqSeq) return;
-    SCEN_STATE.cost = cost; SCEN_STATE.costRequest = payload; SCEN_STATE.brief = cost.brief;
+    SCEN_STATE.cost = cost; SCEN_STATE.costRequest = payload; SCEN_STATE.uploadRequest = null; SCEN_STATE.brief = cost.brief;
     SCEN_STATE.costAt = new Date().toISOString();
   } catch (err) { if (mySeq === scenReqSeq) SCEN_STATE.error = err.message; }
   finally { if (mySeq === scenReqSeq) { SCEN_STATE.loading = false; paintScenarioOverlay(); renderSituation(); renderAnalystTab(); } }
@@ -2548,7 +2556,7 @@ function costCardsHtml(cost, brief, compact = true) {
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>
     ${/^c[1-5]$/.test(WHY_KEY || "") ? whyCardHtml(WHY_KEY, cost, null) : ""}
-    ${closureEvidenceHtml(cost.closure_evidence, !compact && cost === SCEN_STATE.cost && Boolean(SCEN_STATE.costRequest))}
+    ${closureEvidenceHtml(cost.closure_evidence, !compact && cost === SCEN_STATE.cost && Boolean(SCEN_STATE.costRequest || SCEN_STATE.uploadRequest))}
     ${partialTrafficHtml}${partialPopulationHtml}${unservedBadgeHtml}${odLineHtml}${c1.c1_method === "od_gravity" ? odCoverageHtml(od) : ""}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(tr(ov.interim_route.label_bg || ov.interim_route.label, ov.interim_route.label))}</div>` : ""}
     ${ov.interim_route_note ? `<div class="card txt-warn">${esc(tr("Няма моделиран маршрут до отворен жизненоважен обект в избраната мрежа. Алтернативата 4x4 не е оценена за полигонни заливания или затворени обекти.", ov.interim_route_note))}</div>` : ""}
@@ -2839,6 +2847,53 @@ async function runDynCompare(ca, cb) {
   }
 }
 
+async function submitFloodUpload(payload, loadingKey = "loading") {
+  const mySeq = ++scenReqSeq;
+  SCEN_STATE[loadingKey] = true;
+  SCEN_STATE.error = null;
+  if (loadingKey === "uploadLoading") SCEN_STATE.uploadError = null;
+  renderSituation();
+  renderAnalystTab();
+  try {
+    const region = payload.region || "burgas_south";
+    const res = await postJson("/v1/hazards/upload", { ...payload, include_brief: true });
+    if (mySeq !== scenReqSeq) return;
+    if (ACTIVE_REGION !== region) await loadNetwork(region, false);
+    if (mySeq !== scenReqSeq) return;
+    SCEN_STATE.cost = res;
+    SCEN_STATE.costRequest = null;
+    SCEN_STATE.uploadRequest = payload;
+    SCEN_STATE.brief = res.brief || null;
+    SCEN_STATE.costAt = new Date().toISOString();
+  } catch (err) {
+    if (mySeq === scenReqSeq) {
+      if (loadingKey === "uploadLoading") SCEN_STATE.uploadError = err.message;
+      else SCEN_STATE.error = err.message;
+    }
+  } finally {
+    if (mySeq === scenReqSeq) {
+      SCEN_STATE[loadingKey] = false;
+      paintScenarioOverlay();
+      updateLegend();
+      renderSituation();
+      renderAnalystTab();
+    }
+  }
+}
+
+async function runFloodUpload(geojson, eventId = "uploaded-flood") {
+  clearRepair();
+  ACTIVE_MODE = "custom";
+  await submitFloodUpload({
+    geojson,
+    region: "burgas_south",
+    event_id: eventId,
+    hours: 24,
+    traffic_mode: "road_class_default",
+    seasonal_multiplier: 1.0,
+  }, "uploadLoading");
+}
+
 function renderAnalystTab() {
   const anEl = $("#analyst");
   if (!anEl) return;
@@ -2896,48 +2951,12 @@ function renderAnalystTab() {
     try {
       const cost = await postJson("/v1/costs/scenario", { ...payload, include_brief: true });
       if (mySeq !== scenReqSeq) return;
-      SCEN_STATE.cost = cost; SCEN_STATE.costRequest = payload; SCEN_STATE.brief = cost.brief;
+      SCEN_STATE.cost = cost; SCEN_STATE.costRequest = payload; SCEN_STATE.uploadRequest = null; SCEN_STATE.brief = cost.brief;
       SCEN_STATE.costAt = new Date().toISOString();
     } catch (err) { if (mySeq === scenReqSeq) SCEN_STATE.error = err.message; }
     finally { if (mySeq === scenReqSeq) { SCEN_STATE.loading = false; paintScenarioOverlay(); renderSituation(); renderAnalystTab(); } }
   });
   $("#anCmpRun")?.addEventListener("click", () => runDynCompare($("#anCmpA")?.value, $("#anCmpB")?.value));
-  async function runFloodUpload(geojson, eventId = "uploaded-flood") {
-    const mySeq = ++scenReqSeq;
-    clearRepair();
-    ACTIVE_MODE = "custom";
-    SCEN_STATE.uploadLoading = true;
-    SCEN_STATE.uploadError = null;
-    SCEN_STATE.error = null;
-    renderAnalystTab();
-    try {
-      const res = await postJson("/v1/hazards/upload", {
-        geojson,
-        region: "burgas_south",
-        event_id: eventId,
-        hours: 24,
-        traffic_mode: "road_class_default",
-        seasonal_multiplier: 1.0,
-      });
-      if (mySeq !== scenReqSeq) return;
-      if (ACTIVE_REGION !== "burgas_south") await loadNetwork("burgas_south", false);
-      if (mySeq !== scenReqSeq) return;
-      SCEN_STATE.cost = res;
-      SCEN_STATE.costRequest = null;
-      SCEN_STATE.brief = null;
-      SCEN_STATE.costAt = new Date().toISOString();
-    } catch (err) {
-      if (mySeq === scenReqSeq) SCEN_STATE.uploadError = err.message;
-    } finally {
-      if (mySeq === scenReqSeq) {
-        SCEN_STATE.uploadLoading = false;
-        paintScenarioOverlay();
-        updateLegend();
-        renderSituation();
-        renderAnalystTab();
-      }
-    }
-  }
   $("#floodSampleBtn")?.addEventListener("click", () => {
     const lat = S1_BRIDGES.B.lat, lon = S1_BRIDGES.B.lon, dLat = 0.006, dLon = 0.008;
     const ring = [[lon - dLon, lat - dLat], [lon + dLon, lat - dLat], [lon + dLon, lat + dLat], [lon - dLon, lat + dLat], [lon - dLon, lat - dLat]];
@@ -3225,7 +3244,7 @@ async function loadRepair(force = false) {
     if (mySeq !== repairReqSeq) return;
     ACTIVE_MODE = "repair";
     ACTIVE_REGION = REPAIR_REGION;
-    SCEN_STATE.cost = null; SCEN_STATE.costRequest = null; SCEN_STATE.brief = null;
+    SCEN_STATE.cost = null; SCEN_STATE.costRequest = null; SCEN_STATE.uploadRequest = null; SCEN_STATE.brief = null;
     map.closePopup();
     if (networkLayer) { networkLayer.remove(); networkLayer = null; }
     if (settlementLayer) { settlementLayer.remove(); settlementLayer = null; }

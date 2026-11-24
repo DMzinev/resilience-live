@@ -226,3 +226,42 @@ def test_a_report_that_changes_no_edges_still_changes_the_run_id(client):
     assert set(rows) == {r["id"] for r in base["closure_evidence"]["crossings"]}
     assert rows["X060"]["class"] == "observed" and rows["X060"]["class_without_confirmation"] == "derived"
     assert conf["run"]["run_id"] != base["run"]["run_id"]
+
+
+def test_uploaded_footprint_supports_operator_reports_and_brief(client):
+    c = network.load().crossings["X027"]
+    lat, lon = c["lat"], c["lon"]
+    box = [[lon - d1, lat - d2] for d1, d2 in ((0.004, 0.004), (-0.004, 0.004), (-0.004, -0.004), (0.004, -0.004), (0.004, 0.004))]
+    req = {"geojson": {"type": "Polygon", "coordinates": [box]}, "hours": 24, "buffer_m": 1500,
+           "traffic_mode": "road_class_default", "include_brief": True}
+    wide = client.post("/v1/hazards/upload", json=req).json()
+    c_close, c_open = wide["closure_evidence"]["assumed_crossings"][:2]
+
+    res = client.post("/v1/hazards/upload", json={
+        **req,
+        "closure_confirmations": [
+            _report(c_close, "closed", observed_at="2023-09-05T17:20:00+03:00"),
+            _report(c_open, "open"),
+        ],
+    }).json()
+    ce = res["closure_evidence"]
+    by_id = {r["id"]: r for r in ce["crossings"]}
+    assert by_id[c_close]["class"] == "observed" and by_id[c_close]["class_without_confirmation"] == "assumed"
+    assert by_id[c_close]["confirmation"]["observed_at"] == "2023-09-05T14:20:00Z"
+    assert [r["id"] for r in ce["reopened"]] == [c_open]
+    assert c_open not in {row["id"] for row in res["map_overlay"]["closed_crossings"]}
+    assert ce["counts"]["assumed"] == 0
+    assert ce["evidence_only"]["method"] == "zero_buffer"
+    assert "Operator reports apply in both runs" in ce["evidence_only"]["note"]
+    assert f"Operator reports: {c_close} confirmed closed; {c_open} reported open." in res["brief"]["narrative"]
+    assert res["brief"]["narrative_bg"] and f"Доклади от оператора: {c_close}" in res["brief"]["narrative_bg"]
+    assert res["run"]["run_id"] != wide["run"]["run_id"]
+
+    for bad, needle in (
+        ([_report("X999", "closed")], "Unknown crossing"),
+        ([_report(c_close, "closed"), _report(c_close, "open")], "more than one"),
+        ([_report(c_close, "closed", observed_at="2023-09-05T17:20:00")], "time zone"),
+        ([{**_report(c_close, "closed"), "owner": "   "}], "blank"),
+    ):
+        err = client.post("/v1/hazards/upload", json={**req, "closure_confirmations": bad})
+        assert err.status_code == 422 and needle in err.text, err.text

@@ -21,7 +21,12 @@
 | `GET /v1/hazards` | живи инциденти и пакетирани реплей събития |
 | `GET /v1/hazards/{event_id}/footprint` | `HazardFootprint` (затворени ребра, обекти, пропуски) |
 | `POST /v1/costs/scenario` | разходи C1–C6 + картов слой с диапазон P10–P90; `crossings` са ID от `burgas_south` за вариантите `burgas_south_*` и собствени ID за `gabrovo` и `emsr738` |
+| `POST /v1/hazards/upload` | сечение на качен GeoJSON полигон с пътната мрежа + C1–C6, `closure_confirmations` и по избор `include_brief` |
 | `POST /v1/costs/compare` | условно сравнение Път А / Път Б (казус Царево по подразбиране или `region` + `crossing_a` + `crossing_b`); `comparison.decision_criteria` дава отделно евро без изолация и човеко-дни изолация, Парето набор и праг на стойността на изолацията |
+| `POST /v1/priority/plan` | много-екипен и бюджетен план за ремонти по регион (вкл. болничен филтър и тегла B/C/A) |
+| `POST /v1/voi/rank` | подреждане на до 20 прехода по очаквана стойност на пълната информация (VOI / EVPI) за теренна инспекция |
+| `POST /v1/review/package` | детерминиран пакет за независима проверка (входове, резултат, SHA-256, списък за проверка и HMAC печат при `REVIEW_SEAL_KEY`) |
+| `POST /v1/review/verify` | повторно изпълнение и проверка на `review/package` (валидност на SHA-256, решенията и печата) |
 | `POST /v1/analyst/explain` | валидирана справка на аналитика |
 | `GET /v1/galileo/cap/{crossing}` | макет на CAP 1.2 за сценарий „какво ако“ (`status=Test`, `certainty=Possible`) |
 | `GET /` | конзола; `GET /robots.txt` |
@@ -117,7 +122,7 @@ crossing lists and scenarios with no assumed closures carry no
 `evidence_only`. Uploaded footprints (`/v1/hazards/upload`) with a buffer get
 the same zero-buffer rerun.
 
-`POST /v1/costs/scenario` accepts up to 20 `closure_confirmations` (rows:
+`POST /v1/costs/scenario` (and `POST /v1/hazards/upload`, which also accepts `include_brief`) accept up to 20 `closure_confirmations` (rows:
 `crossing`, `status` `closed` or `open`, `source` 3–300 characters, `owner`
 2–120 characters, optional `observed_at` ISO 8601 with a time zone, stored in
 UTC). IDs are the scenario region's own crossing IDs. `closed` makes the

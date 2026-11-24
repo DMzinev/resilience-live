@@ -121,9 +121,9 @@ assumed closure) and reports the share of every base value that rests on the
 assumed closures; on EMSR738, 68.2% of C2 and 49.5% of C3 rest on the 500 m
 buffer. Uploaded footprints get the same rerun. Operators' reports can now
 confirm a closure or reopen a crossing, each with a source, owner and
-observation time; the closure class, map, reruns, brief and review checklist
-follow the reports, and review packages pin them. Still open: reports on
-uploaded footprints, and any check of the reports themselves (a report is a
+observation time (on scenarios and uploaded footprints); the closure class, map,
+reruns, brief and review checklist follow the reports, and review packages
+pin them. Still open: any check of the reports themselves (a report is a
 statement the reviewer must keep, not an independent observation).
 
 ### B. C1 demand and transport effects

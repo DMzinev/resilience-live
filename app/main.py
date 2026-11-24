@@ -548,6 +548,8 @@ class FloodUploadRequest(BaseModel):
     traffic_mode: str = "user"
     seasonal_multiplier: float = Field(1.0, ge=1.0, le=5.0)
     value_of_time: Optional[float] = Field(None, ge=0, le=200)
+    closure_confirmations: Optional[list[ClosureConfirmation]] = Field(None, max_length=20)
+    include_brief: bool = False
 
 
 class VoiRankRequest(BaseModel):
@@ -734,30 +736,22 @@ def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: s
     raise ValueError("Provide either 'crossings' or 'event_id'.")
 
 
-def _confirmation_dicts(body: CostScenario) -> list[dict]:
+def _confirmation_dicts(body) -> list[dict]:
     return [c.model_dump() for c in body.closure_confirmations or []]
 
 
-def _attach_evidence_only(res: dict, net, fp, body: CostScenario, crossing_traffic, occupancy, is_replay: bool) -> None:
+def _attach_evidence_only(res: dict, net, fp, confs: list[dict], rerun_fn, zero_buffer_fn=None) -> None:
     """Add the share of each base value that rests on assumed closures (buffer-only or unconfirmed)."""
     ce = res.get("closure_evidence")
     if not isinstance(ce, dict) or (ce.get("basis") == "analyst_selected" and not ce.get("confirmations")):
         return
     counts = ce.get("counts") or {}
-    confs = _confirmation_dicts(body)
 
-    def _rerun(footprint) -> dict:
-        return agent_tools.run_scenario(
-            net=net, footprint=footprint, hours=body.hours, journeys=body.journeys, crossing_traffic=crossing_traffic,
-            occupancy=occupancy, traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
-            value_of_time=body.value_of_time, draws=0, seed=body.seed,
-        )
-
-    if ce.get("basis") == "hazard_footprint" and is_replay and (fp.buffer_m or 0) > 0:
-        fp0 = agent_tools.load_replay_fire(net, body.event_id, buffer_m=0)
+    if ce.get("basis") == "hazard_footprint" and zero_buffer_fn is not None and (fp.buffer_m or 0) > 0:
+        fp0 = zero_buffer_fn()
         if fp0 is None:
             return
-        ev = _rerun(apply_closure_confirmations(net, fp0, confs))
+        ev = rerun_fn(apply_closure_confirmations(net, fp0, confs))
         ce["evidence_only"] = costs.evidence_only_comparison(res, ev, "zero_buffer", buffer_m=fp.buffer_m,
                                                              confirmed=bool(confs))
     elif ce.get("crossings") and not counts.get("observed") and not counts.get("derived") and not fp.closed_facilities \
@@ -770,7 +764,7 @@ def _attach_evidence_only(res: dict, net, fp, body: CostScenario, crossing_traff
         edges = {int(e) for cid in assumed for e in (crossings.get(cid) or {}).get("edges") or ()}
         fp_e = dc_replace(fp, closed_edges=[r for r in fp.closed_edges if r.edge_index not in edges],
                           affected_crossings=[c for c in fp.affected_crossings if c not in assumed])
-        ce["evidence_only"] = costs.evidence_only_comparison(res, _rerun(fp_e), "assumed_open", confirmed=bool(confs))
+        ce["evidence_only"] = costs.evidence_only_comparison(res, rerun_fn(fp_e), "assumed_open", confirmed=bool(confs))
 
 
 def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostScenario,
@@ -814,7 +808,8 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
         base_net, eng, body.region, body.crossings, body.event_id, body.hours, body.buffer_m,
         incident_crossings=incident_crossings, incident_record=incident_record,
     )
-    fp = apply_closure_confirmations(net, fp, _confirmation_dicts(body))
+    confs = _confirmation_dicts(body)
+    fp = apply_closure_confirmations(net, fp, confs)
     mapped_ct = _map_crossing_traffic(base_net, body.region, net, body.crossing_traffic)
     mapped_ct, occupancy, operator_used = agent_tools.apply_operator_inputs(
         net, fp, operator, hours=body.hours, journeys=body.journeys, crossing_traffic=mapped_ct,
@@ -828,7 +823,15 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
     )
     if operator_used:
         res["operator_inputs"] = agent_tools.operator_provenance(body.event_id, operator_used)
-    _attach_evidence_only(res, net, fp, body, mapped_ct, occupancy, is_replay)
+    _attach_evidence_only(
+        res, net, fp, confs,
+        lambda footprint: agent_tools.run_scenario(
+            net=net, footprint=footprint, hours=body.hours, journeys=body.journeys, crossing_traffic=mapped_ct,
+            occupancy=occupancy, traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
+            value_of_time=body.value_of_time, draws=0, seed=body.seed,
+        ),
+        (lambda: agent_tools.load_replay_fire(net, body.event_id, buffer_m=0)) if is_replay else None,
+    )
     res["map_overlay"] = _build_map_overlay(base_net, net, body.region, fp, res, body.crossings or None)
     if body.include_brief:
         res["brief"] = analyst.brief_from_scenario(res)
@@ -864,20 +867,26 @@ async def post_hazards_upload(request: Request, body: FloodUploadRequest):
         net = base_net if body.region == "burgas_south" else await asyncio.to_thread(network.load_region, body.region)
 
         def _run_upload():
+            confs = _confirmation_dicts(body)
             kw = dict(event_id=body.event_id, source="Uploaded GeoJSON (Copernicus / Operator)",
                       duration_hours=body.hours, duration_source="user_supplied")
-            fp = flood_adapter.from_geojson(net, body.geojson, buffer_m=body.buffer_m, **kw)
+            fp = apply_closure_confirmations(
+                net, flood_adapter.from_geojson(net, body.geojson, buffer_m=body.buffer_m, **kw), confs
+            )
             run = dict(hours=body.hours, journeys=body.journeys, occupancy=body.occupancy,
                        traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
                        value_of_time=body.value_of_time)
             res = costs.evaluate(net, fp, **run)
-            ce = res.get("closure_evidence")
-            if isinstance(ce, dict) and (fp.buffer_m or 0) > 0:
-                ev = costs.evaluate(net, flood_adapter.from_geojson(net, body.geojson, buffer_m=0, **kw), draws=0, **run)
-                ce["evidence_only"] = costs.evidence_only_comparison(res, ev, "zero_buffer", buffer_m=fp.buffer_m)
+            _attach_evidence_only(
+                res, net, fp, confs,
+                lambda footprint: costs.evaluate(net, footprint, draws=0, **run),
+                lambda: flood_adapter.from_geojson(net, body.geojson, buffer_m=0, **kw),
+            )
             res["map_overlay"] = _build_map_overlay(
                 base_net, net, body.region, fp, res, fp.affected_crossings or None
             )
+            if body.include_brief:
+                res["brief"] = analyst.brief_from_scenario(res)
             return res
 
         return await asyncio.to_thread(_run_upload)
