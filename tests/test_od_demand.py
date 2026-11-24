@@ -42,6 +42,42 @@ def test_od_coverage_discloses_unknown_population_and_node_cap():
     assert any("OD population weighting excludes unknown population" in gap for gap in result["data_gaps"])
 
 
+def test_od_coverage_names_omitted_settlements_the_closure_cuts_off_or_delays():
+    from app import review
+
+    net = network.load_region("emsr738")
+    res = costs.evaluate(net, flood.from_closures(net, ["X042"]), journeys=1000, draws=0)
+    cov = res["components"]["C1_detour_delay"]["od"]["coverage"]
+    assert cov["modelled_places"] == cov["node_limit"] == 50
+    assert cov["populated_places"] > 50 and 0 < cov["population_share"] < 1
+    assert cov["place_pairs_with_baseline_path"] == cov["place_pairs"] == 50 * 49
+    rows = cov["excluded_places_affected"]
+    assert {r["name"] for r in rows} == {"Asparuhovo", "Sarnevo"}
+    assert all(r["status"] == "isolated" and r["after_min"] is None and r["delta_min"] is None for r in rows)
+    assert cov["excluded_population_affected"] == sum(r["population"] for r in rows) > 0
+    assert {"Asparuhovo", "Sarnevo"} <= set(res["components"]["C3_isolation"]["disconnected_settlements"])
+    assert any("outside the OD model's 50-place limit" in g for g in res["data_gaps"])
+    assert any("извън лимита на OD модела" in g for g in res["data_gaps_bg"])
+    item = next(i for i in review.review_checklist("scenario", res)["items"] if i["id"] == "od_coverage")
+    assert "Asparuhovo, Sarnevo" in item["check_en"] and "Their trips are not in C1" in item["check_en"]
+    assert "Пътуванията им не са в C1" in item["check_bg"]
+    assert item["evidence"] == "$.components.C1_detour_delay.od.coverage"
+
+    delayed = costs.evaluate(net, flood.from_closures(net, ["X027"]), journeys=1000, draws=0)
+    rows = delayed["components"]["C1_detour_delay"]["od"]["coverage"]["excluded_places_affected"]
+    assert rows and all(r["status"] == "detour" and r["delta_min"] > 0 for r in rows)
+    assert rows == sorted(rows, key=lambda r: (-r["population"], r["name"]))
+
+
+def test_od_coverage_is_complete_on_the_bundled_network():
+    net = network.load()
+    res = costs.evaluate(net, flood.from_closures(net, ["X027"]), journeys=1000, draws=0)
+    cov = res["components"]["C1_detour_delay"]["od"]["coverage"]
+    assert cov["population_share"] == 1.0 and cov["populated_places"] == cov["modelled_places"]
+    assert cov["excluded_places_affected"] == [] and cov["excluded_population_affected"] == 0
+    assert not any("outside the OD model" in g for g in res["data_gaps"])
+
+
 def test_od_1_x024_alone_zero_affected_pairs():
     net = network.load()
     fp = flood.from_closures(net, ["X024"], event_id="X024", duration_hours=24.0)

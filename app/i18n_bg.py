@@ -58,6 +58,11 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
                 r"trip allocation is assumed, not observed\.$"),
      "OD моделът изключва населени възли от графа над лимита от 50 възела: {n}; "
      "разпределението на пътуванията е допуснато, не наблюдавано."),
+    (re.compile(r"^(?P<n>\d+) settlement\(s\) outside the OD model's (?P<limit>\d+)-place limit "
+                r"\(population (?P<pop>\d+)\) are cut off from or delayed to the nearest modelled place; "
+                r"their trips are not in C1\.$"),
+     "Населени места извън лимита на OD модела от {limit} места (население {pop}), които губят връзка "
+     "или пътуват по-дълго до най-близкото моделирано място: {n}; техните пътувания не са в C1."),
     (re.compile(r"^Unknown traffic volume for closed crossing\(s\): (?P<ids>.*); "
                 r"unanchored flows excluded and not valued in EUR\.$"),
      "Неизвестен трафик за затворени участъци: {ids}; незакотвените потоци са изключени и не са остойностени в EUR."),

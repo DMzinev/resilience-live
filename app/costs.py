@@ -482,6 +482,13 @@ def evaluate(
             hours=dur_hours if dur_hours is not None else 24.0,
         )
         od_res["traffic_input_source"] = traffic_input_source
+        cov = od_res.get("coverage") or {}
+        if cov.get("excluded_places_affected"):
+            data_gaps.append(
+                f"{len(cov['excluded_places_affected'])} settlement(s) outside the OD model's "
+                f"{cov['node_limit']}-place limit (population {cov['excluded_population_affected']}) are cut off "
+                "from or delayed to the nearest modelled place; their trips are not in C1."
+            )
         c1_method = "od_gravity"
         data_gaps.append("through-traffic not modelled")
         data_gaps.append(

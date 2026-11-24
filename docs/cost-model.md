@@ -87,6 +87,20 @@ direction; the resulting C1 is not necessarily a lower bound. If a closure is
 present but no connected baseline OD paths exist, C1 and missed trips are
 unknown unless the applicable supplied traffic is explicitly zero.
 
+`od.coverage` states what the OD model covers: modelled and populated places,
+modelled and known population and their share, places without population data,
+and place pairs with a baseline path. It also lists each omitted settlement
+(outside the 50-place cap) that the closure cuts off from, or delays to, its
+nearest modelled place, with before/after minutes, isolated rows first, then
+larger population. Only the nearest modelled place is checked, so the list is a
+lower bound on omitted places whose trips change; their trips are never in C1.
+When the list is non-empty, a data gap and a review-checklist item name these
+settlements. On the EMSR738 extract the cap leaves out 62 of 112 populated
+places (2.3% of known population, plus 26 places without population data), and
+46 of 151 single-crossing closures affect at least one omitted settlement; for
+example X042 cuts off Asparuhovo and Sarnevo, which C3 also counts as isolated.
+The bundled Burgas South extract is fully covered.
+
 When supplied traffic includes a closed crossing that no baseline OD path
 uses, the model cannot estimate its disruption: C1 and missed trips are unknown,
 not zero, and no C6 amount is reported. Where other affected flows lack an

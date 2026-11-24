@@ -32,9 +32,24 @@ class ODModel:
     all_pairs: tuple[tuple[int, int, float, frozenset[str]], ...]
     unknown_population_places: tuple[str, ...]
     excluded_population_nodes: int
+    excluded_places: tuple[tuple[int, str, float], ...] = ()
+    known_population: float = 0.0
+    max_places: int = 50
 
 
 _OD_CACHE: dict[tuple[int, float, int], tuple[weakref.ReferenceType, ODModel]] = {}
+_COVERAGE_BASE: dict[int, tuple[weakref.ReferenceType, dict[int, float]]] = {}
+
+
+def _baseline_to_modelled(od: ODModel, net) -> dict[int, float]:
+    cached = _COVERAGE_BASE.get(id(od))
+    if cached is not None and cached[0]() is od:
+        return cached[1]
+    times = net.times(od.nodes, frozenset(), reverse=True)
+    if len(_COVERAGE_BASE) >= 32:
+        _COVERAGE_BASE.clear()
+    _COVERAGE_BASE[id(od)] = (weakref.ref(od), times)
+    return times
 
 
 def build_od(net, *, beta: float = assumptions.OD_GRAVITY_BETA, max_places: int = 50) -> ODModel:
@@ -62,13 +77,15 @@ def build_od(net, *, beta: float = assumptions.OD_GRAVITY_BETA, max_places: int 
         nd = int(p["node"])
         by_node.setdefault(nd, []).append((pop, str(p.get("name") or nd)))
 
-    ranked = sorted(
+    all_ranked = sorted(
         (
             (sum(pop for pop, _ in rows), max(rows, key=lambda r: r[0])[1], nd)
             for nd, rows in by_node.items()
         ),
         key=lambda item: (-item[0], item[2]),
-    )[:max_places]
+    )
+    ranked = all_ranked[:max_places]
+    excluded_places = tuple((nd, name, pop) for pop, name, nd in all_ranked[max_places:])
 
     nodes = tuple(nd for _, _, nd in ranked)
     pops = {nd: pop for pop, _, nd in ranked}
@@ -111,6 +128,9 @@ def build_od(net, *, beta: float = assumptions.OD_GRAVITY_BETA, max_places: int 
         all_pairs=tuple(all_pairs_list),
         unknown_population_places=tuple(unknown_population_places),
         excluded_population_nodes=len(by_node) - len(ranked),
+        excluded_places=excluded_places,
+        known_population=float(sum(pop for pop, _, _ in all_ranked)),
+        max_places=int(max_places),
     )
     if len(_OD_CACHE) >= 32:
         _OD_CACHE.clear()
@@ -317,6 +337,54 @@ def _score_beta(
     }
 
 
+def coverage(od: ODModel, net, closed: frozenset[int]) -> dict[str, Any]:
+    """What the OD model covers, and omitted populated places this closure cuts off or delays.
+
+    Omitted places are checked against their nearest modelled place only, so the list is a lower
+    bound on omitted places with changed trips; their trips are never part of C1.
+    """
+    n = len(od.nodes)
+    modelled_population = float(sum(od.pops.values()))
+    affected: list[dict[str, Any]] = []
+    unconnected = 0
+    if od.excluded_places and od.nodes:
+        before = _baseline_to_modelled(od, net)
+        after = net.times(od.nodes, closed, reverse=True) if closed else before
+        for nd, name, pop in od.excluded_places:
+            tb = before.get(nd)
+            if tb is None:
+                unconnected += 1
+                continue
+            ta = after.get(nd)
+            if ta is not None and float(ta) <= float(tb) + 1e-6:
+                continue
+            affected.append({
+                "name": name,
+                "population": round(pop),
+                "status": "isolated" if ta is None else "detour",
+                "before_min": round(float(tb), 1),
+                "after_min": round(float(ta), 1) if ta is not None else None,
+                "delta_min": round(float(ta) - float(tb), 1) if ta is not None else None,
+            })
+    affected.sort(key=lambda r: (r["status"] != "isolated", -r["population"], r["name"]))
+    return {
+        "node_limit": od.max_places,
+        "modelled_places": n,
+        "populated_places": n + len(od.excluded_places),
+        "modelled_population": round(modelled_population),
+        "known_population": round(od.known_population),
+        "population_share": (
+            round(modelled_population / od.known_population, 4) if od.known_population > 0 else None
+        ),
+        "unknown_population_places": len(od.unknown_population_places),
+        "place_pairs": n * (n - 1),
+        "place_pairs_with_baseline_path": len(od.all_pairs),
+        "excluded_places_unconnected": unconnected,
+        "excluded_places_affected": affected,
+        "excluded_population_affected": sum(r["population"] for r in affected),
+    }
+
+
 def evaluate_od(
     od: ODModel,
     net,
@@ -361,6 +429,7 @@ def evaluate_od(
             "unknown_traffic_crossings": [c for c in closed_crossings if not ct or c not in ct] if ct is not None else [],
             "unknown_traffic_affected_pairs": 0,
             "no_baseline_paths": True,
+            "coverage": coverage(od, net, closed),
             "beta": od.beta,
             "beta_band": {b: (0 if has_estimate else None) for b in assumptions.OD_GRAVITY_BETA_BAND},
             "method": "od_gravity",
@@ -446,6 +515,7 @@ def evaluate_od(
         "crossing_traffic_residuals": main["residuals"],
         "unknown_traffic_crossings": main["unknown_traffic_crossings"],
         "unknown_traffic_affected_pairs": main["unknown_traffic_affected_pairs"],
+        "coverage": coverage(od, net, closed),
         "beta": od.beta,
         "beta_band": beta_band,
         "method": "od_gravity",

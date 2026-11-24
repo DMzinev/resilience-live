@@ -265,6 +265,19 @@ scenario report and C2 explanation show it in English and Bulgarian, and the
 review checklist names the smallest crossing. This explains the existing totals;
 the thresholds themselves remain uncalibrated team assumptions.
 
+### Later follow-up: OD model coverage and omitted settlements (24 Nov 2026)
+
+§4.2 values C1 from place-to-place OD flows. The implementation caps the OD
+graph at the 50 most populous places and only said so as a count in the data
+gaps. On EMSR738 and Gabrovo, 62 and 257 populated places fall outside the cap,
+and 46 of 151 and 103 of 376 single-crossing closures cut off or delay at least
+one of them, so C1 omitted their trips silently. The
+response now carries `od.coverage` (modelled share of places and population,
+place pairs with a baseline path) and names each omitted settlement the closure
+affects; the scenario report, C1 explanation, data gaps and review checklist
+show it in English and Bulgarian. C1 values are unchanged; this discloses the
+scope of the existing estimate rather than extending it.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

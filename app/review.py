@@ -10,7 +10,7 @@ timestamps are excluded from the digest; every number, label and data gap is cov
 
 Each package also carries a reviewer checklist derived from the stored response (unverified and
 user-supplied assumptions, data gaps, ranking stress test, caveats and, for scenarios, the smallest
-service-access threshold crossing), protected by its own
+service-access threshold crossing and omitted OD settlements the closure affects), protected by its own
 checksum, and a blank ``reviewer_signoff`` block that the reviewer completes and that no digest covers.
 
 Scenarios that follow a live incident also carry a ``source_snapshot``: the incident record and the
@@ -415,6 +415,23 @@ def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[
                 "$.components.C2_access_loss.tiers",
             ))
             checklist["smallest_threshold_crossing"] = crossing
+        od = ((response.get("components") or {}).get("C1_detour_delay") or {}).get("od") or {}
+        cov = od.get("coverage") if isinstance(od, dict) else None
+        omitted = cov.get("excluded_places_affected") if isinstance(cov, dict) else None
+        if isinstance(omitted, list) and omitted:
+            names = ", ".join(str(r.get("name")) for r in omitted[:5]) + (", …" if len(omitted) > 5 else "")
+            items.append(_check(
+                "od_coverage",
+                f"C1 covers the {cov['modelled_places']} most populous of {cov['populated_places']} populated places. "
+                f"{len(omitted)} omitted settlement(s) (population {cov['excluded_population_affected']}) are cut off "
+                f"from or delayed to the nearest modelled place: {names}. Their trips are not in C1; check whether "
+                "local traffic there matters before comparing options on C1.",
+                f"C1 обхваща {cov['modelled_places']} най-населени от {cov['populated_places']} населени места. "
+                f"{len(omitted)} пропуснати селища (население {cov['excluded_population_affected']}) губят връзка "
+                f"или пътуват по-дълго до най-близкото моделирано място: {names}. Пътуванията им не са в C1; "
+                "проверете дали местният трафик там е важен, преди да сравнявате варианти по C1.",
+                "$.components.C1_detour_delay.od.coverage",
+            ))
     checklist["items"] = items
     return checklist
 

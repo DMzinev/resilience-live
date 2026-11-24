@@ -2187,7 +2187,11 @@ function whyCardHtml(metricKey, cost, econ) {
           ? tr(`${fmt(c1.person_hours)} ч.ч. · ${fmt(od.rerouted_trips_per_day)} пренасочени/д (ср. +${od.mean_detour_min} мин) · ${fmt(od.unserved_trips_per_day)} прекъснати/д · заетост ${c1.occupancy ?? 1.5} · ${durH} ч`, `${fmt(c1.person_hours)} p-h · ${fmt(od.rerouted_trips_per_day)} rerouted/day (avg +${od.mean_detour_min} min) · ${fmt(od.unserved_trips_per_day)} missed/day · occ ${c1.occupancy ?? 1.5} · ${durH} h`)
           : tr(`${fmt(c1.person_hours)} ч.ч. · ${fmt(c1.daily_journeys)} авт./д × ${c1.occupancy ?? 1.5} зает. × +${c1.max_detour_min ?? 0} мин (${c1.max_detour_km ?? 0} км) × ${durH} ч`, `${fmt(c1.person_hours)} p-h · ${fmt(c1.daily_journeys)} veh/day × ${c1.occupancy ?? 1.5} occ × +${c1.max_detour_min ?? 0} min (${c1.max_detour_km ?? 0} km) × ${durH} h`);
     const mr = c1.method_range_person_hours;
-    const rng = `${mr ? tr(`OD спрямо макс.-обход прокси: ${fmt(mr.low)}–${fmt(mr.high)} ч.ч.`, `OD vs max-detour proxy: ${fmt(mr.low)}–${fmt(mr.high)} p-h`) : tr("Единствен метод", "Single method")} · P10–P90: ${c1.p10 == null ? "—" : `${fmt(c1.p10)}–${fmt(c1.p90)}`} (${draws} MC)`;
+    const rngBase = `${mr ? tr(`OD спрямо макс.-обход прокси: ${fmt(mr.low)}–${fmt(mr.high)} ч.ч.`, `OD vs max-detour proxy: ${fmt(mr.low)}–${fmt(mr.high)} p-h`) : tr("Единствен метод", "Single method")} · P10–P90: ${c1.p10 == null ? "—" : `${fmt(c1.p10)}–${fmt(c1.p90)}`} (${draws} MC)`;
+    const omitted = (c1.c1_method === "od_gravity" && Array.isArray(od?.coverage?.excluded_places_affected)) ? od.coverage.excluded_places_affected : [];
+    const rng = omitted.length
+      ? `${rngBase} · ${tr(`извън C1: ${omitted.length} засегнати пропуснати селища (${fmt(od.coverage.excluded_population_affected)} жители)`, `not in C1: ${omitted.length} affected omitted settlement(s) (${fmt(od.coverage.excluded_population_affected)} residents)`)}`
+      : rngBase;
     return buildCard(
       tr("C1 — Загуба от обходи (ч.ч.)", "C1 — Detour delay (p-h)"),
       tr("∑ (пренасочени пътувания/д × доп. време × период/24 × заетост); прекъснатите пътувания не се вливат в C1.", "Sum(rerouted trips/day × extra travel time × hours/24 × occupancy); missed trips remain separate from C1."),
@@ -2267,6 +2271,44 @@ function thresholdCrossingsHtml(tiers) {
         ${shown.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(trTerm(r.tier.label))} (${r.tier.threshold_min})</td><td>${r.population == null ? esc(tr("неизвестно", "unknown")) : fmt(r.population)}</td><td>${min1(r.before_min)} → ${after(r)}${r.after_facility ? ` <span class="muted">(${esc(r.after_facility)})</span>` : ""}</td><td>${change(r)}</td></tr>`).join("")}
       </table></div>
       ${rows.length > shown.length ? `<p class="muted">${tr(`Още ${rows.length - shown.length} в API отговора и пакета за проверка.`, `${rows.length - shown.length} more in the API response and review package.`)}</p>` : ""}
+    </details>`;
+}
+
+function odCoverageHtml(od) {
+  const cov = od && od.coverage;
+  if (!cov || typeof cov.modelled_places !== "number") return "";
+  const share = typeof cov.population_share === "number"
+    ? (cov.population_share * 100).toLocaleString(locale(), { maximumFractionDigits: 1 })
+    : null;
+  const omittedPlaces = cov.populated_places - cov.modelled_places;
+  if (!omittedPlaces && !cov.unknown_population_places) {
+    return `<div class="muted my-4">${esc(tr(
+      `OD моделът обхваща всички ${cov.modelled_places} населени места с известно население.`,
+      `The OD model covers all ${cov.modelled_places} populated places with known population.`,
+    ))}</div>`;
+  }
+  const rows = Array.isArray(cov.excluded_places_affected) ? cov.excluded_places_affected : [];
+  const shown = rows.slice(0, 25);
+  const min1 = (v) => esc(Number(v).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
+  const summary = tr(
+    `Обхват на OD модела: ${cov.modelled_places} от ${cov.populated_places} места${share ? `, ${share}% от известното население` : ""}${rows.length ? ` · ${rows.length} пропуснати засегнати` : ""}`,
+    `OD model coverage: ${cov.modelled_places} of ${cov.populated_places} places${share ? `, ${share}% of known population` : ""}${rows.length ? ` · ${rows.length} omitted affected` : ""}`,
+  );
+  return `<details class="drawer">
+      <summary>${esc(summary)} <span>▾</span></summary>
+      <p class="muted">${esc(tr(
+        `C1 брои пътувания само между ${cov.modelled_places}-те най-населени места (лимит ${cov.node_limit}). ${omittedPlaces} по-малки места не са включени${cov.unknown_population_places ? `; ${cov.unknown_population_places} места без данни за население не са претеглени` : ""}.`,
+        `C1 counts trips only between the ${cov.modelled_places} most populous places (limit ${cov.node_limit}). ${omittedPlaces} smaller places are left out${cov.unknown_population_places ? `; ${cov.unknown_population_places} places without population data are not weighted` : ""}.`,
+      ))}</p>
+      ${rows.length ? `<p class="muted">${esc(tr(
+        "Пропуснати селища, които губят връзка или пътуват по-дълго до най-близкото моделирано място. Пътуванията им не са в C1. Проверката е само до най-близкото място, затова списъкът е долна граница.",
+        "Omitted settlements cut off from or delayed to the nearest modelled place. Their trips are not in C1. Only the nearest place is checked, so this list is a lower bound.",
+      ))}</p>
+      <div class="table-wrap"><table>
+        <tr><th>${tr("Населено място", "Settlement")}</th><th>${tr("Жители", "Residents")}</th><th>${tr("Преди → след, мин", "Before → after, min")}</th><th>${tr("Промяна, мин", "Change, min")}</th></tr>
+        ${shown.map((r) => `<tr><td>${esc(r.name)}</td><td>${fmt(r.population)}</td><td>${min1(r.before_min)} → ${r.after_min == null ? esc(tr("няма маршрут", "no route")) : min1(r.after_min)}</td><td>${r.delta_min == null ? esc(tr("изолирано", "isolated")) : `+${min1(r.delta_min)}`}</td></tr>`).join("")}
+      </table></div>
+      ${rows.length > shown.length ? `<p class="muted">${tr(`Още ${rows.length - shown.length} в API отговора и пакета за проверка.`, `${rows.length - shown.length} more in the API response and review package.`)}</p>` : ""}` : ""}
     </details>`;
 }
 
@@ -2394,7 +2436,7 @@ function costCardsHtml(cost, brief, compact = true) {
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>
     ${/^c[1-5]$/.test(WHY_KEY || "") ? whyCardHtml(WHY_KEY, cost, null) : ""}
-    ${partialTrafficHtml}${partialPopulationHtml}${unservedBadgeHtml}${odLineHtml}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
+    ${partialTrafficHtml}${partialPopulationHtml}${unservedBadgeHtml}${odLineHtml}${c1.c1_method === "od_gravity" ? odCoverageHtml(od) : ""}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(tr(ov.interim_route.label_bg || ov.interim_route.label, ov.interim_route.label))}</div>` : ""}
     ${ov.interim_route_note ? `<div class="card txt-warn">${esc(tr("Няма моделиран маршрут до отворен жизненоважен обект в избраната мрежа. Алтернативата 4x4 не е оценена за полигонни заливания или затворени обекти.", ov.interim_route_note))}</div>` : ""}
     ${brief ? `<div class="card">

@@ -221,6 +221,29 @@ async function main() {
     assert(crossCards.includes(`29${dec}9 → 30${dec}1`) && crossCards.includes(`+0${dec}2`) && crossCards.includes("Cut &lt;b&gt;") && !crossCards.includes("Cut <b>"), `${language}: wrong threshold crossing row`);
     assert(crossCards.indexOf("Edge village") < crossCards.indexOf("Cut &lt;b&gt;"), `${language}: smallest threshold change must be listed first`);
     assert(context.whyCardHtml("c2", crossing, null).includes(`Edge village 29${dec}9→30${dec}1`), `${language}: C2 why-card must name the smallest threshold crossing`);
+    const covCost = structuredClone(cost);
+    covCost.components.C1_detour_delay.c1_method = "od_gravity";
+    covCost.components.C1_detour_delay.od = {
+      ...(covCost.components.C1_detour_delay.od || {}),
+      coverage: {
+        node_limit: 50, modelled_places: 50, populated_places: 112, modelled_population: 248872, known_population: 254760,
+        population_share: 0.9769, unknown_population_places: 26, place_pairs: 2450, place_pairs_with_baseline_path: 2450,
+        excluded_places_unconnected: 0, excluded_population_affected: 275,
+        excluded_places_affected: [
+          { name: "Hamlet <i>", population: 184, status: "isolated", before_min: 25.8, after_min: null, delta_min: null },
+          { name: "Draka", population: 91, status: "detour", before_min: 8.7, after_min: 17.2, delta_min: 8.5 },
+        ],
+      },
+    };
+    const covCards = context.costCardsHtml(covCost, null, false);
+    assert(covCards.includes(language === "en" ? `OD model coverage: 50 of 112 places, 97${dec}7% of known population · 2 omitted affected` : `Обхват на OD модела: 50 от 112 места, 97${dec}7% от известното население · 2 пропуснати засегнати`), `${language}: missing OD coverage summary`);
+    assert(covCards.includes(`8${dec}7 → 17${dec}2`) && covCards.includes(`+8${dec}5`) && covCards.includes("Hamlet &lt;i&gt;") && !covCards.includes("Hamlet <i>"), `${language}: wrong omitted settlement row`);
+    assert(covCards.includes(language === "en" ? "26 places without population data are not weighted" : "26 места без данни за население не са претеглени"), `${language}: missing unknown-population note`);
+    assert(context.whyCardHtml("c1", covCost, null).includes(language === "en" ? "not in C1: 2 affected omitted settlement(s)" : "извън C1: 2 засегнати пропуснати селища"), `${language}: C1 why-card must name omitted affected settlements`);
+    const fullCov = structuredClone(covCost);
+    Object.assign(fullCov.components.C1_detour_delay.od.coverage, { populated_places: 35, modelled_places: 35, unknown_population_places: 0, excluded_places_affected: [], excluded_population_affected: 0 });
+    const fullCovCards = context.costCardsHtml(fullCov, null, false);
+    assert(fullCovCards.includes(language === "en" ? "The OD model covers all 35 populated places" : "OD моделът обхваща всички 35 населени места") && !fullCovCards.includes("omitted affected"), `${language}: complete OD coverage must be stated plainly`);
 
     context.popupCost = structuredClone(unsupportedCost);
     context.popupCost.map_overlay = null;

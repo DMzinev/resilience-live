@@ -75,6 +75,14 @@ settlement that crosses that tier's access threshold in `threshold_crossings`:
 smallest travel-time change first, isolated rows last. A tier without mapped
 facilities reports `threshold_crossings: null` (unknown), not an empty list.
 
+When C1 uses the OD model, `components.C1_detour_delay.od.coverage` reports
+`node_limit`, `modelled_places`, `populated_places`, `modelled_population`,
+`known_population`, `population_share`, `unknown_population_places`,
+`place_pairs`, `place_pairs_with_baseline_path`, `excluded_places_unconnected`,
+`excluded_places_affected` (rows: `name`, `population`, `status`,
+`before_min`, `after_min`, `delta_min` to the nearest modelled place) and
+`excluded_population_affected`. Omitted settlements' trips are not in C1.
+
 The S1 `map_overlay.interim_route` also excludes closed life-critical facilities.
 A destination at the settlement's graph node has zero travel time and may have
 no polyline coordinates. The alternative 4x4 reference network is evaluated only

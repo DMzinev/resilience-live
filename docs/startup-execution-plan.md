@@ -115,6 +115,14 @@ Expose OD coverage, omitted populated nodes, count-assignment residuals,
 unserved demand and the distinction between modelled shares and observations.
 Use customer-supplied counts before road-class assumptions where available.
 
+Delivered: per-crossing count reconciliation, unserved demand and an
+`od.coverage` block that states the modelled share of places and population
+and names omitted settlements the closure cuts off or delays (lower bound;
+their trips are not in C1), shown in the scenario report and C1 explanation and
+raised in the review checklist (see `docs/cost-model.md`). Still open:
+validation against held-out counts and lifting the 50-place cap with evidence
+that it changes decisions.
+
 Next, validate traffic allocation against held-out counts. Compare methods on
 the same fixed baseline; do not silently renormalize away blocked trips.
 Only add freight classes, time-of-day demand or congestion after a pilot
