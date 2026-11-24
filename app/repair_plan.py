@@ -33,6 +33,28 @@ def _norm_weights(weights: dict[str, float] | None) -> tuple[float, float, float
     return b / s, c / s, a / s
 
 
+def _integrated_harm(
+    sequence_rows: list[dict[str, Any]],
+    unit_raw_harm: dict[str, float],
+    total_harm: float,
+) -> float:
+    """Exact step-function integral of normalized remaining harm over [0, finish_day] (Bruneau 2003)."""
+    if total_harm <= 0.0 or not sequence_rows:
+        return 0.0
+    area = 0.0
+    prev_t = 0.0
+    rem_harm = total_harm
+    prev_h = 1.0
+    for row in sorted(sequence_rows, key=lambda r: (r["end_day"], r["step"])):
+        end_day = float(row["end_day"])
+        if end_day > prev_t:
+            area += (end_day - prev_t) * prev_h
+            prev_t = end_day
+        rem_harm = max(0.0, rem_harm - unit_raw_harm.get(row["unit"], 0.0))
+        prev_h = rem_harm / total_harm
+    return area
+
+
 def plan_repairs(
     *,
     region: str = "gabrovo",
@@ -71,6 +93,10 @@ def plan_repairs(
                 "hospitals_fully_restored": True,
                 "hospital_share_restored_pct": 100.0,
                 "days_to_restore_all_hospitals": 0.0,
+                "integrated_harm_days": 0.0,
+                "single_crew_integrated_harm_days": 0.0,
+                "resilience_gain_pct": 0.0,
+                "residual_unfunded_harm_share": 0.0,
             },
             "deferred_units": [],
             "sequence": [],
@@ -180,6 +206,21 @@ def plan_repairs(
         else None
     )
 
+    integ = _integrated_harm(sequence, unit_raw_harm, total_harm)
+    if crews == 1:
+        single_integ = integ
+    else:
+        t_seq = 0.0
+        single_rows: list[dict[str, Any]] = []
+        for r in sequence:
+            t_seq += float(r["time_days"])
+            single_rows.append({"step": r["step"], "unit": r["unit"], "end_day": t_seq})
+        single_integ = _integrated_harm(single_rows, unit_raw_harm, total_harm)
+
+    gain_pct = round((1.0 - integ / single_integ) * 100.0, 1) if single_integ > 0.0 else 0.0
+    if gain_pct == 0.0:
+        gain_pct = 0.0
+
     deferred_cost = sum(int(round(float(u.get("cost_eur") or 0))) for u in deferred)
     return {
         "region": data.get("region_key", region),
@@ -199,6 +240,10 @@ def plan_repairs(
             "hospitals_fully_restored": hospitals_fully_restored,
             "hospital_share_restored_pct": hospital_share_restored_pct,
             "days_to_restore_all_hospitals": days_to_restore_all_hospitals,
+            "integrated_harm_days": round(integ, 2),
+            "single_crew_integrated_harm_days": round(single_integ, 2),
+            "resilience_gain_pct": gain_pct,
+            "residual_unfunded_harm_share": round(harm_curve[-1]["harm"], 4),
         },
         "deferred_units": [u["id"] for u in deferred],
         "sequence": sequence,

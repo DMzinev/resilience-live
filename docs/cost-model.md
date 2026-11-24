@@ -510,3 +510,20 @@ checklist item asks the reviewer to confirm those values with the operator.
 В това копие има **отделен модел за Габрово** (`scripts/repair_priority.py`), който добавя цена, време, оценка F, greedy последователност и времева ос. Той **не променя** `situation._repair()` и не влияе на разходите C1–C6 за Бургас. Вижте [gabrovo-nach-repair.md](gabrovo-nach-repair.md) и [comparison-hybrid-F.md](comparison-hybrid-F.md).
 
 Връзка с този документ: компонент **C** на оценката F ползва същите нива на услуги, прагове (30/45/60 мин) и тегла (1,0/0,5/0,2) като C2 по-горе (`app/assumptions.py`).
+
+### Multi-crew repair schedule & Bruneau resilience integral (`app/repair_plan.py`)
+
+`POST /v1/repair/plan` schedules the funded repair subset across `crews` (`1..10`) parallel crews up to `budget_eur`, reporting normalized remaining weighted harm along `harm_curve` and the Bruneau (2003) resilience-loss triangle integral:
+
+- `totals.integrated_harm_days`: exact step-function integral $\int_0^{T_{\text{finish}}} h(t)\,dt$ of normalized remaining harm $h(t) \in [0, 1]$ across sorted unit completion times (`end_day`, `step`), in harm-days.
+- `totals.single_crew_integrated_harm_days`: the same step integral when the funded subset is executed sequentially on one crew (`t += time_days` in the same step order).
+- `totals.resilience_gain_pct`: percentage reduction in integrated harm relative to single-crew execution (`(1 - integrated_harm_days / single_crew_integrated_harm_days) * 100`, or `0.0` when `single_crew_integrated_harm_days == 0`).
+- `totals.residual_unfunded_harm_share`: remaining normalized harm `round(harm_curve[-1]["harm"], 4)` left deferred by `budget_eur` (or `0.0` for an empty unit catalogue).
+
+### On-demand VOI / EVPI field-inspection triage (`app/voi.py`)
+
+`POST /v1/voi/rank` ranks up to 20 candidate crossings by epistemic uncertainty over closure state:
+
+- **Detour traffic & dimensional consistency:** when a crossing has a finite detour (`detour_min is not None`) and `settlements_affected > 0`, detour person-hours use `assumptions.ROAD_CLASS_DEFAULT_TRAFFIC` (from OSM `highway` with `_link` stripped, or Bulgarian `road` reference class when `highway` is absent) × `DEFAULT_OCCUPANCY` × `(detour_min / 60)` × `value_of_time_eur` (`traffic_basis: "road_class_default_assumed"`, `traffic_assumed_veh_day`). When the network is severed (`detour_min is None`) or `settlements_affected == 0`, `detour_harm_eur = 0.0`, `traffic_assumed_veh_day = None`, and `traffic_basis = "not_applicable_severed"` (avoiding mixing days with EUR/person-hour).
+- **Uncertainty proxies & access decomposition:** `evpi_eur` reports the Bernoulli variance-weighted harm proxy `round(p * (1 - p) * H)` (peaking at `0.25 * H` at `p = 0.5`); `evpi_symmetric_action_eur` gives the exact binary-action EVPI `round(0.5 * min(p, 1 - p) * H)` for mitigation cost `c = 0.5 * H`; `hospital_access_loss_only_people = max(0, population_losing_access - population_disconnected)` separates detour-induced >30 min access loss from complete disconnection.
+- Top-level fields `uncertainty_proxy_basis`, `prior_basis_note`, `caveat_en`, and `caveat_bg` mark uncalibrated status priors and road-class traffic assumptions as field-inspection triage rather than empirical loss.

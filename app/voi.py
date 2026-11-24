@@ -26,6 +26,35 @@ STATUS_PRIOR_P = {
 }
 
 
+def _crossing_road_class_traffic(net: network.Network, cid: str) -> int:
+    """Resolve daily vehicle count from ASSUMPTIONS road-class defaults for a crossing's edges."""
+    edges = (net.crossings.get(cid) or {}).get("edges") or ()
+    tbl = assumptions.ROAD_CLASS_DEFAULT_TRAFFIC
+    vols: list[int] = []
+    for ei in edges:
+        if 0 <= int(ei) < len(net.edges):
+            edge = net.edges[int(ei)]
+            hw = str(edge.get("highway") or "").lower()
+            if hw:
+                if hw.endswith("_link"):
+                    hw = hw[:-5]
+                vols.append(int(tbl.get(hw, tbl["fallback"])))
+            else:
+                # Older extracts (e.g. burgas_south) omit OSM highway=* and carry road ref/class in edge['road'].
+                road = str(edge.get("road") or "").lower()
+                if road in tbl:
+                    vols.append(int(tbl[road]))
+                elif road.isdigit() and len(road) == 1:
+                    vols.append(int(tbl["primary"]))
+                elif road.isdigit() and len(road) == 2:
+                    vols.append(int(tbl["secondary"]))
+                elif road.isdigit():
+                    vols.append(int(tbl["tertiary"]))
+                else:
+                    vols.append(int(tbl["fallback"]))
+    return max(vols) if vols else int(tbl["fallback"])
+
+
 def _prior_failure_prob(
     cid: str,
     statuses: dict[str, str],
@@ -148,16 +177,20 @@ def rank_crossings(
 
         p_fail, basis = _prior_failure_prob(cid, status_map, failure_probs)
         iso_harm_eur = iso_pop * days * daily_isolation_eur_per_person
-        detour_harm_eur = 0.0
         if detour_min is not None and affected_places > 0:
-            est_trips = max(200.0, affected_places * 350.0) * days
-            detour_harm_eur = est_trips * assumptions.DEFAULT_OCCUPANCY * (detour_min / 60.0) * value_of_time_eur
-        elif hosp_lost > 0:
-            detour_harm_eur = hosp_lost * days * value_of_time_eur
+            road_class_veh = _crossing_road_class_traffic(net, cid)
+            detour_harm_eur = road_class_veh * days * assumptions.DEFAULT_OCCUPANCY * (detour_min / 60.0) * value_of_time_eur
+            traffic_assumed_veh_day: int | None = road_class_veh
+            traffic_basis = "road_class_default_assumed"
+        else:
+            detour_harm_eur = 0.0
+            traffic_assumed_veh_day = None
+            traffic_basis = "not_applicable_severed"
 
         hospital_impact = hosp_lost + iso_pop
         harm_eur = iso_harm_eur + detour_harm_eur
         evpi_eur = round(p_fail * (1.0 - p_fail) * harm_eur)
+        evpi_symmetric_action_eur = round(0.5 * min(p_fail, 1.0 - p_fail) * harm_eur)
 
         ranked.append({
             "id": cid,
@@ -170,10 +203,14 @@ def rank_crossings(
             "prior_basis": basis,
             "population_disconnected": iso_pop,
             "population_losing_access": hosp_lost,
+            "hospital_access_loss_only_people": max(0, hosp_lost - iso_pop),
             "settlements_affected": affected_places,
             "detour_min": round(detour_min, 1) if detour_min is not None else None,
+            "traffic_assumed_veh_day": traffic_assumed_veh_day,
+            "traffic_basis": traffic_basis,
             "closure_harm_eur": round(harm_eur),
             "evpi_eur": evpi_eur,
+            "evpi_symmetric_action_eur": evpi_symmetric_action_eur,
             "hospital_priority": hospital_impact > 0,
         })
 
@@ -195,5 +232,21 @@ def rank_crossings(
         "hours": hours,
         "hospitals_first": hospitals_first,
         "method": "Bernoulli epistemic uncertainty (p * (1 - p) * closure_harm_eur) bounded to <=20 crossings.",
+        "uncertainty_proxy_basis": (
+            "Bernoulli variance-weighted harm proxy p*(1-p)*H (max 0.25*H at p=0.5); "
+            "evpi_symmetric_action_eur gives exact binary-action EVPI at action cost c=0.5*H."
+        ),
+        "prior_basis_note": (
+            "Default status priors (confirmed=1.0, reported=0.75, suspected=0.50, open=0.10) "
+            "are uncalibrated engineering priors unless failure_probs are supplied."
+        ),
+        "caveat_en": (
+            "EVPI ranking uses assumed road-class traffic defaults and uncalibrated status priors "
+            "when observations are missing; treat as field-inspection triage, not empirical loss."
+        ),
+        "caveat_bg": (
+            "Класирането по VOI / EVPI използва допускания за трафик по клас път и некалибрирани "
+            "априорни вероятности при липса на измервания; служи за приоритизиране на огледи, не като измерена щета."
+        ),
         "recommendations": ranked[: max(1, min(top_n, MAX_CROSSINGS))],
     }

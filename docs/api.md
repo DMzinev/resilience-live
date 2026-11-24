@@ -24,7 +24,7 @@
 | `POST /v1/calibrate/traffic` | калибриране на гравитационния параметър `beta` по leave-one-out крос-валидация и IPF напасване за 2–20 прехода с броене |
 | `POST /v1/hazards/upload` | сечение на качен GeoJSON полигон с пътната мрежа + C1–C6, `closure_confirmations` и по избор `include_brief` |
 | `POST /v1/costs/compare` | условно сравнение Път А / Път Б (казус Царево по подразбиране или `region` + `crossing_a` + `crossing_b`); `comparison.decision_criteria` дава отделно евро без изолация и човеко-дни изолация, Парето набор и праг на стойността на изолацията |
-| `POST /v1/priority/plan` | много-екипен и бюджетен план за ремонти по регион (вкл. болничен филтър и тегла B/C/A) |
+| `POST /v1/repair/plan` | много-екипен и бюджетен план за ремонти по регион (вкл. болничен филтър и тегла B/C/A) |
 | `POST /v1/voi/rank` | подреждане на до 20 прехода по очаквана стойност на пълната информация (VOI / EVPI) за теренна инспекция |
 | `POST /v1/review/package` | детерминиран пакет за независима проверка (входове, резултат, SHA-256, списък за проверка и HMAC печат при `REVIEW_SEAL_KEY`) |
 | `POST /v1/review/verify` | повторно изпълнение и проверка на `review/package` (валидност на SHA-256, решенията и печата) |
@@ -174,6 +174,20 @@ Both `POST /v1/costs/scenario` and `POST /v1/costs/compare` return a top-level
 `unknown`), `closure_shares`, and up to three sensitivity-ranked bilingual
 `top_leverage_actions` (`priority`, `title_en`, `title_bg`, `detail_en`,
 `detail_bg`).
+
+`POST /v1/repair/plan` schedules funded units across `crews` (`1..10`) with
+optional `budget_eur`, `hospitals_first`, and `(weight_b, weight_c, weight_a)`.
+Alongside `sequence` and `harm_curve`, `totals` reports the Bruneau (2003)
+step-function resilience-loss integral `integrated_harm_days`, the single-crew
+baseline `single_crew_integrated_harm_days` over the funded subset,
+`resilience_gain_pct`, and `residual_unfunded_harm_share`.
+
+`POST /v1/voi/rank` returns up to 20 ranked crossings (`recommendations`) plus
+top-level `uncertainty_proxy_basis`, `prior_basis_note`, `caveat_en`, and
+`caveat_bg`. Each recommendation row includes `evpi_eur` (`p*(1-p)*H`),
+`evpi_symmetric_action_eur` (`0.5*min(p, 1-p)*H` at action cost `c=0.5*H`),
+`traffic_assumed_veh_day`, `traffic_basis` (`road_class_default_assumed` or
+`not_applicable_severed`), and `hospital_access_loss_only_people`.
 
 ## Пример
 
