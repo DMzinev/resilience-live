@@ -50,3 +50,27 @@ def test_corridor_boundary_bypass_resolves_multi_edge_closure_and_od_emsr738():
     res = costs.evaluate(net_emsr, fp, traffic_mode="road_class_default", draws=0)
     od = res["components"]["C1_detour_delay"]["od"]
     assert od["unserved_trips_per_day"] > 0
+
+
+def test_one_way_carriageway_closure_is_not_reported_severed():
+    # X008 is a dual carriageway (two one-way edges); every OD trip through it reroutes.
+    net = network.load()
+    closed = frozenset(net.crossings["X008"]["edges"])
+    assert all(net.edges[ei]["oneway"] for ei in closed)
+    dm = net.detour_metrics(closed)
+    assert dm["severed_edges"] == 0
+    assert dm["reroutable_edges"] == len(closed)
+    assert net.detour("X008", closed) == dm["max_detour_min"] > 0
+
+    c1 = costs.evaluate(net, None, closed_edges=closed, hours=24.0, journeys=2500.0, draws=0)["components"]["C1_detour_delay"]
+    assert c1["status"] == "modelled"
+    assert c1["od"]["unserved_pairs"] == 0
+    assert c1["blocked_journeys_per_day"] == 0
+    assert c1["person_hours"] > 0
+    assert "c1 = 0" not in c1["note"].lower()
+
+    # A two-way bridge or disconnected two-way pocket stays severed.
+    x045 = frozenset(net.crossings["X045"]["edges"])
+    assert not any(net.edges[ei]["oneway"] for ei in x045)
+    assert net.detour_metrics(x045)["severed_edges"] > 0
+    assert net.detour_metrics(frozenset(net.closed_edges(["X024", "X055"])))["severed_edges"] == 2

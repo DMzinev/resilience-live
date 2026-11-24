@@ -455,6 +455,6 @@ input[type="file"] { max-width:100%; min-width:0; }
   .muted, .kpi small, .opt-metric small, .sub-range { color:var(--print-muted); }
 }
 
-.dc-table { width:100%; border-collapse:collapse; margin:6px 0; font-size:12px; }
-.dc-table th, .dc-table td { padding:2px 4px; text-align:left; border-bottom:1px solid var(--line); }
+.dc-table { width:100%; border-collapse:collapse; margin:8px 0; font-size:12px; }
+.dc-table th, .dc-table td { padding:4px; text-align:left; border-bottom:1px solid var(--line); }
 .dc-table .dc-dominated { opacity:.6; }

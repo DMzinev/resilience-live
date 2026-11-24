@@ -148,13 +148,13 @@ class Network:
     def detour(self, crossing_id, closed):
         """Extra minutes for a vehicle that would have used this crossing via A* shortest alternative route."""
         worst = 0.0
+        closed = frozenset(closed)
         for i in self.crossings[crossing_id]["edges"]:
-            e = self.edges[i]
             for a, b in self._edge_directions(i):
-                res = self.astar_route(a, {b}, closed)
-                if res is None:
+                step = self._edge_or_corridor_detour(i, a, b, closed)
+                if step is None:
                     return None
-                worst = max(worst, res["minutes"] - e["min"])
+                worst = max(worst, step[0])
         return round(worst, 1)
 
     @staticmethod
@@ -177,19 +177,46 @@ class Network:
             return 6
         return 7
 
+    def _is_pocket(
+        self, start: int, closed_indices: frozenset[int], *, forward: bool, targets: frozenset[int] = frozenset(), limit: int = 64
+    ) -> bool:
+        """True if at most `limit` nodes are reachable from `start` (forward) or can reach it (backward) without closed
+        edges and none of them is a target: traffic cannot leave or enter there, e.g. a one-way loop ending at the closure."""
+        adj = self.forward if forward else self.backward
+        seen = {start}
+        stack = [start]
+        while stack:
+            u = stack.pop()
+            for nxt, ei in adj[u]:
+                if ei in closed_indices or nxt in seen:
+                    continue
+                if nxt in targets:
+                    return False
+                seen.add(nxt)
+                if len(seen) > limit:
+                    return False
+                stack.append(nxt)
+        return True
+
     def _closed_boundary_walk(
         self,
         start_node: int,
         exclude_ei: int,
         closed_indices: frozenset[int],
-        open_nodes: set[int],
         *,
         reverse: bool,
+        targets: frozenset[int] = frozenset(),
     ) -> dict[int, tuple[float, float]]:
-        """Walk along closed edges to the open-graph boundary nodes; (minutes, km) to each."""
-        if start_node in open_nodes:
-            return {start_node: (0.0, 0.0)}
-        adj = self.backward if reverse else self.forward
+        """(minutes, km) to the nodes where traffic can leave the route upstream (reverse=True) or rejoin it
+        downstream (reverse=False) on an open edge that is not part of the walked route.
+
+        Until such a node is reached the walk follows closed edges and one-way carriageway approaches/egresses
+        (never open two-way roads), so a pass-through node on a one-way carriageway, or a junction whose only exit
+        is a small pocket back to the closure, is not mistaken for a dead end without bridging disconnected
+        two-way islands across another closed link.
+        """
+        walk_adj = self.backward if reverse else self.forward
+        exit_adj = self.forward if reverse else self.backward
         dist: dict[int, tuple[float, float]] = {start_node: (0.0, 0.0)}
         pq = [(0.0, 0.0, start_node)]
         boundaries: dict[int, tuple[float, float]] = {}
@@ -199,13 +226,17 @@ class Network:
             if m > dist[u][0]:
                 continue
             visited += 1
-            if u in open_nodes:
+            if any(ei not in closed_indices and nxt not in dist for nxt, ei in exit_adj[u]) and not self._is_pocket(
+                u, closed_indices, forward=reverse, targets=targets
+            ):
                 boundaries[u] = (m, km)
                 continue
-            for nxt, nei in adj[u]:
-                if nei == exclude_ei or nei not in closed_indices:
+            for nxt, nei in walk_adj[u]:
+                if nei == exclude_ei:
                     continue
                 ne = self.edges[nei]
+                if nei not in closed_indices and not ne["oneway"]:
+                    continue
                 nm = m + ne["min"]
                 nkm = km + float(ne.get("km") or 0.0)
                 if nxt not in dist or nm < dist[nxt][0]:
@@ -219,17 +250,16 @@ class Network:
         a: int,
         b: int,
         closed_indices: frozenset[int],
-        open_nodes: set[int],
     ) -> tuple[float, float, int, bool] | None:
         e = self.edges[ei]
         ekm = float(e.get("km") or 0.0)
-        if a in open_nodes and b in open_nodes:
+        v_bounds = self._closed_boundary_walk(b, ei, closed_indices, reverse=False, targets=frozenset({a}))
+        u_bounds = self._closed_boundary_walk(a, ei, closed_indices, reverse=True, targets=frozenset(v_bounds) | {b})
+        if u_bounds == {a: (0.0, 0.0)} and v_bounds == {b: (0.0, 0.0)}:
             res = self.astar_route(a, {b}, closed_indices)
             if res is None:
                 return None
             return max(0.0, res["minutes"] - e["min"]), max(0.0, res["km"] - ekm), res["nodes_explored"], False
-        u_bounds = self._closed_boundary_walk(a, ei, closed_indices, open_nodes, reverse=True)
-        v_bounds = self._closed_boundary_walk(b, ei, closed_indices, open_nodes, reverse=False)
         if not u_bounds or not v_bounds:
             return None
         v_targets = set(v_bounds.keys())
@@ -270,10 +300,6 @@ class Network:
                 "astar_nodes_explored": 0,
                 "algorithm": "A*",
             }
-        open_nodes = {
-            u for u in range(len(self.nodes))
-            if any(ei not in closed_indices for _, ei in self.forward[u])
-        }
         worst_min: float | None = None
         worst_km: float | None = None
         reroutable = severed = corridor_bypasses = explored = 0
@@ -296,7 +322,7 @@ class Network:
             edge_km = 0.0
             edge_bypass = False
             for a, b in self._edge_directions(ei):
-                step = self._edge_or_corridor_detour(ei, a, b, closed_indices, open_nodes)
+                step = self._edge_or_corridor_detour(ei, a, b, closed_indices)
                 if step is None:
                     edge_min = None
                     break

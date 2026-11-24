@@ -765,6 +765,8 @@ def evaluate(
             c1_ph = None
         else:
             c1_ph = float(od_res["c1_person_hours"]) if od_res["c1_person_hours"] is not None else None
+        if c1_status == "severed_no_detour" and c1_ph:
+            c1_status = "assumed_fallback" if traffic_source == "road_class_default" else "modelled"
     if unk_crossings and c1_ph is None:
         c1_status = "unknown"
     elif not edge_set and traffic_input_source != "unknown" and dur_hours is not None:
@@ -800,6 +802,18 @@ def evaluate(
             unserved_demand = "partial"
         if unserved_demand == "total" and c1_ph == 0:
             c1_status = "severed_no_detour"
+    elif (
+        od_res is not None and od_res["affected_pairs"] > 0 and od_res["unserved_pairs"] == 0
+        and not detour_info.get("truncated")
+    ):
+        unserved_demand = "partial"
+        blocked_journeys_per_day = None
+        blocked_journeys_basis = "every modelled place-to-place trip reroutes; trips near the severed segment not modelled"
+        data_gaps.append(
+            f"No open detour was found around {sev_edges} closed segment(s), but every modelled place-to-place trip "
+            "through the closure reroutes; trips starting or ending near the closure are not in the OD model, "
+            "so missed trips are unknown, not 0."
+        )
     elif detour_info.get("truncated"):
         unserved_demand = "unknown"
         blocked_journeys_per_day = None
