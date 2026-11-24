@@ -1,5 +1,6 @@
-"""Settings from environment variables. Nothing here is secret except OPERATOR_KEY and DATABASE_URL."""
+"""Settings from environment variables. Nothing here is secret except OPERATOR_KEY, REVIEW_SEAL_KEY and DATABASE_URL."""
 import ipaddress
+import logging
 import os
 from pathlib import Path
 
@@ -20,6 +21,19 @@ def database_url():
 
 
 OPERATOR_KEY = os.environ.get("OPERATOR_KEY", "")
+REVIEW_SEAL_MIN_KEY_CHARS = 32
+
+
+def review_seal_key():
+    """Deployment key for sealing review packages (HMAC-SHA256), or None when unset or too short."""
+    key = os.environ.get("REVIEW_SEAL_KEY", "").strip()
+    if key and len(key) < REVIEW_SEAL_MIN_KEY_CHARS:
+        logging.getLogger(__name__).warning(
+            "REVIEW_SEAL_KEY is shorter than %d characters; review packages are not sealed", REVIEW_SEAL_MIN_KEY_CHARS
+        )
+        return None
+    return key or None
+
 TRUSTED_PROXIES = frozenset(p.strip() for p in os.environ.get("TRUSTED_PROXIES", "").split(",") if p.strip())
 
 

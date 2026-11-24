@@ -17,10 +17,20 @@ Scenarios that follow a live incident also carry a ``source_snapshot``: the inci
 closed crossings resolved from it when the package was built, protected by its own checksum. The
 verifier reruns against the snapshot instead of the current feed, so such packages are reproducible
 offline; it checks the model given that record, not that the record was true.
+
+Digests use canonical number form 2: a whole-valued float is written as an integer, so a package that a
+browser or ``jq`` re-saved (both write ``30.0`` as ``30``) still verifies. Packages without
+``digest.canonical_version`` were exported before this and are checked in form 1.
+
+When the deployment sets ``REVIEW_SEAL_KEY``, the package also carries an HMAC-SHA256 ``seal`` over the
+request, metadata, decision summary and digests. A valid seal shows that a deployment holding the same key
+built the package and that nothing it covers changed since. Anyone holding the key can seal, so it does
+not identify a person, and it does not cover the reviewer sign-off.
 """
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -36,6 +46,12 @@ _MAX_SNAPSHOT_CROSSINGS = 20
 # Wall-clock fields that change on every identical rerun (verified empirically); excluded from the digest.
 VOLATILE_RUN_KEYS = ("generated_at",)
 VOLATILE_SOURCE_KEYS = ("retrieved_at",)
+CANONICAL_VERSION = 2
+_MAX_SAFE_INT = 2 ** 53
+SEAL_ALGORITHM = "hmac-sha256"
+# Fields the deployment seal covers; the verifier always uses this list, never one stored in the package.
+SEAL_FIELDS = ("schema", "kind", "endpoint", "created_at", "run_id", "code_version", "network_version",
+               "offline_reproducible", "offline_note", "decision", "digest", "request")
 _TIER_LABELS_BG = {"life_critical": "жизненоважни", "essential": "основни", "community": "общностни / икономически"}
 
 
@@ -62,13 +78,29 @@ def _normalise(response: dict[str, Any]) -> Any:
         raise ValueError(f"Review output must be plain JSON: {err}") from err
 
 
-def canonical_json(response: dict[str, Any]) -> str:
+def _integral_floats_as_int(obj: Any) -> Any:
+    if isinstance(obj, float) and obj.is_integer() and abs(obj) <= _MAX_SAFE_INT:
+        return int(obj)
+    if isinstance(obj, dict):
+        return {k: _integral_floats_as_int(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_integral_floats_as_int(v) for v in obj]
+    return obj
+
+
+def _canonical_text(obj: Any, version: int) -> str:
+    if version >= 2:
+        obj = _integral_floats_as_int(obj)
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def canonical_json(response: dict[str, Any], version: int = CANONICAL_VERSION) -> str:
     """Sorted-key, compact JSON of the response without volatile timestamps."""
-    return json.dumps(_normalise(response), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return _canonical_text(_normalise(response), version)
 
 
-def output_digest(response: dict[str, Any]) -> str:
-    return hashlib.sha256(canonical_json(response).encode("utf-8")).hexdigest()
+def output_digest(response: dict[str, Any], version: int = CANONICAL_VERSION) -> str:
+    return hashlib.sha256(canonical_json(response, version).encode("utf-8")).hexdigest()
 
 
 def _diff(expected: Any, actual: Any, path: str, out: list[dict[str, Any]], counter: list[int]) -> None:
@@ -525,13 +557,44 @@ def _smallest_threshold_crossing(response: dict[str, Any]) -> dict[str, Any] | N
     return best
 
 
-def checklist_digest(checklist: Any) -> str:
-    text = json.dumps(checklist, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+def checklist_digest(checklist: Any, version: int = CANONICAL_VERSION) -> str:
+    return hashlib.sha256(_canonical_text(json.loads(json.dumps(checklist)), version).encode("utf-8")).hexdigest()
 
 
-def snapshot_digest(snapshot: Any) -> str:
-    return checklist_digest(snapshot)
+def snapshot_digest(snapshot: Any, version: int = CANONICAL_VERSION) -> str:
+    return checklist_digest(snapshot, version)
+
+
+def seal_key_id(key: str) -> str:
+    """Short public fingerprint of a seal key, so a verifier can tell which key sealed a package."""
+    return hashlib.sha256(b"resilience-live/review-seal-key-id\n" + key.encode("utf-8")).hexdigest()[:16]
+
+
+def _seal_value(package: dict[str, Any], key: str) -> str:
+    body = {k: package.get(k) for k in SEAL_FIELDS}
+    text = _canonical_text(json.loads(json.dumps(body, ensure_ascii=False, allow_nan=False)), 2)
+    return hmac.new(key.encode("utf-8"), text.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def seal_status(package: dict[str, Any], key: str | None) -> dict[str, Any]:
+    """valid / invalid when this verifier holds the sealing key; unverifiable or unsealed otherwise."""
+    seal = package.get("seal")
+    if seal is None:
+        return {"status": "unsealed", "reason": "The package carries no deployment seal."}
+    info = {"algorithm": seal["algorithm"], "key_id": seal["key_id"]}
+    if not key:
+        return {**info, "status": "unverifiable",
+                "reason": "This verifier has no REVIEW_SEAL_KEY, so the seal was not checked."}
+    own = seal_key_id(key)
+    if not hmac.compare_digest(seal["key_id"], own):
+        return {**info, "status": "unverifiable",
+                "reason": f"Sealed with key {seal['key_id']}; this verifier holds key {own}."}
+    if hmac.compare_digest(seal["value"], _seal_value(package, key)):
+        return {**info, "status": "valid",
+                "reason": "Built by a deployment holding this key; the request, metadata and digests are unchanged. "
+                          "Anyone holding the key can seal, so this does not identify a person."}
+    return {**info, "status": "invalid",
+            "reason": "The request, metadata or digests were edited after the package was sealed."}
 
 
 def live_incident_snapshot(
@@ -581,9 +644,11 @@ def build_package(
     offline_reproducible: bool,
     offline_note: str | None = None,
     source_snapshot: dict[str, Any] | None = None,
+    seal_key: str | None = None,
 ) -> dict[str, Any]:
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")
+    request = json.loads(json.dumps(request, ensure_ascii=False, allow_nan=False, default=str))
     run = response.get("run") or {}
     checklist = review_checklist(kind, _normalise(response), source_snapshot)
     package = {
@@ -598,8 +663,9 @@ def build_package(
         "offline_note": offline_note,
         "digest": {
             "algorithm": "sha256",
-            "scope": "canonical response JSON (sorted keys) excluding run.generated_at and "
-                     "run.hazard_sources[].retrieved_at",
+            "canonical_version": CANONICAL_VERSION,
+            "scope": "canonical response JSON (sorted keys, whole-valued numbers written as integers) excluding "
+                     "run.generated_at and run.hazard_sources[].retrieved_at",
             "output_sha256": output_digest(response),
             "checklist_sha256": checklist_digest(checklist),
         },
@@ -613,6 +679,15 @@ def build_package(
     if source_snapshot is not None:
         package["source_snapshot"] = source_snapshot
         package["digest"]["source_snapshot_sha256"] = snapshot_digest(source_snapshot)
+    if seal_key:
+        package["seal"] = {
+            "algorithm": SEAL_ALGORITHM,
+            "key_id": seal_key_id(seal_key),
+            "covers": list(SEAL_FIELDS),
+            "note": "HMAC by the deployment that built this package. Valid only for verifiers holding the same "
+                    "key; it does not identify a person and does not cover reviewer_signoff.",
+            "value": _seal_value(package, seal_key),
+        }
     return package
 
 
@@ -629,6 +704,15 @@ def validate_package(package: Any) -> None:
     digest = package.get("digest")
     if not isinstance(digest, dict) or not isinstance(digest.get("output_sha256"), str):
         raise ValueError("Review package is missing digest.output_sha256")
+    version = digest.get("canonical_version", 1)
+    if isinstance(version, bool) or version not in (1, CANONICAL_VERSION):
+        raise ValueError(f"digest.canonical_version must be 1 or {CANONICAL_VERSION}")
+    seal = package.get("seal")
+    if seal is not None and (
+        not isinstance(seal, dict) or seal.get("algorithm") != SEAL_ALGORITHM
+        or not all(isinstance(seal.get(k), str) and seal.get(k) for k in ("key_id", "value"))
+    ):
+        raise ValueError(f"seal must be an object with algorithm '{SEAL_ALGORITHM}', key_id and value")
     signoff = package.get("reviewer_signoff")
     if signoff is not None:
         if not isinstance(signoff, dict):
@@ -659,6 +743,10 @@ def _signoff_summary(package: dict[str, Any]) -> dict[str, Any] | None:
     return {k: _short(signoff.get(k)) for k in fields}
 
 
+def _canonical_version(package: dict[str, Any]) -> int:
+    return package["digest"].get("canonical_version", 1)
+
+
 def _checklist_status(package: dict[str, Any]) -> tuple[bool | None, int | None]:
     """(integrity, item count); integrity is None for packages exported before checklists existed."""
     expected = package["digest"].get("checklist_sha256")
@@ -666,7 +754,7 @@ def _checklist_status(package: dict[str, Any]) -> tuple[bool | None, int | None]
     count = len(checklist.get("items") or []) if isinstance(checklist, dict) else None
     if expected is None:
         return (None if checklist is None else False), count
-    return checklist is not None and checklist_digest(checklist) == expected, count
+    return checklist is not None and checklist_digest(checklist, _canonical_version(package)) == expected, count
 
 
 def _snapshot_status(package: dict[str, Any]) -> bool | None:
@@ -675,12 +763,14 @@ def _snapshot_status(package: dict[str, Any]) -> bool | None:
     snapshot = package.get("source_snapshot")
     if expected is None and snapshot is None:
         return None
-    return expected is not None and snapshot is not None and snapshot_digest(snapshot) == expected
+    return (expected is not None and snapshot is not None
+            and snapshot_digest(snapshot, _canonical_version(package)) == expected)
 
 
 def verify_package(
     package: dict[str, Any],
     rerun: Callable[..., dict[str, Any]],
+    seal_key: str | None = None,
 ) -> dict[str, Any]:
     """Recheck integrity, rerun the stored request and compare against the stored output.
 
@@ -688,27 +778,33 @@ def verify_package(
     differing fields listed), ``tampered`` (stored output no longer matches its own digest, so it was
     edited after export) and ``not_reproducible_offline`` (depends on live incident state that was
     not pinned). ``rerun(kind, request)`` is called with a third ``source_snapshot`` argument only
-    when the package pins a live incident record.
+    when the package pins a live incident record. A sealed package whose seal fails under ``seal_key``
+    is ``tampered``; a seal this verifier cannot check is reported but does not change the verdict.
     """
     validate_package(package)
     kind = package["kind"]
     stored = package["response"]
     stored_digest = package["digest"]["output_sha256"]
-    recomputed = output_digest(stored)
+    version = _canonical_version(package)
+    recomputed = output_digest(stored, version)
     integrity_ok = recomputed == stored_digest
     stored_run = stored.get("run") or {}
     checklist_ok, checklist_items = _checklist_status(package)
     snapshot_ok = _snapshot_status(package)
     snapshot = package.get("source_snapshot") if snapshot_ok else None
+    seal = seal_status(package, seal_key)
     report: dict[str, Any] = {
         "schema": SCHEMA,
         "kind": kind,
         "run_id": stored_run.get("run_id"),
-        "integrity_ok": integrity_ok and checklist_ok is not False and snapshot_ok is not False,
+        "integrity_ok": (integrity_ok and checklist_ok is not False and snapshot_ok is not False
+                         and seal["status"] != "invalid"),
         "expected_output_sha256": stored_digest,
         "stored_output_sha256": recomputed,
+        "canonical_version": version,
         "checklist_ok": checklist_ok,
         "checklist_items": checklist_items,
+        "seal": seal,
         "reviewer_signoff": _signoff_summary(package),
         "package_code_version": stored_run.get("code_version"),
         "verifier_code_version": config.code_version(),
@@ -731,6 +827,10 @@ def verify_package(
     if snapshot_ok is False:
         report.update(verdict="tampered", reason="The pinned source snapshot was edited or removed after export.")
         return report
+    if seal["status"] == "invalid":
+        report.update(verdict="tampered", reason="The deployment seal does not match: the request, metadata or "
+                                                 "digests were edited after the package was sealed.")
+        return report
     if not package.get("offline_reproducible", True) and snapshot is None:
         report.update(
             verdict="not_reproducible_offline",
@@ -743,7 +843,7 @@ def verify_package(
     else:
         actual = rerun(kind, package["request"])
     actual_run = actual.get("run") or {}
-    actual_digest = output_digest(actual)
+    actual_digest = output_digest(actual, version)
     total, diffs = diff_outputs(stored, actual)
     report.update(
         rerun_output_sha256=actual_digest,

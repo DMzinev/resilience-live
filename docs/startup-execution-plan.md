@@ -197,8 +197,12 @@ field paths, tampered or not reproducible offline (see `docs/cost-model.md`,
 from the stored output, protected by its own checksum, and blank sign-off
 fields that the verifier echoes but does not authenticate. Live-incident
 scenarios pin the incident record and closed crossings in a checksummed
-`source_snapshot`, so they rerun offline after the feed has moved on. Still
-open: signed packages.
+`source_snapshot`, so they rerun offline after the feed has moved on. A
+deployment key (`REVIEW_SEAL_KEY`) adds an HMAC-SHA256 seal over the request,
+metadata and digests; `--require-seal` rejects packages it does not verify.
+Digests now survive browser and `jq` re-saving, which had made every
+UI-downloaded compare package verify as tampered. Still open: per-reviewer
+signatures with asymmetric keys, a signed sign-off, and key rotation records.
 
 Keep explanations downstream of deterministic calculation. Preserve unknown
 values. Scope caches to the actual network, source revision, inputs and selected

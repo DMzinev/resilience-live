@@ -1,7 +1,7 @@
 """Independently rerun a Resilience Live review package and report MATCH or MISMATCH.
 
 Usage:
-    python scripts/rerun_review.py resilience-review-<run>.json [--json]
+    python scripts/rerun_review.py resilience-review-<run>.json [--json] [--require-seal]
 
 The API starts in-process with live polling off, the LLM analyst off and a throwaway SQLite
 database, so no network access or server is needed. The package goes to POST /v1/review/verify,
@@ -9,7 +9,8 @@ which checks the stored digest, reruns the stored request without caches on the 
 as the live API and compares every output field. A scenario that followed a live incident is rerun
 against the incident record pinned in the package (``source_snapshot``), not the current feed.
 
-Exit codes: 0 match, 1 mismatch or tampered package, 2 not reproducible offline or invalid input.
+Exit codes: 0 match, 1 mismatch or tampered package (or, with --require-seal, a seal that
+REVIEW_SEAL_KEY does not verify), 2 not reproducible offline or invalid input.
 """
 from __future__ import annotations
 
@@ -65,6 +66,11 @@ def _print_report(report: dict) -> None:
     if signoff:
         print(f"Sign-off       : {signoff.get('outcome') or 'no outcome'} by {signoff.get('reviewer') or '?'} "
               f"({signoff.get('reviewed_at') or 'undated'}; not covered by the digest)")
+    seal = report.get("seal") or {}
+    if seal.get("status") and seal["status"] != "unsealed":
+        print(f"Seal           : {seal['status'].upper()} (key {seal.get('key_id')}) - {seal.get('reason')}")
+    elif seal.get("status"):
+        print("Seal           : none")
     print(f"Verdict        : {str(report.get('verdict')).upper()} - {report.get('reason')}")
     if "decision_reproduced" in report:
         print(f"Decision       : {'reproduced' if report['decision_reproduced'] else 'CHANGED'} "
@@ -80,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("package", type=Path, help="review package JSON downloaded from the app")
     parser.add_argument("--json", action="store_true", help="print the full verification report as JSON")
+    parser.add_argument("--require-seal", action="store_true",
+                        help="exit 1 unless the package carries a seal that REVIEW_SEAL_KEY verifies")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -96,7 +104,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(body, ensure_ascii=False, indent=2))
     else:
         _print_report(body)
-    return EXIT_CODES.get(body.get("verdict"), 2)
+    code = EXIT_CODES.get(body.get("verdict"), 2)
+    seal_state = (body.get("seal") or {}).get("status")
+    if args.require_seal and seal_state != "valid":
+        print(f"Seal required but {seal_state or 'not reported'}.", file=sys.stderr)
+        return max(code, 1)
+    return code
 
 
 if __name__ == "__main__":

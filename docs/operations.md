@@ -33,7 +33,7 @@ $env:POLLING = "0"; $env:OPERATOR_KEY = "local-key"
 
 1. **New → Blueprint** и избор на хранилището; `render.yaml` създава безплатна уеб услуга и безплатен Postgres (Франкфурт).
 2. `.github/workflows/deploy.yml` пуска `pytest` при всеки push и вика `RENDER_DEPLOY_HOOK`, ако е зададен като secret. Използвайте или този hook, или Auto-Deploy в Render, не двете: иначе всеки push се внедрява два пъти.
-3. `OPERATOR_KEY` се генерира автоматично — копира се от таба **Environment**.
+3. `OPERATOR_KEY` и `REVIEW_SEAL_KEY` се генерират автоматично — копират се от таба **Environment**. `REVIEW_SEAL_KEY` се дава само на организации, които трябва да проверяват печата на пакетите (`rerun_review.py --require-seal`); всеки с ключа може да подпечатва, затова печатът не доказва кой е прегледал пакета.
 4. Услугата сама се заявява на всеки 10 мин; резервно — променлива `PUBLIC_URL` за workflow `keep-alive`.
 5. Безплатната Postgres база изтича 30 дни след създаване; ако е недостъпна, услугата работи в паметта.
 
@@ -47,7 +47,7 @@ $env:POLLING = "0"; $env:OPERATOR_KEY = "local-key"
   - временни речници в паметта за ограничаване на заявките пазят IP адреса на клиента за срока на прозореца/блокировката.
 - **Обхват на `RAW_RETENTION_DAYS`:** `RAW_RETENTION_DAYS` (по подразбиране `30` дни чрез `Store.prune()`) изтрива стари записи от `raw_payloads` (и стари записи в `events` / приключени `incidents` след `max(RAW_RETENTION_DAYS, 30)` дни); не изтрива и не анонимизира записи в `operator_actions`, `operator_audit_chain`, `source_state` или `kv`.
 - **Обратен прокси и ограничаване по IP (`FORWARDED_ALLOW_IPS`, `TRUSTED_PROXIES`):** `render.yaml` задава RFC1918/CGNAT CIDR диапазони (`127.0.0.1,10.0.0.0/8,100.64.0.0/10,172.16.0.0/12`). `TRUSTED_PROXIES` поддържа точни IP адреси и CIDR мрежи и избира най-десния недоверен хоп в `X-Forwarded-For`. Ако Render промени вътрешните си прокси диапазони извън тези CIDR мрежи, всички клиенти ще споделят един общ прокси IP (глобален лимит/блокировка) докато променливите не се обновят.
-- Не качвайте `OPERATOR_KEY`, `GEMINI_API_KEY`, `EU_LLM_API_KEY` и hook адреса в git.
+- Не качвайте `OPERATOR_KEY`, `REVIEW_SEAL_KEY`, `GEMINI_API_KEY`, `EU_LLM_API_KEY` и hook адреса в git.
 - `live.db` е в `.gitignore`.
 
 ## Самостоятелно внедряване в ЕС (Docker / EU VPS)

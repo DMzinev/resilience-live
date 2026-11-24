@@ -92,7 +92,7 @@ back up needed local data separately and never commit credentials.
 
 ## Deploy
 
-- **Render:** New → Blueprint on this repository. `render.yaml` creates a free web service and a free Postgres database in Frankfurt and generates `OPERATOR_KEY` (see the service's Environment tab).
+- **Render:** New → Blueprint on this repository. `render.yaml` creates a free web service and a free Postgres database in Frankfurt and generates `OPERATOR_KEY` and `REVIEW_SEAL_KEY`, which seals review packages (see the service's Environment tab and `docs/cost-model.md`, "Deployment seal").
 - **CI:** [.github/workflows/deploy.yml](.github/workflows/deploy.yml) runs the tests on every push and pull request. On `main` it calls the `RENDER_DEPLOY_HOOK` secret if set. Use either that hook or Render's own auto-deploy, not both, or each push deploys twice.
 - **Keep-alive:** the service pings its own `/v1/health` every 10 minutes; [keepalive.yml](.github/workflows/keepalive.yml) does the same every 14 minutes when the repository variable `PUBLIC_URL` is set.
 - **Self-hosted:** [Dockerfile](Dockerfile) and [compose.eu.yml](compose.eu.yml) run the app with a persistent `postgres:16-alpine` volume. Leaflet is vendored, so the console loads no CDN code; set `TILE_URL` and `TILE_ATTRIBUTION` for your own tile server and `ALLOWED_ORIGINS` for CORS.

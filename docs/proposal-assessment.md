@@ -306,6 +306,20 @@ brief, review checklist and scenario report state this in English and
 Bulgarian. This goes beyond the baseline proposal, which reported a single
 estimate; base values are unchanged.
 
+### Later follow-up: review packages survive browser saving; deployment seal (24 Nov 2026)
+
+A real Node `JSON.stringify` round-trip, which is how the UI saves a review
+package, showed that every compare package downloaded from the UI verified as
+`tampered`, because whole-valued floats lose their `.0`. The indented EMSR738
+scenario package (5.3 MB) was rejected outright by the 4 MB limit. Digests now
+hash whole-valued numbers as integers (`canonical_version` 2; older packages
+are checked as before) and the limit is 16 MB; both browser-saved packages now
+`match`. Deployments with `REVIEW_SEAL_KEY` also seal each package with
+HMAC-SHA256, using only the standard library and no outside service. A
+verifier with the key detects an edited request as `tampered`, and
+`--require-seal` refuses unsealed packages. The seal proves which deployment
+key built a package, not which person reviewed it.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

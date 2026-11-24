@@ -218,3 +218,75 @@ def test_cli_reruns_package_offline(client, tmp_path):
                               encoding="utf-8", env=env, cwd=tmp_path, timeout=180)
     assert tampered.returncode == 1
     assert "TAMPERED" in tampered.stdout
+
+    env.pop("REVIEW_SEAL_KEY", None)
+    unsealed = subprocess.run([sys.executable, script, str(good), "--require-seal"], capture_output=True,
+                              text=True, encoding="utf-8", env=env, cwd=tmp_path, timeout=180)
+    assert unsealed.returncode == 1, unsealed.stdout + unsealed.stderr
+    assert "Verdict        : MATCH" in unsealed.stdout and "Seal           : none" in unsealed.stdout
+    assert "Seal required but unsealed" in unsealed.stderr
+
+
+def _verify(client, pkg) -> dict:
+    return client.post("/v1/review/verify", json=pkg).json()
+
+
+def test_browser_resaved_packages_still_verify(client):
+    """The UI saves with JSON.stringify(pkg, null, 2): 30.0 becomes 30 and the map geometry is indented."""
+    def js_resave(pkg: dict) -> bytes:
+        def js_number(s: str):
+            return int(float(s)) if float(s).is_integer() else float(s)
+        return json.dumps(json.loads(json.dumps(pkg), parse_float=js_number), ensure_ascii=False,
+                          indent=2).encode("utf-8")
+
+    for kind, request in (("compare", {}), ("scenario", {"region": "emsr738", "event_id": "EMSR738",
+                                                          "traffic_mode": "road_class_default"})):
+        raw = js_resave(_package(client, kind, request))
+        r = client.post("/v1/review/verify", content=raw, headers={"Content-Type": "application/json"})
+        assert r.status_code == 200, (kind, r.status_code)
+        report = r.json()
+        assert report["verdict"] == "match" and report["canonical_version"] == 2, (kind, report.get("reason"))
+    assert len(raw) > 4_000_000
+
+
+def test_packages_exported_before_canonical_numbers_still_verify(client):
+    pkg = _package(client, "compare", {})
+    digest = pkg["digest"]
+    del digest["canonical_version"]
+    digest["output_sha256"] = review.output_digest(pkg["response"], version=1)
+    digest["checklist_sha256"] = review.checklist_digest(pkg["review_checklist"], version=1)
+    assert digest["output_sha256"] != review.output_digest(pkg["response"])
+    report = _verify(client, pkg)
+    assert report["verdict"] == "match" and report["canonical_version"] == 1, report.get("reason")
+    digest["canonical_version"] = 3
+    assert client.post("/v1/review/verify", json=pkg).status_code == 422
+
+
+def test_sealed_package_detects_request_edits_but_not_signoff(client, monkeypatch):
+    key = "k" * 40
+    monkeypatch.setenv("REVIEW_SEAL_KEY", key)
+    pkg = _package(client, "compare", {})
+    assert pkg["seal"]["algorithm"] == "hmac-sha256" and pkg["seal"]["key_id"] == review.seal_key_id(key)
+    assert key not in json.dumps(pkg)
+
+    pkg["reviewer_signoff"].update(reviewer="A. Reviewer", outcome="accepted")
+    report = _verify(client, pkg)
+    assert report["verdict"] == "match" and report["seal"]["status"] == "valid", report
+
+    edited = json.loads(json.dumps(pkg))
+    edited["request"]["daily_isolation_eur_per_person"] = 10
+    report = _verify(client, edited)
+    assert report["verdict"] == "tampered" and report["seal"]["status"] == "invalid"
+    assert report["integrity_ok"] is False
+
+    monkeypatch.setenv("REVIEW_SEAL_KEY", "z" * 40)
+    report = _verify(client, pkg)
+    assert report["verdict"] == "match" and report["seal"]["status"] == "unverifiable"
+    assert review.seal_key_id("z" * 40) in report["seal"]["reason"]
+    monkeypatch.delenv("REVIEW_SEAL_KEY")
+    assert _verify(client, pkg)["seal"]["status"] == "unverifiable"
+
+    monkeypatch.setenv("REVIEW_SEAL_KEY", "too-short")
+    assert "seal" not in _package(client, "compare", {})
+    pkg["seal"]["algorithm"] = "none"
+    assert client.post("/v1/review/verify", json=pkg).status_code == 422

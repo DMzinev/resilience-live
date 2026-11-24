@@ -919,7 +919,7 @@ class ReviewPackageRequest(BaseModel):
     request: dict = Field(default_factory=dict)
 
 
-_MAX_REVIEW_PACKAGE_BYTES = 4_000_000
+_MAX_REVIEW_PACKAGE_BYTES = 16_000_000
 
 
 def _live_incident(snapshot: dict | None, event_id: str) -> Optional[dict]:
@@ -997,7 +997,8 @@ async def post_review_package(request: Request, body: ReviewPackageRequest):
             _review_run, request.app.state, body.kind, body.request, use_cache=True
         )
         return review.build_package(
-            body.kind, req, res, offline_reproducible=offline, offline_note=note, source_snapshot=snapshot
+            body.kind, req, res, offline_reproducible=offline, offline_note=note, source_snapshot=snapshot,
+            seal_key=config.review_seal_key(),
         )
     except ValueError as err:
         raise HTTPException(422, str(err))
@@ -1022,6 +1023,7 @@ async def post_review_verify(request: Request):
             lambda kind, req, snapshot=None: _review_run(
                 request.app.state, kind, req, use_cache=False, source_snapshot=snapshot
             )[1],
+            config.review_seal_key(),
         )
     except ValueError as err:
         raise HTTPException(422, str(err))

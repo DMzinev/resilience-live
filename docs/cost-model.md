@@ -381,10 +381,43 @@ The digest excludes only `run.generated_at` and `run.hazard_sources[*].retrieved
 because these timestamps change on every run. The digest is a checksum that
 detects edits, not a signature. It does not prove who produced the file.
 
+Digests use canonical number form 2 (`digest.canonical_version`): a
+whole-valued number such as `30.0` is hashed as `30`. Browsers and `jq` write
+it that way when they re-save JSON, and the UI button saves through
+`JSON.stringify`. Before this, every compare package downloaded from the UI
+was reported as `tampered`, and the indented EMSR738 scenario package (5.3 MB)
+was rejected by the 4 MB upload limit, now 16 MB. Packages without
+`canonical_version` are checked in form 1 and still verify if they were saved
+unchanged.
+
+### Deployment seal
+
+When the deployment sets `REVIEW_SEAL_KEY` (at least 32 characters;
+`render.yaml` generates one), each package also carries `seal`: an
+HMAC-SHA256 over the schema, kind, endpoint, creation time, run id, code and
+network versions, offline flags, decision summary, digests and request. The
+digests already cover the response, checklist and source snapshot. The
+package stores only a 16-character `key_id` fingerprint, never the key.
+
+A verifier that holds the same key reports the seal as `valid` or `invalid`.
+An invalid seal gives `tampered`, so with a seal an edited request is no
+longer a `mismatch`; remove the seal to explore other inputs. A verifier
+without the key, or with a different one, reports `unverifiable` and the
+verdict is unchanged. `--require-seal` makes the script exit 1 unless the seal
+is valid, so an organisation can refuse unsealed packages.
+
+The seal shows that a deployment holding the key built the package and that
+nothing it covers changed since. Anyone holding the key can create seals, so
+it is not a personal signature and does not prove who reviewed the file. It
+does not cover `reviewer_signoff`. It uses only the Python standard library
+and needs no outside signing or timestamp service, so the key stays in the
+deployment (Frankfurt on Render). Rotating the key leaves older packages
+`unverifiable` under the new key.
+
 An independent analyst verifies a package offline, with no server and no
 network:
 
-    python scripts/rerun_review.py resilience-review-<run>.json [--json]
+    python scripts/rerun_review.py resilience-review-<run>.json [--json] [--require-seal]
 
 The script posts the package to `POST /v1/review/verify` in-process. Live polling
 and the LLM analyst are off, and the database is a temporary SQLite file. The
@@ -396,7 +429,7 @@ field path; long strings are shown around the first differing character.
 |---|---|---|
 | `match` | Every stored field is reproduced exactly | 0 |
 | `mismatch` | The rerun differs; the report names the fields and whether the decision changed | 1 |
-| `tampered` | The stored response no longer matches its own digest, or the checklist or the pinned source snapshot was edited or removed | 1 |
+| `tampered` | The stored response no longer matches its own digest, the checklist or the pinned source snapshot was edited or removed, or the seal fails under the verifier's key | 1 |
 | `not_reproducible_offline` | The scenario follows a live incident that was not in the situation when the package was built, so nothing could be pinned | 2 |
 | invalid input | The file is malformed or its request is no longer valid (HTTP 422) | 2 |
 
