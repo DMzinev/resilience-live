@@ -29,7 +29,7 @@ unserved_trips_per_day = Σ_{unserved} f_ij
 - **Необслужени пътувания (`unserved_trips_per_day`):** никога не се монетизират или добавят тихо към C1. При смесено затваряне (`unserved_demand = "partial"`) те попълват `blocked_journeys_per_day`. Допълнителният `unserved_person_hours_equiv` (480 мин наказание) е отделен еквивалент.
 - **Прокси за обратна съвместимост (`worst_detour_proxy (sensitivity)`):** старата оценка `пътувания × (часове / 24) × запълване × макс_обиколка_мин / 60` се запазва в `proxy_person_hours` като горна граница на чувствителност. Когато маршрутът е напълно прекъснат (`severed_no_detour`), `C1 = 0` означава, че не се извършват обходи — пътуванията са блокирани (`blocked_journeys_per_day`), а не без загуби. Търсенето на обходи спира след 40 уникални двойки възли и добавя `detour_search_truncated_at_40_pairs` в `data_gaps`.
 
-Нужни са данни за трафик от оператора; при липса резултатът е „нужни са данни за трафик“ (`null`), а не измислена стойност. Има резервни стойности по клас път, означени като допускания.
+Нужни са данни за трафик от оператора; при липса резултатът е „нужни са данни за трафик“ (`null`), а не измислена стойност. Има резервни стойности по клас път, означени като допускания. При `traffic_mode = road_class_default` стойността по клас път се закотвя на всеки затворен преход като `crossing_traffic` (поле `road_class_crossing_traffic`), а не се разпределя върху всички двойки места. Затворени преходи, през които не минава нито едно моделирано пътуване, се изключват и се посочват в `data_gaps`; тогава C1 е частичен (`partial_traffic`) и не се остойностява в EUR.
 
 **Operator report on a live incident.** A scenario for a live incident `event_id`
 (`/v1/costs/scenario`, `/v1/analyst/explain`, review packages) now reads the same
@@ -69,6 +69,32 @@ valued into C1), counting multi-crossing paths at most once and reporting
 per-crossing assignment residuals under `crossing_traffic`. Unsupplied crossing
 traffic remains `unknown` and produces no EUR valuation. Missed trips remain
 an unvalued loss; excluding them from C1 does not make them zero-cost.
+
+**Road-class default traffic.** With `traffic_mode = road_class_default`, the
+default for each closed crossing's road class is that crossing's own count
+(`C1_detour_delay.road_class_crossing_traffic`) and anchors the baseline in the
+same way as supplied `crossing_traffic`. Before 24 Nov 2026 the default was
+passed as scenario-wide `journeys` and spread over every place pair, so only a
+small share passed through the closed road, while the worst-detour proxy
+treated the same number as traffic on that road. On `burgas_south`, 24 h, the
+earlier road-class figures were understated:
+
+| Closure (default veh/day) | Before: rerouted veh/day, C1 p-h | Now |
+|---|---|---|
+| X027 (1,200) | 118, 142 | 1,200, 1,438 |
+| X005 (2,500) | 305, 31 | 2,500, 255 |
+| X010 (600) | 2.8, 0 | 600, 51 |
+| X045 (600) | 11 missed trips/day, C1 0 | 600 missed trips/day, C1 0 |
+
+A closed crossing that no modelled place-to-place trip uses (through-traffic,
+for example X059 and X060 on EMSR738) cannot anchor a flow. It is left out and
+named in `data_gaps` (`od.road_class_off_od_crossings`), and C1 and missed trips
+become `partial_traffic` with no EUR value. If every closed crossing is like
+this, C1 is unknown. Without any closed crossing (an edge-only closure), the
+default is still spread over all pairs and a data gap says the flow through the
+closed road is likely understated. Road-class values remain assumptions
+(`Assumed` label), not counts. Scalar `journeys` and supplied `crossing_traffic`
+are unchanged.
 
 For paths shared by supplied crossings, averaging scaling factors can make the
 assigned count differ from each supplied count, even when differences cancel in
@@ -148,11 +174,13 @@ road-class traffic):
 | C4 facility-hours | 216 | 0 | 100% |
 | C5 residents in the footprint | 344 | 50 | 85.5% |
 
-C1 is 0 in both runs. No share is given when the full value is zero or
+C1 is 0 in the full run, with 600 assumed missed trips a day at X061, and
+unknown in the evidence-only run, whose only closed crossing (X060) carries no
+modelled place-to-place trip. No share is given when the full value is zero or
 unknown, or when the evidence-only value is higher: removing closures can turn
 isolation into detour delay, so C1 may rise rather than fall. On a test
-upload (a box around X027 with a 1,500 m buffer), C1 is 131 person-hours with
-the buffer and 142 without it, because the buffer isolates 1,113 residents
+upload (a box around X027 with a 1,500 m buffer), C1 is 1,330 person-hours with
+the buffer and 1,438 without it, because the buffer isolates 1,113 residents
 whose trips then drop out of C1. Blocked
 journeys are left out for the same reason. The base values themselves are
 unchanged; the brief, the review checklist and the scenario report state the

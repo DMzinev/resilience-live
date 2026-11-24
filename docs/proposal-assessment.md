@@ -336,6 +336,22 @@ checklist lists owner and source and asks for the time of undated reports. A
 report remains a statement, not an independent observation. Reports are not
 yet accepted on uploaded footprints.
 
+### Correction: road-class default traffic understated C1 (24 Nov 2026)
+
+The proposal allows a labelled "road class default" when no count exists. The
+implementation passed that default as scenario-wide journeys, spread over every
+place pair, so only a small share crossed the closed road. Earlier road-class
+C1 and missed-trip figures were therefore understated, by about 10× for X027
+(C1 142 → 1,438 person-hours in 24 h) and about 55× for missed trips at X045
+(11 → 600 a day). The default now anchors at each closed crossing, like a
+supplied count. On EMSR738 the closed crossings X059 and X060 lie on no modelled
+place-to-place trip, so they are left out and named. The C1 result is partial
+(0 person-hours, 600 assumed missed trips a day at X061) and not valued in
+EUR. The values are still assumptions, not counts. The generated
+[`backtest.md`](backtest.md) had not been regenerated since the 22 November
+switch to fixed baseline assignment and still showed the earlier, higher
+S1 OD figures (4,927 instead of 471 person-hours for 48 h); it is now current.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

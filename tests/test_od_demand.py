@@ -513,3 +513,46 @@ def test_a1_api_backward_compatible_journeys_and_crossing_traffic(client):
         "crossing_traffic": {"X027": -10},
     })
     assert r_bad.status_code == 422
+
+
+def test_road_class_default_anchors_flow_at_each_closed_crossing():
+    net = network.load()
+    fp = flood.from_closures(net, ["X027"], event_id="X027", duration_hours=24.0)
+    res = costs.evaluate(net, fp, hours=24.0, traffic_mode="road_class_default", draws=0)
+    c1 = res["components"]["C1_detour_delay"]
+    assert c1["road_class_crossing_traffic"] == {"X027": 1200.0}
+    assert c1["daily_journeys"] == 1200.0
+    assert c1["status"] == "assumed_fallback" and c1["label"] == "Assumed"
+    # The default is traffic on the closed road: all of it passes the closure, not a gravity share.
+    assert abs(c1["od"]["rerouted_trips_per_day"] - 1200.0) < 1e-6
+    same_as_count = costs.evaluate(net, fp, hours=24.0, crossing_traffic={"X027": 1200.0}, draws=0)
+    assert c1["person_hours"] == same_as_count["components"]["C1_detour_delay"]["person_hours"]
+    assert c1["person_hours"] > 1000
+    assert res["run"]["run_id"] != same_as_count["run"]["run_id"]
+
+
+def test_road_class_default_leaves_out_closed_crossings_no_modelled_trip_uses():
+    from app.agent import tools
+
+    net = network.load_region("emsr738")
+    fp = tools.load_replay_fire(net, "EMSR738")
+    res = costs.evaluate(net, fp, traffic_mode="road_class_default", value_of_time=12.5, draws=0)
+    c1 = res["components"]["C1_detour_delay"]
+    assert c1["road_class_crossing_traffic"] == {"X059": 600.0, "X060": 600.0, "X061": 600.0}
+    assert c1["od"]["road_class_off_od_crossings"] == ["X059", "X060"]
+    assert c1["status"] == "partial_traffic" and c1["label"] == "Assumed"
+    assert abs(c1["blocked_journeys_per_day"] - 600.0) < 1e-6
+    assert res["components"]["C6_economic_activity"] is None
+    assert any(g.startswith("Road-class default traffic at closed crossing(s) X059, X060") for g in res["data_gaps"])
+    assert not any(g.startswith("Unknown traffic volume") for g in res["data_gaps"])
+
+
+def test_road_class_default_without_a_closed_crossing_is_spread_and_flagged():
+    net = network.load()
+    on_crossing = {ei for c in net.crossings.values() for ei in c.get("edges") or ()}
+    edge = next(ei for ei, e in enumerate(net.edges) if ei not in on_crossing and e.get("road"))
+    res = costs.evaluate(net, closed_edges=frozenset([edge]), hours=24.0, traffic_mode="road_class_default", draws=0)
+    c1 = res["components"]["C1_detour_delay"]
+    assert c1["road_class_crossing_traffic"] is None
+    assert c1["daily_journeys"] == costs._default_traffic_for_edges(net, frozenset([edge]))
+    assert any(g.startswith("No closed crossing can anchor the road-class default traffic") for g in res["data_gaps"])

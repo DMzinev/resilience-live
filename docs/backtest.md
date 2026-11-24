@@ -12,9 +12,9 @@ All P10–P90 bands are **assumption-sensitivity ranges** from seeded Monte Carl
 
 | Network bound | Ahtopol → Tier 1 (before → after) | Rezovo → Tier 1 (after) | Isolated settlements (standard vehicles vs bound) | C1 OD (β=0.05; band 0.02–0.10) | C1 proxy (Base) | C3 isolation 48 h scenario (Base / P50, P10–P90) |
 |---|---|---|---|---|---|---|
-| Upper bound (`unclassified`+, standard vehicles & buses) | 15.4 min (РСПБЗН Царево) → Cut off (no path) | Cut off (no path) | 2,485: Rezovo, Sinemorets, Varvara, Brodilovo, Ahtopol | 4,927 (4,070–6,769) | 14,200 | 119,280 / 120,113 (90,220–152,148) |
-| Passability-weighted (`unclassified`+ & `track` @ 10 km/h, 4x4 only) | 15.4 min (РСПБЗН Царево) → 33.6 min (РСПБЗН Царево) | 54.0 min | 0 in bound (C2 T1 lost=1,829; 2,485 remain isolated for standard buses/sedans) | 4,422 (4,095–4,589) | 5,512 | 0 / 0 (0–0) |
-| Lower bound (all drivable roads incl. `residential`/`service`/`track`) | 17.2 min (РСПБЗН Царево) → 19.1 min (РСПБЗН Царево) | 37.5 min | 0 in bound (C2 T1 lost=0; 2,485 remain isolated for standard buses/sedans) | 3,166 (2,868–3,254) | 4,538 | 0 / 0 (0–0) |
+| Upper bound (`unclassified`+, standard vehicles & buses) | 15.4 min (РСПБЗН Царево) → Cut off (no path) | Cut off (no path) | 2,485: Rezovo, Sinemorets, Varvara, Brodilovo, Ahtopol | 471 (312–740) | 14,200 | 119,280 / 120,113 (90,220–152,148) |
+| Passability-weighted (`unclassified`+ & `track` @ 10 km/h, 4x4 only) | 15.4 min (РСПБЗН Царево) → 33.6 min (РСПБЗН Царево) | 54.0 min | 0 in bound (C2 T1 lost=1,829; 2,485 remain isolated for standard buses/sedans) | 439 (202–847) | 5,512 | 0 / 0 (0–0) |
+| Lower bound (all drivable roads incl. `residential`/`service`/`track`) | 17.2 min (РСПБЗН Царево) → 19.1 min (РСПБЗН Царево) | 37.5 min | 0 in bound (C2 T1 lost=0; 2,485 remain isolated for standard buses/sedans) | 295 (124–586) | 4,538 | 0 / 0 (0–0) |
 
 > **C1 OD validation boundary:** Modelled; validated for internal consistency only; external validation requires AADT counts or mobile/ANPR OD from API Bulgaria / municipal sources (data gap). Gravity decay `β = 0.05 /min` (band `0.02–0.10`) is **Assumed**; through-traffic is not modelled (data gap).
 
@@ -26,16 +26,16 @@ All P10–P90 bands are **assumption-sensitivity ranges** from seeded Monte Carl
 
 | Scenario (2,500 veh/day assumed, occupancy 1.5) | C1 Base | C1 P10–P90 (P50) | C3 Base (people×h) | C3 P10–P90 (P50) | Isolated (standard vehicles) |
 |---|---:|---|---:|---|---:|
-| Scenario A: 48 h (2 days; 7 Sept temporary-bridge announcement window) | 4,927 | 3,544–6,229 (5,047) | 119,280 | 90,220–152,148 (120,113) | 2,485 |
-| Scenario B: 528 h (22 days; 5 Sept collapse to 27 Sept two-way bypass opening) | 54,193 | 38,987–68,514 (55,520) | 1,312,080 | 992,422–1,673,632 (1,321,238) | 2,485 |
+| Scenario A: 48 h (2 days; 7 Sept temporary-bridge announcement window) | 471 | 339–595 (482) | 119,280 | 90,220–152,148 (120,113) | 2,485 |
+| Scenario B: 528 h (22 days; 5 Sept collapse to 27 Sept two-way bypass opening) | 5,177 | 3,724–6,545 (5,303) | 1,312,080 | 992,422–1,673,632 (1,321,238) | 2,485 |
 
 ### S1 Traffic Tornado (`1,000 / 2,500 / 5,000` veh/day assumed, standard-vehicle bound)
 
 | Traffic (veh/day) | C1 48 h Base (P10–P90) | C1 528 h Base (P10–P90) |
 |---:|---|---|
-| 1,000 | 1,971 (1,418–2,492) | 21,677 (15,596–27,408) |
-| 2,500 | 4,927 (3,544–6,229) | 54,193 (38,987–68,514) |
-| 5,000 | 9,853 (7,089–12,457) | 108,387 (77,976–137,032) |
+| 1,000 | 188 (135–238) | 2,071 (1,490–2,618) |
+| 2,500 | 471 (339–595) | 5,177 (3,724–6,545) |
+| 5,000 | 941 (677–1,190) | 10,353 (7,448–13,089) |
 
 ## 3. S2 Fire Scenario (`EMSR738`, CEMS-Derived 72 h Duration + NSI 2021 Bolyarovo Populations)
 
@@ -46,11 +46,11 @@ All P10–P90 bands are **assumption-sensitivity ranges** from seeded Monte Carl
 - **Against `data/burgas_south.json` (`27.35–28.00 E`):** `has_overlap = False` (`no_overlap`).
 - **End-to-end on `data/emsr738_yambol_burgas.json`:**
   - **Closed road edges:** 18 edges (`affected_crossings`: `['X059', 'X060', 'X061']`)
-  - **C1 Detour delay:** `0` person-h (`severed_no_detour`)
+  - **C1 Detour delay:** `0` person-h (`partial_traffic`)
   - **C3 Isolation (`72 h` base, `24–192 h` CEMS sensitivity):** 552 people (Sharkovo, Gorska Polyana, Golyam Dervent, Kraynovo, Strandzha, Voden, Iglika); Base `39,744` people×h, Median `P50 = 54,833`, P10–P90 `30,021–85,227` (P50 > Base reflects the right-skewed `24 / 72 / 192 h` CEMS window).
   - **C4 Service outage:** 3 facilities (Base `216` service-h, `P50 = 308`, P10–P90 `163–442`)
   - **C5 Displacement (inside footprint + 500 m buffer):** 3 settlements (Gorska Polyana, Kraynovo, Voden) = **344 residents**, Base `1032.0` person-days (`P50 = 1423.8`, P10–P90 `779.5–2213.0`).
-  - **Data gaps:** `['through-traffic not modelled', 'OD shares are assumed, not observed. Supplied traffic is reallocated over affected pairs for each closure set; missed-trip totals are not comparable across different closure sets without fixed per-crossing traffic assignments.']`
+  - **Data gaps:** `['2 of 3 closed crossing(s) rest on an assumption, not an observation at the road: Road 7904 bridge near Strandzha (X059), Road 7904 bridge near Voden (X061).', 'OD population weighting excludes unknown population for 26 mapped settlement(s); trip allocation is assumed, not observed.', 'OD model excludes 62 populated graph node(s) beyond its 50-node limit; trip allocation is assumed, not observed.', "5 settlement(s) outside the OD model's 50-place limit (population 469) are cut off from or delayed to the nearest modelled place; their trips are not in C1.", 'through-traffic not modelled', 'OD shares are assumed, not observed (fixed no-closure baseline gravity assignment; external validation requires observed AADT or OD counts).', 'Road-class default traffic at closed crossing(s) X059, X060 is on no modelled place-to-place trip (through-traffic not modelled); it is left out, so C1 and missed trips are partial and not valued in EUR.']`
 
 | S2 Tier | Threshold | Mapped facilities | Open facilities | People losing access | Isolated people |
 |---|---:|---:|---:|---:|---:|
@@ -89,15 +89,15 @@ All P10–P90 bands are **assumption-sensitivity ranges** from seeded Monte Carl
 
 | Parameter | Value | C1 (person-h) | C3 isolated (people) | C3 (people×h) |
 |---|---:|---:|---:|---:|
-| `journeys` | 1000 | 1,971 | 2,485 | 119,280 |
-| `journeys` | 2500 | 4,927 | 2,485 | 119,280 |
-| `journeys` | 5000 | 9,853 | 2,485 | 119,280 |
-| `occupancy` | 1.1 | 3,613 | 2,485 | 119,280 |
-| `occupancy` | 1.5 | 4,927 | 2,485 | 119,280 |
-| `occupancy` | 2 | 6,569 | 2,485 | 119,280 |
-| `seasonal_multiplier` | 1 | 4,927 | 2,485 | 119,280 |
-| `seasonal_multiplier` | 2 | 4,927 | 4,970 | 238,560 |
-| `seasonal_multiplier` | 3 | 4,927 | 7,455 | 357,840 |
+| `journeys` | 1000 | 188 | 2,485 | 119,280 |
+| `journeys` | 2500 | 471 | 2,485 | 119,280 |
+| `journeys` | 5000 | 941 | 2,485 | 119,280 |
+| `occupancy` | 1.1 | 345 | 2,485 | 119,280 |
+| `occupancy` | 1.5 | 471 | 2,485 | 119,280 |
+| `occupancy` | 2 | 627 | 2,485 | 119,280 |
+| `seasonal_multiplier` | 1 | 471 | 2,485 | 119,280 |
+| `seasonal_multiplier` | 2 | 471 | 4,970 | 238,560 |
+| `seasonal_multiplier` | 3 | 471 | 7,455 | 357,840 |
 
 ## Attribution
 - © European Union, Copernicus Emergency Management Service

@@ -99,6 +99,15 @@ def _default_traffic_for_edges(net, closed_indices: frozenset[int]) -> int:
     return best or assumptions.ROAD_CLASS_DEFAULT_TRAFFIC["fallback"]
 
 
+def _road_class_crossing_traffic(net, edge_set: frozenset[int], closed_cids: list[str]) -> dict[str, float]:
+    """Road-class default vehicles/day through each closed crossing, from that crossing's closed edges."""
+    crossings = getattr(net, "crossings", None) or {}
+    return {
+        cid: float(_default_traffic_for_edges(net, frozenset(set(crossings[cid].get("edges") or ()) & edge_set)))
+        for cid in closed_cids
+    }
+
+
 def _validate_evaluate_args(
     seasonal_multiplier: float,
     occupancy: float | None,
@@ -579,6 +588,7 @@ def evaluate(
     traffic_source = "unknown"
     eff_journeys: float | None = None
     proxy_journeys: float | None = None
+    road_class_ct: dict[str, float] | None = None
     if norm_ct:
         traffic_input_source = "crossing_traffic"
         traffic_source = "crossing_traffic"
@@ -598,8 +608,18 @@ def evaluate(
     elif traffic_mode == "road_class_default" and edge_set:
         traffic_input_source = "road_class_default"
         traffic_source = "road_class_default"
-        eff_journeys = float(_default_traffic_for_edges(net, edge_set))
-        proxy_journeys = eff_journeys
+        proxy_journeys = float(_default_traffic_for_edges(net, edge_set))
+        # A road-class default is traffic on the closed road, so it anchors flow through each
+        # closed crossing; spreading it over every OD pair would leave only a sliver at the closure.
+        road_class_ct = _road_class_crossing_traffic(net, edge_set, closed_cids) or None
+        if road_class_ct is None:
+            eff_journeys = proxy_journeys
+            data_gaps.append(
+                "No closed crossing can anchor the road-class default traffic, so it is spread over all "
+                "place-to-place OD pairs; flow through the closed roads is likely understated."
+            )
+    od_ct = norm_ct or road_class_ct
+    od_anchor = "supplied counts" if norm_ct else "road-class default traffic"
 
     eff_occupancy = occupancy
     if traffic_input_source != "unknown" and eff_occupancy is None:
@@ -656,16 +676,26 @@ def evaluate(
                 f"OD model excludes {od_model.excluded_population_nodes} populated graph node(s) "
                 "beyond its 50-node limit; trip allocation is assumed, not observed."
             )
+        rc_off_od: list[str] = []
+        if road_class_ct:
+            on_od = {cid for *_rest, cs in od_model.all_pairs for cid in cs}
+            rc_off_od = sorted(cid for cid in road_class_ct if cid not in on_od)
+            if rc_off_od and len(rc_off_od) < len(road_class_ct):
+                od_ct = {cid: v for cid, v in road_class_ct.items() if cid not in rc_off_od}
+            else:
+                rc_off_od = []
         od_res = od_demand.evaluate_od(
             od_model,
             net,
             edge_set,
             journeys=eff_journeys,
-            crossing_traffic=norm_ct,
+            crossing_traffic=od_ct,
             occupancy=eff_occupancy if eff_occupancy is not None else assumptions.DEFAULT_OCCUPANCY,
             hours=dur_hours if dur_hours is not None else 24.0,
         )
         od_res["traffic_input_source"] = traffic_input_source
+        if rc_off_od:
+            od_res["road_class_off_od_crossings"] = rc_off_od
         cov = od_res.get("coverage") or {}
         if cov.get("excluded_places_affected"):
             data_gaps.append(
@@ -685,7 +715,13 @@ def evaluate(
         unk_crossings = [cid for cid in closed_cids if cid not in norm_ct]
         if od_res is not None:
             od_res["unknown_traffic_crossings"] = unk_crossings
-    if unk_crossings:
+    if unk_crossings and road_class_ct and set(unk_crossings) <= set((od_res or {}).get("road_class_off_od_crossings") or ()):
+        data_gaps.append(
+            f"Road-class default traffic at closed crossing(s) {', '.join(unk_crossings)} is on no modelled "
+            "place-to-place trip (through-traffic not modelled); it is left out, so C1 and missed trips are "
+            "partial and not valued in EUR."
+        )
+    elif unk_crossings:
         data_gaps.append(
             f"Unknown traffic volume for closed crossing(s): {', '.join(unk_crossings)}; "
             "unanchored flows excluded and not valued in EUR."
@@ -695,7 +731,7 @@ def evaluate(
     mismatch_crossings = [cid for cid, row in residuals.items() if row["mismatch"]]
     no_path_crossings = [cid for cid, row in residuals.items() if row.get("note")]
     unsupported_closed_traffic = [
-        cid for cid in no_path_crossings if cid in closed_cids and norm_ct and norm_ct[cid] > 0
+        cid for cid in no_path_crossings if cid in closed_cids and od_ct and od_ct[cid] > 0
     ]
     unknown_affected_pairs = (od_res or {}).get("unknown_traffic_affected_pairs") or 0
     no_baseline_estimate = bool(
@@ -709,15 +745,15 @@ def evaluate(
         )
     if mismatch_crossings:
         data_gaps.append(
-            f"OD-assigned traffic does not match supplied counts at: {', '.join(mismatch_crossings)}; "
+            f"OD-assigned traffic does not match {od_anchor} at: {', '.join(mismatch_crossings)}; "
             "estimates are not calibrated to each crossing."
         )
     if no_path_crossings:
         data_gaps.append(
             f"No baseline place-to-place OD path uses crossing(s): {', '.join(no_path_crossings)}; "
-            "supplied traffic there is not represented by the OD model."
+            f"{'supplied traffic' if norm_ct else od_anchor} there is not represented by the OD model."
         )
-    if unknown_affected_pairs and traffic_input_source == "crossing_traffic":
+    if unknown_affected_pairs and od_ct:
         data_gaps.append(
             f"Traffic is unanchored for {unknown_affected_pairs} affected OD pair(s); "
             "any numerical OD estimate excludes those flows."
@@ -752,6 +788,8 @@ def evaluate(
         blocked_journeys_basis = (
             "Fixed baseline OD assignment anchored to per-crossing traffic (OD shares assumed, not observed)"
             if traffic_input_source == "crossing_traffic"
+            else "Fixed baseline OD assignment anchored to road-class default traffic per closed crossing (assumed, not observed)"
+            if road_class_ct
             else "Fixed no-closure baseline OD share of supplied traffic (not observed)"
         )
         if od_res["unserved_pairs"] == 0:
@@ -936,6 +974,7 @@ def evaluate(
             "duration_p90_hours": p90_h,
             "journeys": journeys,
             "crossing_traffic": dict(sorted(norm_ct.items())) if norm_ct else None,
+            **({"road_class_crossing_traffic": dict(sorted(road_class_ct.items()))} if road_class_ct else {}),
             "occupancy": eff_occupancy,
             "traffic_mode": traffic_mode,
             "seasonal_multiplier": seasonal_multiplier,
@@ -1027,8 +1066,11 @@ def evaluate(
                 "truncated": bool(detour_info.get("truncated")),
                 "traffic_source": traffic_source,
                 "traffic_input_source": traffic_input_source,
-                "daily_journeys": eff_journeys,
+                "daily_journeys": eff_journeys if eff_journeys is not None else (
+                    proxy_journeys if traffic_input_source == "road_class_default" else None
+                ),
                 "crossing_traffic": norm_ct,
+                "road_class_crossing_traffic": road_class_ct,
                 "occupancy": eff_occupancy,
                 "blocked_journeys_per_day": blocked_journeys_per_day,
                 "blocked_journeys_basis": blocked_journeys_basis,
@@ -1036,8 +1078,8 @@ def evaluate(
                 "note": c1_note,
                 "status": c1_status,
                 "label": (
-                    "Partial (modelled)" if c1_status == "partial_traffic"
-                    else "Assumed" if traffic_source == "road_class_default"
+                    "Assumed" if traffic_source == "road_class_default"
+                    else "Partial (modelled)" if c1_status == "partial_traffic"
                     else "Modelled" if c1_ph is not None else "Unknown"
                 ),
             },

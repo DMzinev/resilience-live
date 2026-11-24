@@ -83,6 +83,13 @@ When C1 uses the OD model, `components.C1_detour_delay.od.coverage` reports
 `before_min`, `after_min`, `delta_min` to the nearest modelled place) and
 `excluded_population_affected`. Omitted settlements' trips are not in C1.
 
+With `traffic_mode: "road_class_default"`, `components.C1_detour_delay.road_class_crossing_traffic`
+maps each closed crossing to the assumed vehicles/day for its road class; these
+anchor the OD baseline like supplied `crossing_traffic`. Closed crossings that
+no modelled place-to-place trip uses are listed in
+`od.road_class_off_od_crossings`, left out, and make C1 `partial_traffic`.
+`daily_journeys` keeps the largest default among the closed roads.
+
 Every scenario response carries a top-level `closure_evidence` object:
 `basis` (`closure_record`, `observed_hazard`, `early_warning`,
 `hazard_footprint`, `analyst_selected` or `unspecified`), overall `class`,

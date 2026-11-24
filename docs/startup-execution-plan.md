@@ -136,7 +136,9 @@ Delivered: per-crossing count reconciliation, unserved demand and an
 `od.coverage` block that states the modelled share of places and population
 and names omitted settlements the closure cuts off or delays (lower bound;
 their trips are not in C1), shown in the scenario report and C1 explanation and
-raised in the review checklist (see `docs/cost-model.md`). Still open:
+raised in the review checklist (see `docs/cost-model.md`). Road-class default
+traffic now anchors at each closed crossing instead of being spread over all
+place pairs, which had understated road-class C1 and missed trips. Still open:
 validation against held-out counts and lifting the 50-place cap with evidence
 that it changes decisions.
 
