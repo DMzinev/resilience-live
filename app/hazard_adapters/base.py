@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -136,6 +136,51 @@ def incident_closure_basis(incident: dict[str, Any] | None) -> dict[str, Any]:
             ],
         },
     }
+
+
+def apply_closure_confirmations(net, footprint: HazardFootprint,
+                                confirmations: list[dict[str, Any]] | None) -> HazardFootprint:
+    """Override the footprint with operator reports, one crossing at a time.
+
+    'closed' keeps the crossing closed (adding any edge the footprint left open) and makes it an
+    observed closure; 'open' reopens every edge of the crossing. Each record keeps its source, owner
+    and the effect it had, under closure_basis["confirmations"], so the override stays traceable.
+    """
+    if not confirmations:
+        return footprint
+    crossings = getattr(net, "crossings", None) or {}
+    refs = list(footprint.closed_edges)
+    affected = list(footprint.affected_crossings)
+    records: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for conf in confirmations:
+        cid = str(conf.get("crossing") or "")
+        if cid in seen:
+            raise ValueError(f"Crossing {cid} has more than one closure confirmation")
+        seen.add(cid)
+        info = crossings.get(cid)
+        if info is None:
+            raise ValueError(f"Unknown crossing in closure_confirmations: {cid}")
+        edges = {int(e) for e in info.get("edges") or ()}
+        closed_now = {r.edge_index for r in refs}
+        was_closed = bool(edges & closed_now)
+        if conf.get("status") == "open":
+            refs = [r for r in refs if r.edge_index not in edges]
+            affected = [a for a in affected if a != cid]
+            effect = "reopened" if was_closed else "already_open"
+        else:
+            refs += [EdgeRef(edge_index=e, road=str(info.get("road") or ""), crossing_id=cid,
+                             reason="operator confirmation") for e in sorted(edges - closed_now)]
+            if cid not in affected:
+                affected.append(cid)
+            effect = "confirmed" if was_closed else "added"
+        records.append({
+            "crossing": cid, "name": info.get("name"), "road": info.get("road"), "status": conf.get("status"),
+            "source": conf.get("source"), "owner": conf.get("owner"), "observed_at": conf.get("observed_at"),
+            "effect": effect,
+        })
+    return replace(footprint, closed_edges=refs, affected_crossings=affected,
+                   closure_basis={**(footprint.closure_basis or {}), "confirmations": records})
 
 
 # ---------------------------------------------------------------------------

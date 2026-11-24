@@ -110,6 +110,20 @@ crossing lists and scenarios with no assumed closures carry no
 `evidence_only`. Uploaded footprints (`/v1/hazards/upload`) with a buffer get
 the same zero-buffer rerun.
 
+`POST /v1/costs/scenario` accepts up to 20 `closure_confirmations` (rows:
+`crossing`, `status` `closed` or `open`, `source` 3–300 characters, `owner`
+2–120 characters, optional `observed_at` ISO 8601 with a time zone, stored in
+UTC). IDs are the scenario region's own crossing IDs. `closed` makes the
+crossing observed (and closes it if the scenario did not); `open` removes its
+closure. Confirmed rows gain `confirmation` (`source`, `owner`, `observed_at`)
+and, if the class changed, `class_without_confirmation`; `closure_evidence`
+gains `confirmations` and `reopened`. With confirmations, an analyst list with
+remaining assumed crossings gets `evidence_only.method = assumed_open` (only
+the assumed crossings reopened), and the zero-buffer rerun keeps the reported
+closures. An unknown or repeated crossing, a blank source or owner, or a time
+without a time zone returns 422. The confirmations are part of the cache key,
+the run fingerprint and review packages.
+
 The S1 `map_overlay.interim_route` also excludes closed life-critical facilities.
 A destination at the settlement's graph node has zero travel time and may have
 no polyline coordinates. The alternative 4x4 reference network is evaluated only

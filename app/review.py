@@ -466,6 +466,7 @@ def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[
             ))
         ce = response.get("closure_evidence")
         rows = ce.get("crossings") if isinstance(ce, dict) else None
+        confs = [c for c in (ce.get("confirmations") if isinstance(ce, dict) else None) or [] if isinstance(c, dict)]
         if isinstance(rows, list) and rows:
             counts = ce.get("counts") or {}
             assumed = [r for r in rows if isinstance(r, dict) and r.get("class") == "assumed"]
@@ -475,11 +476,16 @@ def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[
                         f"extent and {counts.get('assumed', 0)} assumed")
             split_bg = (f"{counts.get('observed', 0)} наблюдавани, {counts.get('derived', 0)} изведени от обхвата "
                         f"на бедствието и {counts.get('assumed', 0)} допуснати")
-            if ce.get("basis") == "analyst_selected":
+            if ce.get("basis") == "analyst_selected" and (assumed or not confs):
                 act_en = ("All closures were chosen by the analyst. Label the result as a what-if or a historical "
                           "reconstruction and state where the closure list came from.")
                 act_bg = ("Всички затваряния са избрани от анализатора. Обозначете резултата като хипотеза или "
                           "историческа реконструкция и посочете откъде е списъкът със затваряния.")
+            elif ce.get("basis") == "analyst_selected":
+                act_en = ("The analyst chose the closures and an operator report confirms each one. "
+                          "Keep the original reports with the result.")
+                act_bg = ("Затварянията са избрани от анализатора и доклад от оператора потвърждава всяко от тях. "
+                          "Пазете оригиналните доклади заедно с резултата.")
             elif assumed:
                 act_en = (f"Confirm these with the road operator before quoting the cost as observed: {names}. "
                           "Until then, report the cost as resting partly on assumed closures.")
@@ -493,7 +499,7 @@ def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[
                 (m for m in eo.get("metrics") or [] if isinstance(m, dict) and m.get("assumed_share")),
                 key=lambda m: -float(m["assumed_share"]),
             )
-            if shares and ce.get("basis") != "analyst_selected":
+            if shares and (ce.get("basis") != "analyst_selected" or confs):
                 # Hour totals scale with their people/facility counts, so one row per component is enough here.
                 top = [m for m in shares if m.get("key") not in ("service_hours", "isolation_person_hours")][:4]
 
@@ -523,8 +529,40 @@ def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[
             if shares:
                 checklist["closure_evidence"]["assumed_shares"] = {
                     m.get("key"): m.get("assumed_share") for m in shares}
+        if confs:
+            items.append(_closure_confirmations_check(confs))
+            checklist["closure_confirmations"] = {
+                "closed": [c.get("crossing") for c in confs if c.get("status") == "closed"],
+                "open": [c.get("crossing") for c in confs if c.get("status") == "open"],
+                "undated": [c.get("crossing") for c in confs if not c.get("observed_at")],
+            }
     checklist["items"] = items
     return checklist
+
+
+def _closure_confirmations_check(confs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Checklist item listing each operator report so a reviewer can trace it to its original record."""
+    def _line(c: dict[str, Any], bg: bool) -> str:
+        if c.get("status") == "closed":
+            status = "затворен" if bg else "closed"
+        else:
+            status = "отворен" if bg else "open"
+        when = c.get("observed_at") or ("без час" if bg else "no time given")
+        return f"{c.get('name') or c.get('crossing')} ({c.get('crossing')}) {status}, {c.get('owner')}, {c.get('source')}, {when}"
+
+    undated = [str(c.get("crossing")) for c in confs if not c.get("observed_at")]
+    en = (f"{len(confs)} operator report(s) override the closure list: "
+          + "; ".join(_line(c, False) for c in confs)
+          + ". A report is a statement, not an independent observation: keep the original record (log entry, "
+            "message or call note) with this package.")
+    bg = (f"{len(confs)} доклад(а) от оператора променят списъка със затваряния: "
+          + "; ".join(_line(c, True) for c in confs)
+          + ". Докладът е изявление, а не независимо наблюдение: пазете оригиналния запис (дневник, съобщение "
+            "или бележка от разговор) заедно с пакета.")
+    if undated:
+        en += f" Ask for the observation time of: {', '.join(undated)}."
+        bg += f" Поискайте часа на наблюдението за: {', '.join(undated)}."
+    return _check("closure_confirmations", en, bg, "$.closure_evidence.confirmations")
 
 
 def _smallest_threshold_crossing(response: dict[str, Any]) -> dict[str, Any] | None:

@@ -320,6 +320,22 @@ verifier with the key detects an edited request as `tampered`, and
 `--require-seal` refuses unsealed packages. The seal proves which deployment
 key built a package, not which person reviewed it.
 
+### Later follow-up: operator reports confirm or reopen closures (24 Nov 2026)
+
+The proposal's "satellite flags, human confirms" step had no way for the human
+to answer. An analyst can now record, per crossing, what the road operator
+reports: closed or open, with the report's source, owner and observation time
+(ISO 8601 with a time zone, stored in UTC). A confirmed closure becomes
+observed; a reopened crossing leaves the closure set and the map, and traffic
+uses it again. The evidence-only rerun keeps the reports, so on EMSR738 with
+X059 confirmed and X061 reopened the assumption data gap disappears. Analyst
+lists that are only partly confirmed are rerun with just the unconfirmed
+crossings open. The reports enter the cache key, the run ID and review packages;
+the brief names them by crossing ID in English and Bulgarian, and the review
+checklist lists owner and source and asks for the time of undated reports. A
+report remains a statement, not an independent observation. Reports are not
+yet accepted on uploaded footprints.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |

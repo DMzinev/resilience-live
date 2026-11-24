@@ -164,6 +164,7 @@ async function main() {
     context.SCEN_STATE.costRequest = { region: "emsr738", event_id: "EMSR738", hours: null, traffic_mode: "road_class_default", seasonal_multiplier: 1 };
     const reviewCards = context.costCardsHtml(cost, cost.brief, false);
     assert(reviewCards.includes('data-action="reviewPackage" data-kind="scenario"') && reviewCards.includes(language === "en" ? ">Review package</button>" : ">Пакет за проверка</button>"), `${language}: missing scenario review package button`);
+    assert(reviewCards.includes('data-action="closureReports"') && reviewCards.includes('data-crossing="X059"') && !cards.includes('data-action="closureReports"'), `${language}: operator report form must show only for the stored run`);
     assert(!context.costCardsHtml(structuredClone(cost), cost.brief, false).includes('data-kind="scenario"'), `${language}: scenario review button shown for a result that is not the stored run`);
     context.reviewPkg = { schema: "resilience-live/review-package@1", run_id: "99ff00aa11bb22cc", request: context.SCEN_STATE.costRequest };
     const scenBtn = { textContent: "Review package", disabled: false, title: "" };

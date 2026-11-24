@@ -12,6 +12,8 @@ import weakref
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from dataclasses import replace as dc_replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Literal, Optional
 from urllib.parse import urlsplit
@@ -20,12 +22,13 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import assumptions, config, costs, galileo, http as feeds, network, repair_plan, review, voi
 from .agent import analyst, tools as agent_tools
 from .engine import Engine
 from .hazard_adapters import flood as flood_adapter
+from .hazard_adapters.base import apply_closure_confirmations
 from .sources import SLUG, flood_extent
 from .store import Store, _clean_url
 
@@ -454,6 +457,36 @@ async def post_scenario(request: Request, body: Scenario):
         raise HTTPException(422, str(err))
 
 
+class ClosureConfirmation(BaseModel):
+    """A road operator's report on one closed crossing, kept with its source and owner."""
+    crossing: str = Field(min_length=1, max_length=40)
+    status: Literal["closed", "open"]
+    source: str = Field(min_length=3, max_length=300)
+    owner: str = Field(min_length=2, max_length=120)
+    observed_at: Optional[str] = Field(None, max_length=40)
+
+    @field_validator("crossing", "source", "owner")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if len(v) < 1:
+            raise ValueError("must not be blank")
+        return v
+
+    @field_validator("observed_at")
+    @classmethod
+    def _iso_time(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return None
+        try:
+            dt = datetime.fromisoformat(v.strip().replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("observed_at must be an ISO 8601 date-time, e.g. 2026-11-24T05:30:00Z")
+        if dt.tzinfo is None:
+            raise ValueError("observed_at needs a time zone (Z or +02:00)")
+        return dt.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 class CostScenario(BaseModel):
     region: str = "burgas_south"
     crossings: Optional[list[str]] = Field(default=None, max_length=20)
@@ -466,6 +499,7 @@ class CostScenario(BaseModel):
     seasonal_multiplier: float = 1.0
     value_of_time: Optional[float] = None
     buffer_m: Optional[float] = Field(None, ge=0, le=5000)
+    closure_confirmations: Optional[list[ClosureConfirmation]] = Field(None, max_length=20)
     include_brief: bool = False
     draws: int = Field(assumptions.MONTE_CARLO_DRAWS, ge=0, le=2000)
     seed: int = Field(assumptions.MONTE_CARLO_SEED, ge=-2147483648, le=2147483647)
@@ -700,25 +734,43 @@ def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: s
     raise ValueError("Provide either 'crossings' or 'event_id'.")
 
 
+def _confirmation_dicts(body: CostScenario) -> list[dict]:
+    return [c.model_dump() for c in body.closure_confirmations or []]
+
+
 def _attach_evidence_only(res: dict, net, fp, body: CostScenario, crossing_traffic, occupancy, is_replay: bool) -> None:
     """Add the share of each base value that rests on assumed closures (buffer-only or unconfirmed)."""
     ce = res.get("closure_evidence")
-    if not isinstance(ce, dict) or ce.get("basis") == "analyst_selected":
+    if not isinstance(ce, dict) or (ce.get("basis") == "analyst_selected" and not ce.get("confirmations")):
         return
     counts = ce.get("counts") or {}
+    confs = _confirmation_dicts(body)
+
+    def _rerun(footprint) -> dict:
+        return agent_tools.run_scenario(
+            net=net, footprint=footprint, hours=body.hours, journeys=body.journeys, crossing_traffic=crossing_traffic,
+            occupancy=occupancy, traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
+            value_of_time=body.value_of_time, draws=0, seed=body.seed,
+        )
+
     if ce.get("basis") == "hazard_footprint" and is_replay and (fp.buffer_m or 0) > 0:
         fp0 = agent_tools.load_replay_fire(net, body.event_id, buffer_m=0)
         if fp0 is None:
             return
-        ev = agent_tools.run_scenario(
-            net=net, footprint=fp0, hours=body.hours, journeys=body.journeys, crossing_traffic=crossing_traffic,
-            occupancy=occupancy, traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
-            value_of_time=body.value_of_time, draws=0, seed=body.seed,
-        )
-        ce["evidence_only"] = costs.evidence_only_comparison(res, ev, "zero_buffer", buffer_m=fp.buffer_m)
+        ev = _rerun(apply_closure_confirmations(net, fp0, confs))
+        ce["evidence_only"] = costs.evidence_only_comparison(res, ev, "zero_buffer", buffer_m=fp.buffer_m,
+                                                             confirmed=bool(confs))
     elif ce.get("crossings") and not counts.get("observed") and not counts.get("derived") and not fp.closed_facilities \
             and not fp.displaced_places:
-        ce["evidence_only"] = costs.evidence_only_comparison(res, None, "no_closure")
+        ce["evidence_only"] = costs.evidence_only_comparison(res, None, "no_closure", confirmed=bool(confs))
+    elif ce.get("assumed_crossings"):
+        # Mixed evidence (operator reports beside assumed closures): reopen only the assumed crossings.
+        crossings = getattr(net, "crossings", None) or {}
+        assumed = set(ce["assumed_crossings"])
+        edges = {int(e) for cid in assumed for e in (crossings.get(cid) or {}).get("edges") or ()}
+        fp_e = dc_replace(fp, closed_edges=[r for r in fp.closed_edges if r.edge_index not in edges],
+                          affected_crossings=[c for c in fp.affected_crossings if c not in assumed])
+        ce["evidence_only"] = costs.evidence_only_comparison(res, _rerun(fp_e), "assumed_open", confirmed=bool(confs))
 
 
 def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostScenario,
@@ -742,6 +794,8 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
         body.seasonal_multiplier,
         body.value_of_time,
         body.buffer_m,
+        tuple((c.crossing, c.status, c.source, c.owner, c.observed_at) for c in body.closure_confirmations)
+        if body.closure_confirmations else None,
         body.include_brief,
         body.draws,
         body.seed,
@@ -760,6 +814,7 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
         base_net, eng, body.region, body.crossings, body.event_id, body.hours, body.buffer_m,
         incident_crossings=incident_crossings, incident_record=incident_record,
     )
+    fp = apply_closure_confirmations(net, fp, _confirmation_dicts(body))
     mapped_ct = _map_crossing_traffic(base_net, body.region, net, body.crossing_traffic)
     mapped_ct, occupancy, operator_used = agent_tools.apply_operator_inputs(
         net, fp, operator, hours=body.hours, journeys=body.journeys, crossing_traffic=mapped_ct,

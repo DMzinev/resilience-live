@@ -129,3 +129,100 @@ def test_fewer_closures_raising_a_value_gets_no_share():
     assert rows["c1_person_hours"]["assumed_share"] is None and rows["c1_person_hours"]["comparable"] is False
     assert rows["isolated_people"]["assumed_share"] == 1.0
     assert rows["facilities_closed"]["full"] is None and rows["facilities_closed"]["comparable"] is False
+
+
+_EMSR = {"region": "emsr738", "event_id": "EMSR738", "traffic_mode": "road_class_default", "draws": 0}
+
+
+def _report(cid: str, status: str, **kw) -> dict:
+    return {"crossing": cid, "status": status, "source": "Duty log entry 17:20", "owner": "Regional road directorate", **kw}
+
+
+def test_operator_reports_confirm_one_buffer_closure_and_reopen_another(client):
+    res = client.post("/v1/costs/scenario", json={**_EMSR, "include_brief": True, "closure_confirmations": [
+        _report("X059", "closed", observed_at="2023-08-20T17:20:00+03:00"), _report("X061", "open")]}).json()
+    ce = res["closure_evidence"]
+    by_id = {r["id"]: r for r in ce["crossings"]}
+    assert set(by_id) == {"X059", "X060"} and ce["counts"] == {"observed": 1, "derived": 1, "assumed": 0}
+    assert by_id["X059"]["class"] == "observed" and by_id["X059"]["class_without_confirmation"] == "assumed"
+    assert by_id["X059"]["confirmation"]["observed_at"] == "2023-08-20T14:20:00Z"
+    assert [r["id"] for r in ce["reopened"]] == ["X061"] and ce["reopened"][0]["confirmation"]["observed_at"] is None
+    assert not any("rest on an assumption" in g for g in res["data_gaps"])
+    assert "X061" not in {c["id"] for c in res["map_overlay"]["closed_crossings"]}
+    # The zero-buffer rerun keeps the operator's closure: only buffer-only roads and facilities drop out.
+    eo = ce["evidence_only"]
+    assert eo["method"] == "zero_buffer" and "Operator reports apply in both runs" in eo["note"]
+    assert "Operator reports: X059 confirmed closed; X061 reported open." in res["brief"]["narrative"]
+    assert "1 are confirmed by an operator report" in res["brief"]["narrative"]
+    assert res["brief"]["narrative_bg"] and "Доклади от оператора: X059" in res["brief"]["narrative_bg"]
+    cl = review.review_checklist("scenario", res)
+    item = next(i for i in cl["items"] if i["id"] == "closure_confirmations")
+    assert "Regional road directorate" in item["check_en"] and "not an independent observation" in item["check_en"]
+    assert "Ask for the observation time of: X061" in item["check_en"] and "X061" in item["check_bg"]
+    assert cl["closure_confirmations"] == {"closed": ["X059"], "open": ["X061"], "undated": ["X061"]}
+
+
+def test_mixed_evidence_reopens_only_the_assumed_closures(client):
+    res = client.post("/v1/costs/scenario", json={"crossings": ["X045", "X027"], "hours": 24, "draws": 0,
+                                                 "include_brief": True,
+                                                 "closure_confirmations": [_report("X045", "closed")]}).json()
+    ce = res["closure_evidence"]
+    assert ce["basis"] == "analyst_selected" and ce["counts"] == {"observed": 1, "derived": 0, "assumed": 1}
+    assert ce["assumed_crossings"] == ["X027"] and ce["evidence_only"]["method"] == "assumed_open"
+    assert "what-if" in res["brief"]["narrative"] and "X045 confirmed closed" in res["brief"]["narrative"]
+    item = next(i for i in review.review_checklist("scenario", res)["items"] if i["id"] == "closure_evidence")
+    assert "what-if" in item["check_en"]
+
+    both = client.post("/v1/costs/scenario", json={"crossings": ["X045", "X027"], "hours": 24, "draws": 0,
+                                                  "closure_confirmations": [_report("X045", "closed"),
+                                                                            _report("X027", "closed")]}).json()
+    item = next(i for i in review.review_checklist("scenario", both)["items"] if i["id"] == "closure_evidence")
+    assert "an operator report confirms each one" in item["check_en"] and "what-if" not in item["check_en"]
+
+
+def test_operator_report_turns_an_early_warning_closure_into_an_observed_one(client):
+    eng = client.app.state.engine
+    saved = eng.snapshot
+    warned = {"id": "INC-W1", "crossing": "X027", "name": "Test crossing", "status": "suspected", "rule": "F4 early warning",
+              "opened_at": "2026-11-24T00:00:00Z", "params": {},
+              "evidence": [{"signal": "s1", "source": "MeteoAlarm", "kind": "warning", "confidence": "official"}]}
+    try:
+        eng.snapshot = {"version": 903, "incidents": [warned]}
+        res = client.post("/v1/costs/scenario", json={"event_id": "INC-W1", "hours": 12, "draws": 0,
+                                                     "traffic_mode": "road_class_default",
+                                                     "closure_confirmations": [_report("X027", "closed")]}).json()
+        ce = res["closure_evidence"]
+        assert ce["basis"] == "early_warning" and ce["counts"] == {"observed": 1, "derived": 0, "assumed": 0}
+        assert "evidence_only" not in ce and not any("rest on an assumption" in g for g in res["data_gaps"])
+    finally:
+        eng.snapshot = saved
+
+
+def test_bad_operator_reports_are_rejected(client):
+    for reports, needle in (
+        ([_report("X999", "closed")], "Unknown crossing"),
+        ([_report("X059", "closed"), _report("X059", "open")], "more than one"),
+        ([_report("X059", "closed", observed_at="yesterday")], "ISO 8601"),
+        ([_report("X059", "closed", observed_at="2023-08-20T17:20:00")], "time zone"),
+        ([{**_report("X059", "closed"), "owner": "   "}], "blank"),
+    ):
+        r = client.post("/v1/costs/scenario", json={**_EMSR, "closure_confirmations": reports})
+        assert r.status_code == 422 and needle in r.text, r.text
+
+
+def test_review_package_pins_operator_reports_and_reruns_to_a_match(client):
+    req = {**_EMSR, "closure_confirmations": [_report("X059", "closed", observed_at="2023-08-20T14:20:00Z")]}
+    pkg = client.post("/v1/review/package", json={"kind": "scenario", "request": req}).json()
+    assert pkg["request"]["closure_confirmations"][0]["owner"] == "Regional road directorate"
+    assert client.post("/v1/review/verify", json=pkg).json()["verdict"] == "match"
+    pkg["request"]["closure_confirmations"][0]["status"] = "open"
+    assert client.post("/v1/review/verify", json=pkg).json()["verdict"] in ("tampered", "mismatch")
+
+
+def test_a_report_that_changes_no_edges_still_changes_the_run_id(client):
+    base = client.post("/v1/costs/scenario", json=_EMSR).json()
+    conf = client.post("/v1/costs/scenario", json={**_EMSR, "closure_confirmations": [_report("X060", "closed")]}).json()
+    rows = {r["id"]: r for r in conf["closure_evidence"]["crossings"]}
+    assert set(rows) == {r["id"] for r in base["closure_evidence"]["crossings"]}
+    assert rows["X060"]["class"] == "observed" and rows["X060"]["class_without_confirmation"] == "derived"
+    assert conf["run"]["run_id"] != base["run"]["run_id"]

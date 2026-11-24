@@ -387,16 +387,24 @@ def _closure_evidence(net, footprint: HazardFootprint, edge_set: frozenset[int],
         if ref.crossing_id and ref.distance_m is not None:
             dists.setdefault(ref.crossing_id, []).append(float(ref.distance_m))
     rows = []
+    confirmations = {str(r.get("crossing")): r for r in cb.get("confirmations") or [] if isinstance(r, dict)}
     for cid in sorted(set(closed_cids) | {c for c in footprint.affected_crossings if c in crossings_map}):
         c = crossings_map.get(cid) or {}
         row: dict[str, Any] = {"id": cid, "name": c.get("name"), "road": c.get("road")}
+        conf = confirmations.get(cid)
+        added = bool(conf and conf.get("effect") == "added")
         if basis == "hazard_footprint":
             d = min(dists[cid]) if dists.get(cid) else None
             row["distance_m"] = d
-            row["position"] = "unknown" if d is None else ("inside" if d <= 0 else "buffer")
+            row["position"] = "outside" if added else ("unknown" if d is None else ("inside" if d <= 0 else "buffer"))
             row["class"] = "derived" if d is not None and d <= 0 else "assumed"
         else:
             row["class"] = CLOSURE_CLASS[basis]
+        if conf and conf.get("status") == "closed":
+            # An operator report is an observation of the closure itself, whatever the footprint said.
+            row["class_without_confirmation"] = "not_closed" if added else row["class"]
+            row["class"] = "observed"
+            row["confirmation"] = {k: conf.get(k) for k in ("source", "owner", "observed_at")}
         rows.append(row)
     counts = {k: sum(1 for r in rows if r["class"] == k) for k in ("observed", "derived", "assumed")}
     note, note_bg = _CLOSURE_NOTES[basis]
@@ -422,6 +430,13 @@ def _closure_evidence(net, footprint: HazardFootprint, edge_set: frozenset[int],
         })
     if isinstance(cb.get("incident"), dict):
         out["incident"] = cb["incident"]
+    if confirmations:
+        out["confirmations"] = list(confirmations.values())
+        out["reopened"] = [
+            {"id": r["crossing"], "name": r.get("name"), "road": r.get("road"),
+             "confirmation": {k: r.get(k) for k in ("source", "owner", "observed_at")}}
+            for r in confirmations.values() if r.get("effect") == "reopened"
+        ]
     return out
 
 
@@ -454,7 +469,18 @@ _EVIDENCE_ONLY_NOTES = {
         "Нито едно затваряне в сценария не е наблюдавано или изведено, затова без допуснатите затваряния всички "
         "стойности са нула.",
     ),
+    "assumed_open": (
+        "Evidence-only rerun: the assumed closures are reopened and the observed or derived closures stay closed. "
+        "Base values, no Monte Carlo draws.",
+        "Повторно изчисление само по доказателства: допуснатите затваряния са отворени, а наблюдаваните или "
+        "изведените остават затворени. Базови стойности, без тегления Монте Карло.",
+    ),
 }
+_CONFIRMED_NOTE = (
+    " Operator reports apply in both runs: crossings reported closed stay closed and crossings reported open stay open.",
+    " Докладите от оператора важат и в двете изчисления: преходите, докладвани като затворени, остават затворени, "
+    "а докладваните като отворени остават отворени.",
+)
 
 
 def _dig(obj: Any, path: tuple[str, ...]) -> Any:
@@ -464,7 +490,7 @@ def _dig(obj: Any, path: tuple[str, ...]) -> Any:
 
 
 def evidence_only_comparison(full: dict[str, Any], evidence: dict[str, Any] | None, method: str,
-                             buffer_m: float | None = None) -> dict[str, Any]:
+                             buffer_m: float | None = None, confirmed: bool = False) -> dict[str, Any]:
     """Compare base values with an evidence-only rerun; the difference rests on assumed closures.
 
     A share is reported only when the evidence-only value does not exceed the full value: removing
@@ -480,6 +506,8 @@ def evidence_only_comparison(full: dict[str, Any], evidence: dict[str, Any] | No
         rows.append({"key": key, "label": label, "label_bg": label_bg, "full": f, "evidence_only": e,
                      "assumed_share": share, "comparable": share is not None or (f == 0 and e == 0)})
     note, note_bg = _EVIDENCE_ONLY_NOTES[method]
+    if confirmed:
+        note, note_bg = note + _CONFIRMED_NOTE[0], note_bg + _CONFIRMED_NOTE[1]
     out: dict[str, Any] = {"method": method, "metrics": rows, "note": note, "note_bg": note_bg}
     if buffer_m is not None:
         out["buffer_m_removed"] = buffer_m
@@ -925,6 +953,8 @@ def evaluate(
                 "displaced_places": footprint.displaced_places,
                 "notes": footprint.notes,
                 "data_gaps": footprint.data_gaps,
+                **({"closure_confirmations": (footprint.closure_basis or {})["confirmations"]}
+                   if (footprint.closure_basis or {}).get("confirmations") else {}),
             },
         },
         network_version=str(getattr(net, "version", "unknown")),

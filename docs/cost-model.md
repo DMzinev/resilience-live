@@ -161,6 +161,19 @@ every closure in them is a choice rather than evidence. Uploaded footprints
 with a buffer get the same rerun. The rerun adds about
 1 s to a cold S2 request.
 
+**Operator reports.** An analyst can record what the road operator reports for
+each crossing (closed or open, with the report's source, owner and, when known,
+observation time). A crossing reported closed becomes observed; one reported
+open is removed from the closure set and listed as reopened, and its trips are
+routed through it again. The evidence-only rerun keeps the reports: on EMSR738,
+with X059 reported closed and X061 reported open, C3 isolation without the
+buffer still falls from 552 to 279 residents, and no assumption data gap
+remains. On an analyst list with some crossings confirmed, the rerun reopens
+only the unconfirmed ones (`assumed_open`). A report is a statement, not an
+independent observation: the review checklist lists each report with its owner
+and source, asks the reviewer to keep the original, and asks for the time of any
+undated report. Reports are not yet accepted on uploaded footprints.
+
 When supplied traffic includes a closed crossing that no baseline OD path
 uses, the model cannot estimate its disruption: C1 and missed trips are unknown,
 not zero, and no C6 amount is reported. Where other affected flows lack an

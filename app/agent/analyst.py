@@ -274,19 +274,33 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
         if (r := eo_rows.get(k)) and r.get("assumed_share")
     ]
     buf = f"{float(eo.get('buffer_m_removed') or ce.get('buffer_m') or 0):g}"
-    if ce.get("basis") == "analyst_selected":
+    confs = [c for c in ce.get("confirmations") or [] if isinstance(c, dict)]
+    if ce.get("basis") == "analyst_selected" and confs and not ce.get("assumed_crossings"):
         say(
-            "Closure evidence: the analyst chose these closures; treat the result as a what-if, not an observed event.",
+            "Closure evidence: the analyst chose these closures and an operator report confirms each one.",
+            "Основание за затварянията: анализаторът е избрал затварянията и доклад от оператора потвърждава всяко от тях.",
+        )
+    elif ce.get("basis") == "analyst_selected":
+        say(
+            "Closure evidence: the analyst chose these closures; treat the result as a what-if, not an observed event."
+            + (" If the unconfirmed closures stay open, " + "; ".join(en for en, _ in moved) + "." if moved else ""),
             "Основание за затварянията: анализаторът е избрал затварянията; третирайте резултата като хипотеза, "
-            "а не като наблюдавано събитие.",
+            "а не като наблюдавано събитие."
+            + (" Ако непотвърдените затваряния останат отворени, " + "; ".join(bg for _, bg in moved) + "."
+               if moved else ""),
         )
     elif moved and eo.get("method") == "zero_buffer":
+        obs = ce_counts.get("observed", 0)
         say(
-            f"Closure evidence: {ce_counts.get('derived', 0)} closed crossing(s) lie inside the mapped extent and "
-            f"{ce_counts.get('assumed', 0)} are closed only by the {buf}-metre safety buffer. Without the buffer, "
+            f"Closure evidence: {ce_counts.get('derived', 0)} closed crossing(s) lie inside the mapped extent"
+            + (f", {obs} are confirmed by an operator report" if obs else "")
+            + f" and {ce_counts.get('assumed', 0)} are closed only by the {buf}-metre safety buffer. Without the buffer"
+            + (" (operator reports still applied)" if obs else "") + ", "
             + "; ".join(en for en, _ in moved) + ".",
-            f"Основание за затварянията: {ce_counts.get('derived', 0)} затворени прехода са в картирания обхват, а "
-            f"{ce_counts.get('assumed', 0)} са затворени само заради буферната зона от {buf} метра. Без буфера "
+            f"Основание за затварянията: {ce_counts.get('derived', 0)} затворени прехода са в картирания обхват"
+            + (f", {obs} са потвърдени с доклад от оператора" if obs else "")
+            + f", а {ce_counts.get('assumed', 0)} са затворени само заради буферната зона от {buf} метра. Без буфера "
+            + ("(при запазени доклади от оператора) " if obs else "")
             + "; ".join(bg for _, bg in moved) + ".",
         )
     elif ce.get("assumed_crossings") and ce.get("basis") == "hazard_footprint":
@@ -305,6 +319,19 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
             "предупреждение или друго допускане; потвърдете ги с пътния оператор, преди да представяте тези "
             "стойности като наблюдавани."
             + (" Ако останат отворени, " + "; ".join(bg for _, bg in moved) + "." if moved else ""),
+        )
+    if confs:
+        # Crossing IDs only: owner and source are free text from the operator and stay out of the narrative.
+        closed = [str(c.get("crossing")) for c in confs if c.get("status") == "closed"]
+        opened = [str(c.get("crossing")) for c in confs if c.get("status") == "open"]
+        conf_parts = ([(", ".join(closed) + " confirmed closed", ", ".join(closed) + " потвърдени като затворени")]
+                      if closed else []) + \
+                     ([(", ".join(opened) + " reported open", ", ".join(opened) + " отчетени като отворени")]
+                      if opened else [])
+        say(
+            "Operator reports: " + "; ".join(en for en, _ in conf_parts) + ". Keep the original reports with the result.",
+            "Доклади от оператора: " + "; ".join(bg for _, bg in conf_parts)
+            + ". Пазете оригиналните доклади заедно с резултата.",
         )
 
     gaps = list(scen.get("data_gaps") or [])

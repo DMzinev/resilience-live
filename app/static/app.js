@@ -142,6 +142,7 @@ let SCEN_STATE = {
   s1StockDay: 0,
   s1StockMult: 1.5,
   s2Season: 1.0,
+  closureReports: {},
   inputWarning: null,
   repairHospFirst: false,
   repairSearch: "",
@@ -688,6 +689,7 @@ const ACTIONS = {
   downloadCap: (d) => downloadCapXml(d.id),
   csv: () => downloadComparisonCsv(),
   reviewPackage: (d, el) => downloadReviewPackage(el, d.kind === "scenario" ? "scenario" : "compare"),
+  closureReports: (_, el) => applyClosureReports(el),
   repairCsv: () => downloadRepairPlanCsv(),
   copyLink: (_, el) => copyShareLink(el),
   print: () => window.print(),
@@ -1864,6 +1866,8 @@ async function runSelectedScenario(seqOverride) {
       seasonal_multiplier: Number(SCEN_STATE.s2Season),
     };
   }
+  const reports = SCEN_STATE.closureReports[`${ACTIVE_MODE}:${targetRegion}`];
+  if (reports && reports.length) payload.closure_confirmations = reports;
 
   const cacheKey = JSON.stringify({ mode: ACTIVE_MODE, targetRegion, payload });
   const cached = SCEN_CACHE[cacheKey];
@@ -2312,9 +2316,11 @@ function odCoverageHtml(od) {
     </details>`;
 }
 
-function closureEvidenceHtml(ce) {
+function closureEvidenceHtml(ce, editable = false) {
   const rows = ce && Array.isArray(ce.crossings) ? ce.crossings : [];
-  if (!rows.length) return "";
+  const reopened = ce && Array.isArray(ce.reopened) ? ce.reopened : [];
+  if (!rows.length && !reopened.length) return "";
+  const confs = Array.isArray(ce.confirmations) ? ce.confirmations : [];
   const n = ce.counts || {};
   const cls = { observed: tr("наблюдавано", "observed"), derived: tr("изведено", "derived"), assumed: tr("допуснато", "assumed") };
   const pos = { inside: tr("в обхвата", "inside extent"), buffer: tr("само в буфера", "buffer only"), unknown: tr("неизвестно", "unknown") };
@@ -2342,16 +2348,80 @@ function closureEvidenceHtml(ce) {
     ` · ${String(lead.label_bg || lead.label).split(" ")[0]}: ${(lead.assumed_share * 100).toLocaleString(locale(), { maximumFractionDigits: 1 })}% почива на допуснати`,
     ` · ${String(lead.label).split(" ")[0]}: ${(lead.assumed_share * 100).toLocaleString(locale(), { maximumFractionDigits: 1 })}% rests on assumed closures`,
   ) : "";
-  return `<details class="drawer"${n.assumed ? " open" : ""}>
+  const repCol = editable || confs.length > 0;
+  const repText = (c) => c ? esc(`${c.owner} · ${c.source}${c.observed_at ? ` · ${c.observed_at}` : ""}`) : "";
+  const repCell = (id, status, c) => !repCol ? "" : `<td>${editable ? `<select class="cr-status" data-crossing="${esc(id)}" aria-label="${esc(tr(`Доклад от оператора за ${id}`, `Operator report for ${id}`))}">
+          <option value="">${tr("непотвърдено", "unconfirmed")}</option>
+          <option value="closed"${status === "closed" ? " selected" : ""}>${tr("оператор: затворен", "operator: closed")}</option>
+          <option value="open"${status === "open" ? " selected" : ""}>${tr("оператор: отворен", "operator: open")}</option>
+        </select>` : ""}${c ? `<br><span class="muted">${repText(c)}</span>` : ""}</td>`;
+  const first = confs[0] || {};
+  const localTime = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? "" : new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  };
+  const formHtml = editable ? `
+      <div class="form-row mt-8">
+        <label>${tr("Източник", "Source")} <input class="cr-source" maxlength="300" value="${esc(first.source || "")}" placeholder="${esc(tr("запис в дневник, съобщение, разговор", "log entry, message, call"))}"></label>
+        <label>${tr("Отговорник", "Owner")} <input class="cr-owner" maxlength="120" value="${esc(first.owner || "")}" placeholder="${esc(tr("пътна служба", "road operator"))}"></label>
+        <label>${tr("Наблюдавано в", "Observed at")} <input type="datetime-local" class="cr-time" value="${esc(localTime(first.observed_at))}"></label>
+        <button type="button" class="ghost" data-action="closureReports">${tr("Приложи докладите", "Apply operator reports")}</button>
+        <span class="muted cr-msg" role="status"></span>
+      </div>
+      <p class="muted">${esc(tr("Докладът от оператора прави затварянето наблюдавано или отваря прехода. Източникът и отговорникът се пазят в пакета за преглед.", "An operator report makes a closure observed or reopens the crossing. The source and owner are kept in the review package."))}</p>` : "";
+  return `<details class="drawer closure-ev"${n.assumed || confs.length ? " open" : ""}>
       <summary>${esc(summary + leadText)} <span>▾</span></summary>
       <p class="muted">${esc(tr(ce.note_bg || ce.note, ce.note))}</p>
       <p class="muted">${esc(tr("Източник:", "Source:"))} ${esc(ce.source || "—")}${geo && ce.buffer_m != null ? ` · ${esc(tr(`буфер ${ce.buffer_m} м; ${ce.edges_inside} ребра в обхвата, ${ce.edges_buffer_only} само в буфера`, `buffer ${ce.buffer_m} m; ${ce.edges_inside} edges inside the extent, ${ce.edges_buffer_only} in the buffer only`))}` : ""}</p>
       ${inc && Array.isArray(inc.evidence) && inc.evidence.length ? `<p class="muted">${esc(tr(`Инцидент ${inc.id} (${inc.status}), доказателства:`, `Incident ${inc.id} (${inc.status}), evidence:`))} ${inc.evidence.map((e) => esc(`${e.kind || "?"} · ${e.source || "?"}${e.observed_at ? ` · ${e.observed_at}` : ""}`)).join("; ")}</p>` : ""}
       <div class="table-wrap"><table>
-        <tr><th>${tr("Преход", "Crossing")}</th><th>${tr("Път", "Road")}</th><th>${tr("Основание", "Basis")}</th>${geo ? `<th>${tr("Положение (разстояние, м)", "Position (distance, m)")}</th>` : ""}</tr>
-        ${rows.map((r) => `<tr><td>${esc(r.name || r.id)} <span class="muted">(${esc(r.id)})</span></td><td>${esc(r.road || "—")}</td><td>${pill(r.class)}</td>${geo ? `<td>${esc(pos[r.position] || r.position || "—")}${r.distance_m == null ? "" : ` (${m1(r.distance_m)})`}</td>` : ""}</tr>`).join("")}
-      </table></div>${eoHtml}
+        <tr><th>${tr("Преход", "Crossing")}</th><th>${tr("Път", "Road")}</th><th>${tr("Основание", "Basis")}</th>${geo ? `<th>${tr("Положение (разстояние, м)", "Position (distance, m)")}</th>` : ""}${repCol ? `<th>${tr("Доклад от оператора", "Operator report")}</th>` : ""}</tr>
+        ${rows.map((r) => `<tr><td>${esc(r.name || r.id)} <span class="muted">(${esc(r.id)})</span></td><td>${esc(r.road || "—")}</td><td>${pill(r.class)}${r.class_without_confirmation && r.class_without_confirmation !== r.class ? ` <span class="muted">${esc(tr(`без доклада: ${cls[r.class_without_confirmation] || "не е затворен"}`, `without the report: ${cls[r.class_without_confirmation] || "not closed"}`))}</span>` : ""}</td>${geo ? `<td>${esc(pos[r.position] || r.position || "—")}${r.distance_m == null ? "" : ` (${m1(r.distance_m)})`}</td>` : ""}${repCell(r.id, r.confirmation ? "closed" : "", r.confirmation)}</tr>`).join("")}
+        ${reopened.map((r) => `<tr><td>${esc(r.name || r.id)} <span class="muted">(${esc(r.id)})</span></td><td>${esc(r.road || "—")}</td><td><span class="muted">${esc(tr("отворен от оператора", "reopened by operator"))}</span></td>${geo ? "<td>—</td>" : ""}${repCell(r.id, "open", r.confirmation)}</tr>`).join("")}
+      </table></div>${formHtml}${eoHtml}
     </details>`;
+}
+
+async function applyClosureReports(el) {
+  const box = el.closest(".closure-ev");
+  const req = SCEN_STATE.costRequest;
+  if (!box || !req) return;
+  const msg = box.querySelector(".cr-msg");
+  const source = (box.querySelector(".cr-source")?.value || "").trim();
+  const owner = (box.querySelector(".cr-owner")?.value || "").trim();
+  const when = box.querySelector(".cr-time")?.value || "";
+  const observedAt = when ? new Date(when) : null;
+  if (observedAt && Number.isNaN(observedAt.getTime())) {
+    if (msg) msg.textContent = tr("Невалиден час на наблюдение.", "Invalid observation time.");
+    return;
+  }
+  const list = [...box.querySelectorAll("select.cr-status")].filter((s) => s.value).map((s) => ({
+    crossing: s.dataset.crossing,
+    status: s.value,
+    source,
+    owner,
+    observed_at: observedAt ? observedAt.toISOString().replace(/\.\d{3}Z$/, "Z") : null,
+  }));
+  if (list.length && (source.length < 3 || owner.length < 2)) {
+    if (msg) msg.textContent = tr("Посочете източник (поне 3 знака) и отговорник (поне 2 знака).", "Give a source (at least 3 characters) and an owner (at least 2 characters).");
+    return;
+  }
+  SCEN_STATE.closureReports[`${ACTIVE_MODE}:${req.region || "burgas_south"}`] = list;
+  if (ACTIVE_MODE === "s1" || ACTIVE_MODE === "s2") return runSelectedScenario();
+  const payload = { ...req };
+  delete payload.closure_confirmations;
+  if (list.length) payload.closure_confirmations = list;
+  const mySeq = ++scenReqSeq;
+  SCEN_STATE.loading = true; SCEN_STATE.error = null;
+  renderSituation(); renderAnalystTab();
+  try {
+    const cost = await postJson("/v1/costs/scenario", { ...payload, include_brief: true });
+    if (mySeq !== scenReqSeq) return;
+    SCEN_STATE.cost = cost; SCEN_STATE.costRequest = payload; SCEN_STATE.brief = cost.brief;
+    SCEN_STATE.costAt = new Date().toISOString();
+  } catch (err) { if (mySeq === scenReqSeq) SCEN_STATE.error = err.message; }
+  finally { if (mySeq === scenReqSeq) { SCEN_STATE.loading = false; paintScenarioOverlay(); renderSituation(); renderAnalystTab(); } }
 }
 
 function costCardsHtml(cost, brief, compact = true) {
@@ -2478,7 +2548,7 @@ function costCardsHtml(cost, brief, compact = true) {
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>
     ${/^c[1-5]$/.test(WHY_KEY || "") ? whyCardHtml(WHY_KEY, cost, null) : ""}
-    ${closureEvidenceHtml(cost.closure_evidence)}
+    ${closureEvidenceHtml(cost.closure_evidence, !compact && cost === SCEN_STATE.cost && Boolean(SCEN_STATE.costRequest))}
     ${partialTrafficHtml}${partialPopulationHtml}${unservedBadgeHtml}${odLineHtml}${c1.c1_method === "od_gravity" ? odCoverageHtml(od) : ""}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(tr(ov.interim_route.label_bg || ov.interim_route.label, ov.interim_route.label))}</div>` : ""}
     ${ov.interim_route_note ? `<div class="card txt-warn">${esc(tr("Няма моделиран маршрут до отворен жизненоважен обект в избраната мрежа. Алтернативата 4x4 не е оценена за полигонни заливания или затворени обекти.", ov.interim_route_note))}</div>` : ""}
