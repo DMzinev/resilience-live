@@ -98,6 +98,7 @@ let DRAWER_OPEN = false;
 let ADV_DRAWER_OPEN = false;
 let SETTLE_DRAWER_OPEN = false;
 let DETAIL_DRAWER_OPEN = false;
+let PROOF_DRAWER_OPEN = false;
 let WHY_KEY = null;
 let REPAIR_WEIGHTS_OPEN = false;
 let SELECTED_OPT = 1; // 1 = First Road A, 2 = First Road B, 3 = Temporary bypass B + A
@@ -455,7 +456,7 @@ const impactBanner = document.createElement("div");
 impactBanner.id = "mapImpactBanner";
 impactBanner.className = "map-impact-banner";
 impactBanner.hidden = true;
-document.getElementById("map").appendChild(impactBanner);
+document.getElementById("map")?.appendChild(impactBanner);
 
 function updateMapBanner() {
   if (ACTIVE_MODE !== "s1") {
@@ -554,16 +555,50 @@ document.querySelectorAll("#mobileViewBar button").forEach((btn) => btn.addEvent
 }));
 window.addEventListener("resize", () => map.invalidateSize());
 
+function syncMapHud() {
+  if (typeof document === "undefined") return;
+  const activeHud = ACTIVE_MODE === "repair" ? "repair" : ACTIVE_MODE;
+  document.querySelectorAll?.("#mapHudBar [data-hud-mode]")?.forEach((btn) => {
+    const isOn = btn.dataset?.hudMode === activeHud;
+    btn.classList?.toggle("active", isOn);
+    btn.setAttribute?.("aria-pressed", String(isOn));
+  });
+  const mapEl = document.getElementById?.("map");
+  const isDark = (typeof sessionStorage !== "undefined" ? sessionStorage.getItem("rw_map_theme") : null) !== "light";
+  if (mapEl) mapEl.classList?.toggle("map-dark", isDark);
+  const themeBtn = $("#mapThemeBtn");
+  if (themeBtn) {
+    themeBtn.textContent = isDark ? tr("Светла карта", "Light map") : tr("Тъмна карта", "Dark map");
+    themeBtn.setAttribute?.("aria-pressed", String(isDark));
+  }
+}
+
+document.querySelectorAll?.("#mapHudBar button[data-hud-mode]")?.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const mode = btn.dataset?.hudMode;
+    if (mode === "repair") {
+      selectMode("repair_jump");
+    } else if (mode) {
+      if (document.querySelector("nav button.on")?.dataset.tab === "repair") activateTab("situation");
+      selectMode(mode);
+    }
+  });
+});
+$("#mapThemeBtn")?.addEventListener("click", () => {
+  if (typeof sessionStorage !== "undefined") {
+    const isDark = sessionStorage.getItem("rw_map_theme") !== "light";
+    sessionStorage.setItem("rw_map_theme", isDark ? "light" : "dark");
+  }
+  syncMapHud();
+});
+
 // ---------------------------------------------------------------- language toggle (BG / EN)
 function syncStaticChrome() {
   document.documentElement.lang = LANG;
   const bt = $("#brandTitle"), btag = $("#brandTag"), bs = $("#brandSub"), lb = $("#langBtn");
   if (bt) bt.textContent = "Resilience Watch";
   if (btag) btag.textContent = tr("Следващият час", "The Next Hour");
-  if (bs) bs.textContent = tr(
-    "Екип на УНСС / CASSINI Hackathon 12 / Гражданска защита и общини",
-    "UNWE Team / CASSINI Hackathon 12 / Municipal & EU Civil Resilience"
-  );
+  if (bs) bs.textContent = tr("Инфраструктурна устойчивост", "Infrastructure Resilience");
   if (lb) lb.textContent = LANG === "bg" ? "BG / EN" : "EN / BG";
 
   const tSit = $("#tabBtnSituation"), tRep = $("#tabBtnRepair"), tAn = $("#tabBtnAnalyst"),
@@ -584,6 +619,8 @@ function syncStaticChrome() {
     tabBtnIncidents: tr("Прекъснати пътища и мостове", "Closed roads and bridges"),
     tabBtnSources: tr("Официални източници от Copernicus, АПИ и Meteoalarm", "Official feeds: Copernicus, road agency, Meteoalarm"),
     tabBtnLog: tr("Операторски одитен дневник на промените", "Operator audit log"),
+    methodBtn: tr("Методология, уравнения и валидация", "Methodology, equations & validation"),
+    mapThemeBtn: tr("Превключи тъмна или светла карта", "Toggle dark or light map"),
   };
   Object.entries(titles).forEach(([id, t]) => { const el = document.getElementById(id); if (el) el.title = t; });
   if (lb) lb.setAttribute("aria-label", tr("Превключи на английски", "Switch to Bulgarian"));
@@ -600,8 +637,21 @@ function syncStaticChrome() {
     cmdBtnLabel: tr("Търси", "Search"),
     cmdModalTitle: tr("Бърз достъп · Сценарии, преходи и селища", "Quick jump · Scenarios, crossings & settlements"),
     cmdModalClose: tr("Затвори", "Close"),
+    methodBtn: tr("Методология", "Methodology"),
+    methodModalTitle: tr("Методология, уравнения и валидация", "Methodology, equations & validation"),
+    methodModalClose: tr("Затвори", "Close"),
   };
   Object.entries(modalText).forEach(([id, t]) => { const el = document.getElementById(id); if (el) el.textContent = t; });
+  const hudLabels = {
+    live: tr("На живо", "Live"),
+    s1: tr("Царево (А/Б)", "Tsarevo (A/B)"),
+    s2: tr("Пожар (S2)", "Fire (S2)"),
+    repair: tr("Габрово", "Gabrovo"),
+  };
+  Object.entries(hudLabels).forEach(([mode, label]) => {
+    const el = document.querySelector?.(`#mapHudBar [data-hud-mode="${mode}"]`);
+    if (el) el.textContent = label;
+  });
   const cmdBtn = $("#cmdBtn"), cmdIn = $("#cmdInput");
   if (cmdBtn) cmdBtn.title = tr("Бърз достъп (Ctrl+K / ⌘K)", "Quick jump (Ctrl+K / ⌘K)");
   if (cmdIn) cmdIn.placeholder = tr("Търси мост (X027), селище, сценарий или команда…", "Search crossing (X027), settlement, scenario or action…");
@@ -621,6 +671,7 @@ function syncStaticChrome() {
   }
   updateLegend();
   syncOperatorUi();
+  syncMapHud();
   if ($("#cmdModal")?.open || $("#cmdModal")?.hasAttribute("open")) renderCmdList();
 }
 
@@ -632,6 +683,9 @@ function toggleLanguage() {
   renderRepairTab();
   paintS1VisualImpact();
   updateMapBanner();
+  if (isDialogOpen($("#methodModal")) && $("#methodModalBody")) {
+    $("#methodModalBody").innerHTML = methodologyDossierHtml();
+  }
 }
 
 $("#langBtn")?.addEventListener("click", toggleLanguage);
@@ -705,6 +759,18 @@ $("#opLockBtn")?.addEventListener("click", () => {
   sessionStorage.removeItem("opkey"); sessionStorage.removeItem("opmode");
   closeOpModal(); syncOperatorUi(); render();
 });
+
+function openMethodModal() {
+  const modal = $("#methodModal"), body = $("#methodModalBody");
+  if (!modal) return;
+  if (body) body.innerHTML = methodologyDossierHtml();
+  showDialog(modal, $("#methodModalClose"));
+}
+function closeMethodModal() { hideDialog($("#methodModal")); }
+
+$("#methodBtn")?.addEventListener("click", openMethodModal);
+$("#methodModalClose")?.addEventListener("click", closeMethodModal);
+bindBackdropClose($("#methodModal"), closeMethodModal);
 
 let cmdIdx = 0;
 let cmdItems = [];
@@ -782,6 +848,13 @@ function buildCmdItems(query) {
         if (ACTIVE_MODE !== "live") selectMode("live").then(runVoiPriority);
         else runVoiPriority();
       },
+    },
+    {
+      kind: tr("Команда", "Action"),
+      label: tr("Методология и уравнения", "Methodology & Equations"),
+      sub: tr("C1–C6, Бруно, EVPI и проверка SHA-256", "C1–C6, Bruneau, EVPI & SHA-256 verification"),
+      keywords: "methodology equations math bruneau evpi gravity ipf методология уравнения математика",
+      run: () => openMethodModal(),
     },
     {
       kind: tr("Команда", "Action"),
@@ -868,8 +941,9 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (isDialogOpen($("#cmdModal"))) closeCmdModal();
     else openCmdModal();
-  } else if (e.key === "Escape" && isDialogOpen($("#cmdModal"))) {
-    closeCmdModal();
+  } else if (e.key === "Escape") {
+    if (isDialogOpen($("#cmdModal"))) closeCmdModal();
+    if (isDialogOpen($("#methodModal"))) closeMethodModal();
   }
 });
 
@@ -1995,37 +2069,40 @@ function slide4SpreadsheetHtml() {
         "Cards, banner and verdict use the same comprehensive cost: time, isolation, fuel, CO₂ and logistics. This is a hypothetical repair plan, not a historical ledger. C1 here uses maximum detour × traffic; the cards below use assumed OD shares — different methods, not observed losses."
       )}</p>
       ${evidenceLedgerHtml(SCEN_STATE.compare?.evidence_ledger)}
-      ${decisionCriteriaHtml(comp)}
-      ${rankingStressHtml(comp)}
-      ${jointStressHtml(comp)}
-      ${delayCurveSvg(econ)}
-      <div class="econ-box">
-        <b>${tr("Резултат за избрания ред:", "Summary for selected option:")} ${optTitle}</b>
-        <div class="econ-grid">
-          <div class="econ-item good">
-            <b>${tr("Какво печелим:", "What we gain:")}</b><br>
-            ${esc(tr(activeOpt.gain_bg, activeOpt.gain_en))}<br>
-            <span class="muted">${tr("Избегната загуба спрямо без действие:", "Avoided loss vs no action:")} <b>${fmtEur(activeOpt.compSavedVsNoAction)}</b></span>
+      <details class="drawer proof-drawer" id="proofDrawer" ${typeof PROOF_DRAWER_OPEN !== "undefined" && PROOF_DRAWER_OPEN ? "open" : ""}>
+        <summary>${tr("Математическо доказателство: Парето, стрес тестове и крива", "Analytical proof: Pareto frontier, stress tests & delay curve")} <span>▾</span></summary>
+        ${decisionCriteriaHtml(comp)}
+        ${rankingStressHtml(comp)}
+        ${jointStressHtml(comp)}
+        ${delayCurveSvg(econ)}
+        <div class="econ-box">
+          <b>${tr("Резултат за избрания ред:", "Summary for selected option:")} ${optTitle}</b>
+          <div class="econ-grid">
+            <div class="econ-item good">
+              <b>${tr("Какво печелим:", "What we gain:")}</b><br>
+              ${esc(tr(activeOpt.gain_bg, activeOpt.gain_en))}<br>
+              <span class="muted">${tr("Избегната загуба спрямо без действие:", "Avoided loss vs no action:")} <b>${fmtEur(activeOpt.compSavedVsNoAction)}</b></span>
+            </div>
+            <div class="econ-item ${activeOpt.isLowerCost ? "warn" : "bad"}">
+              <b>${tr("Алтернативен разход:", "Opportunity cost:")}</b><br>
+              ${esc(tr(activeOpt.sac_bg, activeOpt.sac_en))}<br>
+              <span class="muted">${tr("Само транспорт (без монет. изолация):", "Transport-only (no monetized isolation):")} <b>${fmtEur(activeOpt.transportOnlyEur)}</b></span>
+            </div>
           </div>
-          <div class="econ-item ${activeOpt.isLowerCost ? "warn" : "bad"}">
-            <b>${tr("Алтернативен разход:", "Opportunity cost:")}</b><br>
-            ${esc(tr(activeOpt.sac_bg, activeOpt.sac_en))}<br>
-            <span class="muted">${tr("Само транспорт (без монет. изолация):", "Transport-only (no monetized isolation):")} <b>${fmtEur(activeOpt.transportOnlyEur)}</b></span>
+          <div class="econ-delay-row">
+            <div><b>${tr("Цена на забавянето за +24 ч (+1 ден):", "Marginal cost of delay per +24 h (+1 day):")}</b></div>
+            <div>• <b>${tr("Път А (Китен, +106.3 км):", "Road A (Kiten, +106.3 km):")}</b> ${d.c1APhDay == null ? tr("нужни са данни за трафик", "needs traffic data") : `+${fmt(d.c1APhDay)} ${tr("ч.ч.", "p-h")} = <b>+${fmtEur(d.c1AEurDay)} / ${tr("ден", "day")}</b> (${fmtEur(d.c1AEurHour)}/${tr("ч", "h")}, +${fmt(d.vehKmADay)} ${tr("авт.-км", "veh-km")})`}</div>
+            <div>• <b>${tr("Път Б (Царево–Ахтопол):", "Road B (Tsarevo–Ahtopol):")}</b> <b>+${fmt(d.c3BPhDay)} ${tr("ч.ч.", "p-h")}</b> ${tr("без болница", "cut off")} (${fmt(p.scaledPopB)} ${tr("души", "pop")}) + <b>+${fmtEur(d.isoBEurDay)} / ${tr("ден", "day")}</b>${d.c1BBypassEurDay == null ? "" : ` (${tr("обход +7.54 км:", "bypass +7.54 km:")} <b>+${fmtEur(d.c1BBypassEurDay)} / ${tr("ден", "day")}</b>)`}</div>
+          </div>
+          <div class="econ-note">
+            <b>${tr("Ограничения и преки разходи:", "Direct costs & bypass caveats:")}</b>
+            ${tr(
+              `Постоянните ремонти са еднакви за всички варианти и са изключени. Временният обход/понтон (Вариант 3) е допълнителна намеса — заложена цена: ${fmtEur(p.bypassSetupEur || 0)}${comp.bypass_max_affordable_eur != null ? ` (праг на изгодна цена спрямо Вар. 1: ${fmtEur(comp.bypass_max_affordable_eur)})` : ""}. Горският 4×4 маршрут не замества стандартна линейка и изисква проходимост и високопроходим медицински транспорт.`,
+              `Permanent repairs are identical across sequences and excluded. Option 3's interim bypass is an extra cost — currently entered: ${fmtEur(p.bypassSetupEur || 0)}${comp.bypass_max_affordable_eur != null ? ` (break-even ceiling vs Opt 1: ${fmtEur(comp.bypass_max_affordable_eur)})` : ""}. The 4×4 forestry track assumes passability and high-clearance ambulance capacity rather than ordinary passenger cars.`
+            )}
           </div>
         </div>
-        <div class="econ-delay-row">
-          <div><b>${tr("Цена на забавянето за +24 ч (+1 ден):", "Marginal cost of delay per +24 h (+1 day):")}</b></div>
-          <div>• <b>${tr("Път А (Китен, +106.3 км):", "Road A (Kiten, +106.3 km):")}</b> ${d.c1APhDay == null ? tr("нужни са данни за трафик", "needs traffic data") : `+${fmt(d.c1APhDay)} ${tr("ч.ч.", "p-h")} = <b>+${fmtEur(d.c1AEurDay)} / ${tr("ден", "day")}</b> (${fmtEur(d.c1AEurHour)}/${tr("ч", "h")}, +${fmt(d.vehKmADay)} ${tr("авт.-км", "veh-km")})`}</div>
-          <div>• <b>${tr("Път Б (Царево–Ахтопол):", "Road B (Tsarevo–Ahtopol):")}</b> <b>+${fmt(d.c3BPhDay)} ${tr("ч.ч.", "p-h")}</b> ${tr("без болница", "cut off")} (${fmt(p.scaledPopB)} ${tr("души", "pop")}) + <b>+${fmtEur(d.isoBEurDay)} / ${tr("ден", "day")}</b>${d.c1BBypassEurDay == null ? "" : ` (${tr("обход +7.54 км:", "bypass +7.54 km:")} <b>+${fmtEur(d.c1BBypassEurDay)} / ${tr("ден", "day")}</b>)`}</div>
-        </div>
-        <div class="econ-note">
-          <b>${tr("Ограничения и преки разходи:", "Direct costs & bypass caveats:")}</b>
-          ${tr(
-            `Постоянните ремонти са еднакви за всички варианти и са изключени. Временният обход/понтон (Вариант 3) е допълнителна намеса — заложена цена: ${fmtEur(p.bypassSetupEur || 0)}${comp.bypass_max_affordable_eur != null ? ` (праг на изгодна цена спрямо Вар. 1: ${fmtEur(comp.bypass_max_affordable_eur)})` : ""}. Горският 4×4 маршрут не замества стандартна линейка и изисква проходимост и високопроходим медицински транспорт.`,
-            `Permanent repairs are identical across sequences and excluded. Option 3's interim bypass is an extra cost — currently entered: ${fmtEur(p.bypassSetupEur || 0)}${comp.bypass_max_affordable_eur != null ? ` (break-even ceiling vs Opt 1: ${fmtEur(comp.bypass_max_affordable_eur)})` : ""}. The 4×4 forestry track assumes passability and high-clearance ambulance capacity rather than ordinary passenger cars.`
-          )}
-        </div>
-      </div>
+      </details>
     </div>
 
     <details class="drawer" id="settleDrawer" ${SETTLE_DRAWER_OPEN ? "open" : ""}>
@@ -2107,10 +2184,12 @@ async function selectMode(mode) {
   if (mode === "repair_jump") {
     activateTab("repair");
     if (!REPAIR && !repairLoading) await loadRepair(false);
+    syncMapHud();
     return;
   }
   clearRepair();
   ACTIVE_MODE = mode;
+  syncMapHud();
   WHY_KEY = null;
   SCEN_STATE.error = null;
   if (mode === "live") {
@@ -2382,6 +2461,7 @@ function bindScenarioControls() {
   $("#settleDrawer")?.addEventListener("toggle", (e) => { SETTLE_DRAWER_OPEN = e.target.open; });
   $("#advEconDrawer")?.addEventListener("toggle", (e) => { ADV_DRAWER_OPEN = e.target.open; });
   $("#detailDrawer")?.addEventListener("toggle", (e) => { DETAIL_DRAWER_OPEN = e.target.open; });
+  $("#proofDrawer")?.addEventListener("toggle", (e) => { PROOF_DRAWER_OPEN = e.target.open; });
   $("#s1Bound")?.addEventListener("change", (e) => { SCEN_STATE.s1Region = e.target.value; SELECTED_OPT = e.target.value === "burgas_south_4x4_tracks" ? 3 : 1; runSelectedScenario(); });
   $("#s1Dur")?.addEventListener("change", (e) => { SCEN_STATE.s1Hours = Number(e.target.value); runSelectedScenario(); });
   $("#s1Traff")?.addEventListener("change", (e) => { SCEN_STATE.s1Journeys = e.target.value; applyEconUi(); });
@@ -2408,6 +2488,67 @@ function bindScenarioControls() {
     SCEN_STATE.s2Season = Number.isFinite(num) ? Math.min(bSea.max, Math.max(bSea.min, num)) : 1;
     runSelectedScenario();
   });
+}
+
+function methodologyDossierHtml() {
+  return `
+    <div class="method-section">
+      <h4>${tr("1. C1 OD гравитационен модел и IPF калибриране", "1. C1 OD Gravity & IPF Calibration")}</h4>
+      <div class="eq-block">w_ij = pop_i · pop_j · exp(−β · t0_ij)</div>
+      <p>${tr(
+        "Относителните матрични тегла се изчисляват по фиксираната базова мрежа без прекъсвания (най-кратко време t0_ij в изходния граф), което гарантира монотонност при добавяне на затваряния. При зададен трафик по множество участъци потоците се съгласуват чрез итеративно пропорционално напасване (IPF / проекция на Брегман) и се валидират чрез кръстосана проверка с изключване на един участък (LOO MAPE) в диапазона β ∈ [0.02, 0.10].",
+        "Baseline trip weights are computed on the fixed no-closure graph (shortest intact travel time t0_ij), ensuring monotonicity when closures accumulate. Multi-crossing traffic counts are reconciled via Bregman/IPF projection and evaluated with Held-Out Leave-One-Out (LOO) MAPE cross-validation across β ∈ [0.02, 0.10]."
+      )}</p>
+      <p class="muted">${tr(
+        "Строго неадитивен с C3: C1 отчита само пренасочените пътувания по отворен обход; прекъснатите OD двойки се отчитат отделно като неосъществено търсене (никога като 0 загуба).",
+        "Strictly non-additive with C3: C1 values rerouted trips on open detours only; severed OD pairs are tracked explicitly as unserved demand (never reported as 0 loss)."
+      )}</p>
+    </div>
+
+    <div class="method-section">
+      <h4>${tr("2. C2 прагове за достъп, C3 изолация и C6 сравнителен разчет", "2. C2 Access Thresholds, C3 Isolation Exposure & C6 Comparative Ledger")}</h4>
+      <div class="eq-block">${tr(
+        "C3 = pop_изол · s_сезон · Δt_ч  |  C6 = C1_EUR + Изол._EUR + VOC + CO₂ + Логистика + Обход",
+        "C3 = pop_isolated · s_season · Δt_h  |  C6 = C1_EUR + Iso_EUR + VOC + CO₂ + Logistics + Bypass"
+      )}</div>
+      <p>${tr(
+        "C2 отчита населението, чийто най-бърз маршрут по отворения граф преминава прага (напр. ≤ 30 → > 30 мин за ниво 1 жизненоважни обекти или пълно отрязване). C3 измерва календарната експозиция в души × часове за напълно изолираните селища. C6 добавя експлоатационни разходи за гориво (VOC), сянка на цената на CO₂, спешна логистика, цена на временен обход, прагове на обръщане по един параметър (OAT) и съвместно съжаление Монте Карло (P90).",
+        "C2 counts residents whose fastest open-facility path crosses threshold_min (e.g. ≤ 30 → > 30 min for life-critical care, or isolated). C3 reports wall-clock people × hours for completely disconnected settlements. C6 adds fuel/VOC, CO₂ shadow cost, relief logistics, interim bypass setup, OAT switching thresholds, and Joint Monte Carlo P90 Regret."
+      )}</p>
+    </div>
+
+    <div class="method-section">
+      <h4>${tr("3. Интеграл на загубата на устойчивост по Бруно и VOI полеви приоритет", "3. Bruneau Resilience Loss Integral & VOI Field Triage")}</h4>
+      <div class="eq-block">${tr(
+        "R_loss = ∫₀ᵀ h(t) dt  |  VOI_прокси = p·(1 − p)·H  спрямо  EVPI_бин = 0.5 · min(p, 1 − p) · H",
+        "R_loss = ∫₀ᵀ h(t) dt  |  VOI_proxy = p·(1 − p)·H  vs  EVPI_binary = 0.5 · min(p, 1 − p) · H"
+      )}</div>
+      <p>${tr(
+        "Стъпаловидният интеграл по Бруно R_loss = ∫₀ᵀ h(t) dt измерва кумулативните дни на нарушена функционалност в многоекипния график спрямо базовата линия с 1 екип и нефинансирания остатък. Полевият VOI триаж сравнява показателя на Бернули p·(1 − p)·H с точната бинарна симетрична стойност на съвършената информация EVPI = 0.5 · min(p, 1 − p) · H по типови стойности за трафика според класа път (без магически константи и без двойно броене на обхода при прекъснат път).",
+        "The step-function Bruneau integral R_loss = ∫₀ᵀ h(t) dt quantifies cumulative normalized downtime across multi-crew repair schedules against the 1-crew baseline and unfunded residual harm. Field triage VOI compares the Bernoulli proxy p·(1 − p)·H against exact binary symmetric-action EVPI = 0.5 · min(p, 1 − p) · H using road-class traffic defaults (no magic constants, zero detour double-counting when severed)."
+      )}</p>
+    </div>
+
+    <div class="method-section">
+      <h4>${tr("4. Епистемичен регистър и независима проверка", "4. Epistemic Ledger & Verification")}</h4>
+      <div class="table-wrap"><table class="sheet-table">
+        <thead><tr>
+          <th>${tr("Категория", "Category")}</th>
+          <th>${tr("Величини и източници в конзолата", "Quantities & artefacts in console")}</th>
+        </tr></thead>
+        <tbody>
+          <tr><td><b>${tr("Наблюдавани", "Observed")}</b></td><td>${tr("OSM пътна мрежа и обекти, официални записи DATEX II, доклади от оператор и въведен трафик.", "OSM road graph & facilities, official DATEX II closures, operator reports, and supplied traffic counts.")}</td></tr>
+          <tr><td><b>${tr("Изведени", "Derived")}</b></td><td>${tr("Най-кратки маршрути (t0_ij, обходи), преминавания на прага C2, отрязани селища, сечения в буфера и грешки LOO MAPE.", "Shortest paths (t0_ij, detours), C2 threshold crossings, disconnected settlements, buffered footprint overlaps, and LOO MAPE residuals.")}</td></tr>
+          <tr><td><b>${tr("Моделирани", "Modelled")}</b></td><td>${tr("OD гравитационни потоци и IPF проекция (C1), интеграл R_loss по Бруно, диапазони Монте Карло P10–P90, P90 съжаление и EVPI подредба.", "OD gravity shares & IPF flows (C1), Bruneau R_loss schedule trajectory, Monte Carlo P10–P90 bands, P90 regret, and EVPI ranking.")}</td></tr>
+          <tr><td><b>${tr("Допуснати", "Assumed")}</b></td><td>${tr("Импеданс β ∈ [0.02, 0.10], типов трафик по клас път, заетост, VOT, дневна условна ставка за изолация, сезонен множител и априорни вероятности p.", "Gravity β ∈ [0.02, 0.10], road-class traffic defaults, occupancy, VOT, daily isolation placeholder, seasonal multiplier, and prior failure probabilities p.")}</td></tr>
+          <tr><td><b>${tr("Изключени", "Excluded")}</b></td><td>${tr("Еднаквите постоянни ремонти между вариантите, монетизация на прекъснати пътувания, вторични макро-ефекти и непотвърдена проходимост.", "Identical permanent civil works across options, monetised value for severed trips, secondary macro ripples, and unverified passability.")}</td></tr>
+        </tbody>
+      </table></div>
+      <p class="muted mb-0">${tr(
+        "Независима проверка: графите и обходите се сверяват с NetworkX, а всеки сценарий или сравнение се експортира с детерминистичен SHA-256 отпечатък (и по избор HMAC-SHA256 печат), проверим офлайн чрез scripts/rerun_review.py.",
+        "Independent verification: graph paths and detours cross-check against NetworkX, and every scenario or comparison exports a deterministic SHA-256 digest (plus optional HMAC-SHA256 seal) verified offline via scripts/rerun_review.py."
+      )}</p>
+    </div>`;
 }
 
 function whyCardHtml(metricKey, cost, econ) {
@@ -2980,6 +3121,7 @@ async function runVoiPriority() {
 }
 
 function renderSituation() {
+  syncMapHud();
   const sitEl = $("#situation");
   const prevScroll = sitEl ? sitEl.scrollTop : 0;
   if (ACTIVE_MODE !== "live") {
@@ -3079,6 +3221,7 @@ function renderSituation() {
               </tr>`).join("")}
           </table>
         </div>` : ""}
+      ${SCEN_STATE.voiResult?.caveat_en ? `<p class="muted fs-115 mt-8 mb-0">${esc(tr(SCEN_STATE.voiResult.caveat_bg || "", SCEN_STATE.voiResult.caveat_en))}</p>` : ""}
     </div>`;
   bindScenarioControls();
   sitEl.scrollTop = prevScroll;
@@ -3792,6 +3935,7 @@ async function loadRepair(force = false) {
     paintRepair(true);
     updateMapBanner();
     updateLegend();
+    syncMapHud();
     renderSituation();
     renderAnalystTab();
     fetchRepairPlan();
@@ -3937,6 +4081,14 @@ function renderRepairTab() {
   const wPreset = SCEN_STATE.repairHospFirst ? "hosp"
     : (Math.abs(wNorm.b - 0.4) < 0.03 && Math.abs(wNorm.c - 0.4) < 0.03) ? "bal"
     : (wNorm.a >= 0.45 ? "nach" : "");
+  const dec1 = (v) => esc(Number(v).toLocaleString(locale(), { maximumFractionDigits: 1 }));
+  const bruneauHtml = pt && pt.integrated_harm_days != null ? `
+    <div class="bruneau-row">
+      <span><b>${tr("Бруно", "Bruneau")} ∫h(t)dt:</b> <b>${dec1(pt.integrated_harm_days)}</b> ${tr("дни вреда", "harm-days")}</span>
+      ${pt.single_crew_integrated_harm_days != null ? `<span>${tr("1 екип база:", "1-crew baseline:")} <b>${dec1(pt.single_crew_integrated_harm_days)}</b> ${tr("дни вреда", "harm-days")}</span>` : ""}
+      ${pt.resilience_gain_pct != null ? `<span class="txt-ok">${tr("Спечелена устойчивост:", "Resilience gain:")} <b>${dec1(pt.resilience_gain_pct)}%</b></span>` : ""}
+      ${pt.residual_unfunded_harm_share > 0 ? `<span class="txt-warn">${tr("Нефинансиран остатък:", "Residual unfunded:")} <b>${dec1(pt.residual_unfunded_harm_share * 100)}%</b></span>` : ""}
+    </div>` : "";
   box.innerHTML = `
     ${repairNoticeHtml()}
     ${repairError ? staleBannerHtml(repairAt, repairError, "retryRepair") : ""}
@@ -3951,6 +4103,7 @@ function renderRepairTab() {
         <div class="kpi"><b>${fmt(t.people_without_life_critical_access_at_start)}</b><small>${tr("без болница", "cut off")}</small></div>
       `}
     </div>
+    ${bruneauHtml}
     <div class="presets" aria-label="${tr("Приоритетни профили", "Priority profiles")}">
       <button type="button" class="chip ${wPreset === "bal" ? "active" : ""}" id="wPreBal">${tr("Баланс 40/40/20", "Balanced 40/40/20")}</button>
       <button type="button" class="chip ${wPreset === "hosp" ? "active" : ""}" id="wPreHosp">${tr("Болници първо", "Hospitals first")}</button>

@@ -65,7 +65,7 @@ async function main() {
   const panelEls = { "#sources": sourcesEl, "#incidents": incidentsEl, "#log": logEl, "#nInc": nIncEl };
   const popupEl = { innerHTML: "", textContent: "", dataset: { wi: "X027" } };
   const context = {
-    LANG: "en", ACTIVE_MODE: "s2", SELECTED_OPT: 1, ADV_DRAWER_OPEN: false, SETTLE_DRAWER_OPEN: false, DETAIL_DRAWER_OPEN: false, WHY_KEY: null,
+    LANG: "en", ACTIVE_MODE: "s2", SELECTED_OPT: 1, ADV_DRAWER_OPEN: false, SETTLE_DRAWER_OPEN: false, DETAIL_DRAWER_OPEN: false, PROOF_DRAWER_OPEN: false, WHY_KEY: null,
     SCEN_STATE: { loading: false, error: null, compare: comparison, compareError: null, compareAt: "2026-11-22T09:00:00Z", costAt: "2026-11-22T09:00:00Z" },
     S1_PRESETS: {},
     S1_SETTLEMENTS: [],
@@ -140,6 +140,7 @@ async function main() {
     section("function slide4SpreadsheetHtml()", "function focusSlide4Option(") +
     section("function s1HistoryHtml()", "function scenarioBarHtml()") +
     section("const whatIfBox =", "async function showCap(") +
+    section("function methodologyDossierHtml()", "function whyCardHtml(") +
     section("function whyCardHtml(", "function costCardsHtml(") +
     section("function costCardsHtml(", "// ---------------------------------------------------------------- panels") +
     section("function renderSources()", "function renderLog()") +
@@ -623,7 +624,23 @@ async function main() {
     assert(liveCalHtml.includes('class="cal-grid"') && liveCalHtml.includes('data-focus-crossing="X027"') && liveCalHtml.includes(st(liveCal.caveat_bg, liveCal.caveat_en).slice(0, 24)), `${language}: live /v1/calibrate/traffic rendering failed`);
     assert(cards.includes('class="truth-box"') && sheet.includes('class="truth-box"'), `${language}: live scenario/compare responses missing truth-box`);
 
-    console.log(`PASS ${language}: cost-card, comparison, CSV export, unknown-traffic, stale/retry, S1-phases, E1-why, sources, incidents, log, truth-bar, verify & calibration renderers`);
+    // Progressive Disclosure (#proofDrawer) & Methodology Dossier
+    assert(sheet.includes('id="proofDrawer"') && sheet.includes('class="drawer proof-drawer"'), `${language}: missing proofDrawer in slide4SpreadsheetHtml`);
+    context.PROOF_DRAWER_OPEN = true;
+    assert(context.slide4SpreadsheetHtml().includes('id="proofDrawer" open'), `${language}: PROOF_DRAWER_OPEN failed to open proofDrawer`);
+    context.PROOF_DRAWER_OPEN = false;
+
+    const dossier = context.methodologyDossierHtml();
+    assert(dossier.includes('class="method-section"') && dossier.includes('class="eq-block"') && dossier.includes('class="table-wrap"'), `${language}: methodologyDossierHtml missing required structure classes`);
+    assert(dossier.includes("w_ij") && dossier.includes(st("Бруно", "Bruneau")) && dossier.includes("EVPI") && dossier.includes("SHA-256"), `${language}: methodologyDossierHtml missing required equations/terms`);
+    assert(!dossier.includes("style="), `${language}: inline style= found in methodologyDossierHtml`);
+    if (language === "bg") {
+      for (const leak of ["Fixed no-closure", "Evidence & Verification", "Assumed vs Observed", "Observed", "Derived", "Modelled", "Assumed", "Excluded", "Gravity", "Calibration", "Resilience", "Triage", "Logistics", "Bypass", "Verification"]) {
+        assert(!dossier.includes(leak), `bg: English leaked in methodologyDossierHtml: ${leak}`);
+      }
+    }
+
+    console.log(`PASS ${language}: cost-card, comparison, CSV export, unknown-traffic, stale/retry, S1-phases, E1-why, sources, incidents, log, truth-bar, verify, calibration & dossier renderers`);
   }
 }
 
