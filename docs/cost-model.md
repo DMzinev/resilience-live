@@ -150,11 +150,15 @@ road-class traffic):
 
 C1 is 0 in both runs. No share is given when the full value is zero or
 unknown, or when the evidence-only value is higher: removing closures can turn
-isolation into detour delay, so C1 may rise rather than fall. Blocked
+isolation into detour delay, so C1 may rise rather than fall. On a test
+upload (a box around X027 with a 1,500 m buffer), C1 is 131 person-hours with
+the buffer and 142 without it, because the buffer isolates 1,113 residents
+whose trips then drop out of C1. Blocked
 journeys are left out for the same reason. The base values themselves are
 unchanged; the brief, the review checklist and the scenario report state the
 shares in English and Bulgarian. Analyst crossing lists get no rerun, because
-every closure in them is a choice rather than evidence. The rerun adds about
+every closure in them is a choice rather than evidence. Uploaded footprints
+with a buffer get the same rerun. The rerun adds about
 1 s to a cold S2 request.
 
 When supplied traffic includes a closed crossing that no baseline OD path

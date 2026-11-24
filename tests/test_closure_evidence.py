@@ -103,6 +103,25 @@ def test_analyst_crossing_list_has_no_evidence_only_rerun(client):
     assert "evidence_only" not in res["closure_evidence"]
 
 
+def test_uploaded_footprint_gets_the_evidence_only_rerun(client):
+    c = network.load().crossings["X027"]
+    lat, lon = c["lat"], c["lon"]
+    box = [[lon - d1, lat - d2] for d1, d2 in ((0.004, 0.004), (-0.004, 0.004), (-0.004, -0.004), (0.004, -0.004), (0.004, 0.004))]
+    gj = {"type": "Polygon", "coordinates": [box]}
+
+    def upload(buffer_m):
+        return client.post("/v1/hazards/upload", json={"geojson": gj, "hours": 24, "buffer_m": buffer_m,
+                                                       "traffic_mode": "road_class_default"}).json()["closure_evidence"]
+
+    wide = upload(1500)
+    rows = {m["key"]: m for m in wide["evidence_only"]["metrics"]}
+    assert wide["counts"]["assumed"] == 2 and wide["evidence_only"]["buffer_m_removed"] == 1500
+    assert rows["isolated_people"]["evidence_only"] == 0 and rows["isolated_people"]["assumed_share"] == 1.0
+    assert rows["c1_person_hours"]["evidence_only"] > rows["c1_person_hours"]["full"]
+    assert rows["c1_person_hours"]["assumed_share"] is None
+    assert "evidence_only" not in upload(0)
+
+
 def test_fewer_closures_raising_a_value_gets_no_share():
     full = {"headline": {"detour_delay": {"base": 50.0}, "isolation_exposure": {"people_base": 10}}}
     ev = {"headline": {"detour_delay": {"base": 80.0}, "isolation_exposure": {"people_base": 0}}}

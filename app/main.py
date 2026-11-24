@@ -809,25 +809,17 @@ async def post_hazards_upload(request: Request, body: FloodUploadRequest):
         net = base_net if body.region == "burgas_south" else await asyncio.to_thread(network.load_region, body.region)
 
         def _run_upload():
-            fp = flood_adapter.from_geojson(
-                net,
-                body.geojson,
-                event_id=body.event_id,
-                source="Uploaded GeoJSON (Copernicus / Operator)",
-                buffer_m=body.buffer_m,
-                duration_hours=body.hours,
-                duration_source="user_supplied",
-            )
-            res = costs.evaluate(
-                net,
-                fp,
-                hours=body.hours,
-                journeys=body.journeys,
-                occupancy=body.occupancy,
-                traffic_mode=body.traffic_mode,
-                seasonal_multiplier=body.seasonal_multiplier,
-                value_of_time=body.value_of_time,
-            )
+            kw = dict(event_id=body.event_id, source="Uploaded GeoJSON (Copernicus / Operator)",
+                      duration_hours=body.hours, duration_source="user_supplied")
+            fp = flood_adapter.from_geojson(net, body.geojson, buffer_m=body.buffer_m, **kw)
+            run = dict(hours=body.hours, journeys=body.journeys, occupancy=body.occupancy,
+                       traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
+                       value_of_time=body.value_of_time)
+            res = costs.evaluate(net, fp, **run)
+            ce = res.get("closure_evidence")
+            if isinstance(ce, dict) and (fp.buffer_m or 0) > 0:
+                ev = costs.evaluate(net, flood_adapter.from_geojson(net, body.geojson, buffer_m=0, **kw), draws=0, **run)
+                ce["evidence_only"] = costs.evidence_only_comparison(res, ev, "zero_buffer", buffer_m=fp.buffer_m)
             res["map_overlay"] = _build_map_overlay(
                 base_net, net, body.region, fp, res, fp.affected_crossings or None
             )

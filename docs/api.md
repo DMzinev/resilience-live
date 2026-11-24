@@ -107,7 +107,8 @@ residents in the footprint. `assumed_share` is `1 − evidence_only / full`, and
 is `null` when the full value is zero or unknown, or when the evidence-only
 value is higher (fewer closures can turn isolation into detour delay). Analyst
 crossing lists and scenarios with no assumed closures carry no
-`evidence_only`. Uploaded footprints do not yet get the rerun.
+`evidence_only`. Uploaded footprints (`/v1/hazards/upload`) with a buffer get
+the same zero-buffer rerun.
 
 The S1 `map_overlay.interim_route` also excludes closed life-critical facilities.
 A destination at the settlement's graph node has zero travel time and may have
