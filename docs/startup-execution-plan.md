@@ -116,8 +116,11 @@ closed crossing observed (closure record or operator confirmation), derived
 lists are now labelled as what-if or historical reconstructions instead of
 reported road-agency closures. Assumed closures raise a data gap, show in the
 scenario report and add a review checklist item (see `docs/cost-model.md`).
-Still open: reporting the share of cost that rests on assumed closures, and
-operator confirmation workflows for buffer-only closures.
+Each such scenario is also rerun on the evidence alone (no buffer, or no
+assumed closure) and reports the share of every base value that rests on the
+assumed closures; on EMSR738, 68.2% of C2 and 49.5% of C3 rest on the 500 m
+buffer. Still open: the rerun for uploaded footprints, and operator
+confirmation workflows for buffer-only closures.
 
 ### B. C1 demand and transport effects
 

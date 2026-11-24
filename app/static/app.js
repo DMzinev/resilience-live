@@ -2326,15 +2326,31 @@ function closureEvidenceHtml(ce) {
   );
   const m1 = (v) => esc(Number(v).toLocaleString(locale(), { maximumFractionDigits: 1 }));
   const inc = ce.incident;
+  const eo = ce.evidence_only && Array.isArray(ce.evidence_only.metrics) ? ce.evidence_only : null;
+  const eoRows = eo ? eo.metrics.filter((m) => m && typeof m.full === "number" && m.full > 0) : [];
+  const pct = (s) => esc((s * 100).toLocaleString(locale(), { maximumFractionDigits: 1 }));
+  const lead = eo && ["life_critical_people", "isolated_people", "c1_person_hours", "residents_in_footprint", "facilities_closed"]
+    .map((k) => eo.metrics.find((m) => m && m.key === k && typeof m.assumed_share === "number" && m.assumed_share > 0))
+    .find(Boolean);
+  const eoHtml = eoRows.length ? `
+      <p class="muted">${esc(tr("Колко от оценката почива на допуснатите затваряния.", "How much of the estimate rests on the assumed closures."))} ${esc(tr(eo.note_bg || eo.note, eo.note))}</p>
+      <div class="table-wrap"><table>
+        <tr><th>${tr("Показател", "Measure")}</th><th>${tr("Пълен сценарий", "Full scenario")}</th><th>${tr("Само по доказателства", "Evidence only")}</th><th>${tr("Почива на допуснати", "Rests on assumed")}</th></tr>
+        ${eoRows.map((m) => `<tr><td>${esc(tr(m.label_bg || m.label, m.label))}</td><td>${m1(m.full)}</td><td>${m.evidence_only == null ? "—" : m1(m.evidence_only)}</td><td>${typeof m.assumed_share === "number" ? `${pct(m.assumed_share)}%` : esc(tr("не е сравнимо", "not comparable"))}</td></tr>`).join("")}
+      </table></div>` : "";
+  const leadText = lead ? tr(
+    ` · ${String(lead.label_bg || lead.label).split(" ")[0]}: ${(lead.assumed_share * 100).toLocaleString(locale(), { maximumFractionDigits: 1 })}% почива на допуснати`,
+    ` · ${String(lead.label).split(" ")[0]}: ${(lead.assumed_share * 100).toLocaleString(locale(), { maximumFractionDigits: 1 })}% rests on assumed closures`,
+  ) : "";
   return `<details class="drawer"${n.assumed ? " open" : ""}>
-      <summary>${esc(summary)} <span>▾</span></summary>
+      <summary>${esc(summary + leadText)} <span>▾</span></summary>
       <p class="muted">${esc(tr(ce.note_bg || ce.note, ce.note))}</p>
       <p class="muted">${esc(tr("Източник:", "Source:"))} ${esc(ce.source || "—")}${geo && ce.buffer_m != null ? ` · ${esc(tr(`буфер ${ce.buffer_m} м; ${ce.edges_inside} ребра в обхвата, ${ce.edges_buffer_only} само в буфера`, `buffer ${ce.buffer_m} m; ${ce.edges_inside} edges inside the extent, ${ce.edges_buffer_only} in the buffer only`))}` : ""}</p>
       ${inc && Array.isArray(inc.evidence) && inc.evidence.length ? `<p class="muted">${esc(tr(`Инцидент ${inc.id} (${inc.status}), доказателства:`, `Incident ${inc.id} (${inc.status}), evidence:`))} ${inc.evidence.map((e) => esc(`${e.kind || "?"} · ${e.source || "?"}${e.observed_at ? ` · ${e.observed_at}` : ""}`)).join("; ")}</p>` : ""}
       <div class="table-wrap"><table>
         <tr><th>${tr("Преход", "Crossing")}</th><th>${tr("Път", "Road")}</th><th>${tr("Основание", "Basis")}</th>${geo ? `<th>${tr("Положение (разстояние, м)", "Position (distance, m)")}</th>` : ""}</tr>
         ${rows.map((r) => `<tr><td>${esc(r.name || r.id)} <span class="muted">(${esc(r.id)})</span></td><td>${esc(r.road || "—")}</td><td>${pill(r.class)}</td>${geo ? `<td>${esc(pos[r.position] || r.position || "—")}${r.distance_m == null ? "" : ` (${m1(r.distance_m)})`}</td>` : ""}</tr>`).join("")}
-      </table></div>
+      </table></div>${eoHtml}
     </details>`;
 }
 

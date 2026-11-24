@@ -700,6 +700,27 @@ def _resolve_net_and_footprint(base_net: network.Network, eng: Engine, region: s
     raise ValueError("Provide either 'crossings' or 'event_id'.")
 
 
+def _attach_evidence_only(res: dict, net, fp, body: CostScenario, crossing_traffic, occupancy, is_replay: bool) -> None:
+    """Add the share of each base value that rests on assumed closures (buffer-only or unconfirmed)."""
+    ce = res.get("closure_evidence")
+    if not isinstance(ce, dict) or ce.get("basis") == "analyst_selected":
+        return
+    counts = ce.get("counts") or {}
+    if ce.get("basis") == "hazard_footprint" and is_replay and (fp.buffer_m or 0) > 0:
+        fp0 = agent_tools.load_replay_fire(net, body.event_id, buffer_m=0)
+        if fp0 is None:
+            return
+        ev = agent_tools.run_scenario(
+            net=net, footprint=fp0, hours=body.hours, journeys=body.journeys, crossing_traffic=crossing_traffic,
+            occupancy=occupancy, traffic_mode=body.traffic_mode, seasonal_multiplier=body.seasonal_multiplier,
+            value_of_time=body.value_of_time, draws=0, seed=body.seed,
+        )
+        ce["evidence_only"] = costs.evidence_only_comparison(res, ev, "zero_buffer", buffer_m=fp.buffer_m)
+    elif ce.get("crossings") and not counts.get("observed") and not counts.get("derived") and not fp.closed_facilities \
+            and not fp.displaced_places:
+        ce["evidence_only"] = costs.evidence_only_comparison(res, None, "no_closure")
+
+
 def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostScenario,
                            use_cache: bool = True, incident_crossings: list[str] | None = None,
                            incident_record: dict | None = None) -> dict:
@@ -752,6 +773,7 @@ def _compute_cost_scenario(base_net: network.Network, eng: Engine, body: CostSce
     )
     if operator_used:
         res["operator_inputs"] = agent_tools.operator_provenance(body.event_id, operator_used)
+    _attach_evidence_only(res, net, fp, body, mapped_ct, occupancy, is_replay)
     res["map_overlay"] = _build_map_overlay(base_net, net, body.region, fp, res, body.crossings or None)
     if body.include_brief:
         res["brief"] = analyst.brief_from_scenario(res)

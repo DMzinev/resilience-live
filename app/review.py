@@ -456,6 +456,30 @@ def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[
             else:
                 act_en = "Keep the evidence references with the result so the closures can be traced."
                 act_bg = "Пазете препратките към доказателствата заедно с резултата, за да може затварянията да се проследят."
+            eo = ce.get("evidence_only") if isinstance(ce.get("evidence_only"), dict) else {}
+            shares = sorted(
+                (m for m in eo.get("metrics") or [] if isinstance(m, dict) and m.get("assumed_share")),
+                key=lambda m: -float(m["assumed_share"]),
+            )
+            if shares and ce.get("basis") != "analyst_selected":
+                # Hour totals scale with their people/facility counts, so one row per component is enough here.
+                top = [m for m in shares if m.get("key") not in ("service_hours", "isolation_person_hours")][:4]
+
+                def _v(x: Any, sep: str = ".") -> str:
+                    f = float(x)
+                    return (str(int(f)) if f.is_integer() else f"{f:.1f}").replace(".", sep)
+
+                def _pct(m: dict[str, Any], sep: str = ".") -> str:
+                    return f"{100 * float(m['assumed_share']):g}".replace(".", sep)
+
+                cond_en = "Without the buffer-only closures" if eo.get("method") == "zero_buffer" else "If the assumed closures stay open"
+                cond_bg = "Без затварянията само от буфера" if eo.get("method") == "zero_buffer" else "Ако допуснатите затваряния останат отворени"
+                act_en += " " + cond_en + ": " + "; ".join(
+                    f"{m.get('label')} {_v(m.get('full'))} → {_v(m.get('evidence_only'))} "
+                    f"({_pct(m)}% rests on them)" for m in top) + "."
+                act_bg += " " + cond_bg + ": " + "; ".join(
+                    f"{m.get('label_bg') or m.get('label')} {_v(m.get('full'), ',')} → {_v(m.get('evidence_only'), ',')} "
+                    f"({_pct(m, ',')}% почива на тях)" for m in top) + "."
             items.append(_check(
                 "closure_evidence",
                 f"Closed crossings: {split_en}. {act_en}",
@@ -464,6 +488,9 @@ def review_checklist(kind: str, response: dict[str, Any], source_snapshot: dict[
             ))
             checklist["closure_evidence"] = {"basis": ce.get("basis"), "counts": counts,
                                              "assumed_crossings": [r.get("id") for r in assumed]}
+            if shares:
+                checklist["closure_evidence"]["assumed_shares"] = {
+                    m.get("key"): m.get("assumed_share") for m in shares}
     checklist["items"] = items
     return checklist
 

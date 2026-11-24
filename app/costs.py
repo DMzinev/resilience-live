@@ -425,6 +425,67 @@ def _closure_evidence(net, footprint: HazardFootprint, edge_set: frozenset[int],
     return out
 
 
+_EVIDENCE_METRICS = (
+    ("c1_person_hours", ("headline", "detour_delay", "base"),
+     "C1 detour delay, person-hours", "C1 закъснение от обиколка, човекочасове"),
+    ("isolated_people", ("headline", "isolation_exposure", "people_base"),
+     "C3 isolated residents", "C3 изолирани жители"),
+    ("isolation_person_hours", ("headline", "isolation_exposure", "person_hours_base"),
+     "C3 isolation, people × hours", "C3 изолация, души × часове"),
+    ("life_critical_people", ("components", "C2_access_loss", "life_critical_people"),
+     "C2 residents losing life-critical access", "C2 жители без достъп до жизненоважни услуги"),
+    ("facilities_closed", ("components", "C4_service_outage", "facilities_closed"),
+     "C4 facilities closed", "C4 затворени обекти"),
+    ("service_hours", ("components", "C4_service_outage", "service_hours"),
+     "C4 service outage, facility-hours", "C4 прекъсване на услуги, обект-часове"),
+    ("residents_in_footprint", ("components", "C5_displacement", "population_displaced"),
+     "C5 residents in the footprint", "C5 жители в полигона"),
+)
+
+_EVIDENCE_ONLY_NOTES = {
+    "zero_buffer": (
+        "Evidence-only rerun: the same mapped extent with no safety buffer, so only roads, facilities and "
+        "settlements inside or touching it are closed. Base values, no Monte Carlo draws.",
+        "Повторно изчисление само по доказателства: същият картиран обхват без буферна зона, затова са затворени "
+        "само пътищата, обектите и селищата в него или по границата му. Базови стойности, без тегления Монте Карло.",
+    ),
+    "no_closure": (
+        "No closure in this scenario is observed or derived, so without the assumed closures every value is zero.",
+        "Нито едно затваряне в сценария не е наблюдавано или изведено, затова без допуснатите затваряния всички "
+        "стойности са нула.",
+    ),
+}
+
+
+def _dig(obj: Any, path: tuple[str, ...]) -> Any:
+    for key in path:
+        obj = obj.get(key) if isinstance(obj, dict) else None
+    return obj
+
+
+def evidence_only_comparison(full: dict[str, Any], evidence: dict[str, Any] | None, method: str,
+                             buffer_m: float | None = None) -> dict[str, Any]:
+    """Compare base values with an evidence-only rerun; the difference rests on assumed closures.
+
+    A share is reported only when the evidence-only value does not exceed the full value: removing
+    closures can turn isolation into detour delay, so C1 may rise instead of fall.
+    """
+    rows = []
+    for key, path, label, label_bg in _EVIDENCE_METRICS:
+        f = _dig(full, path)
+        e = 0 if evidence is None else _dig(evidence, path)
+        share = None
+        if isinstance(f, (int, float)) and isinstance(e, (int, float)) and f > 0 and e <= f:
+            share = round(1 - e / f, 3)
+        rows.append({"key": key, "label": label, "label_bg": label_bg, "full": f, "evidence_only": e,
+                     "assumed_share": share, "comparable": share is not None or (f == 0 and e == 0)})
+    note, note_bg = _EVIDENCE_ONLY_NOTES[method]
+    out: dict[str, Any] = {"method": method, "metrics": rows, "note": note, "note_bg": note_bg}
+    if buffer_m is not None:
+        out["buffer_m_removed"] = buffer_m
+    return out
+
+
 def evaluate(
     net,
     footprint: HazardFootprint | None = None,

@@ -95,6 +95,20 @@ English/Bulgarian `note`. A mapped extent also reports `buffer_m`,
 to 10 evidence entries. The run manifest records the basis in
 `inputs.footprint.closure_basis`.
 
+When some closures are assumed, `closure_evidence.evidence_only` compares the
+base values with the same scenario restricted to the evidence: `method`
+(`zero_buffer`: the mapped extent rerun with no safety buffer, with
+`buffer_m_removed`; `no_closure`: no closure is observed or derived, so every
+value is zero), an English/Bulgarian `note`, and `metrics` rows (`key`,
+`label`, `label_bg`, `full`, `evidence_only`, `assumed_share`, `comparable`)
+for C1 person-hours, C3 isolated residents and people × hours, C2 residents
+losing life-critical access, C4 facilities closed and facility-hours, and C5
+residents in the footprint. `assumed_share` is `1 − evidence_only / full`, and
+is `null` when the full value is zero or unknown, or when the evidence-only
+value is higher (fewer closures can turn isolation into detour delay). Analyst
+crossing lists and scenarios with no assumed closures carry no
+`evidence_only`. Uploaded footprints do not yet get the rerun.
+
 The S1 `map_overlay.interim_route` also excludes closed life-critical facilities.
 A destination at the settlement's graph node has zero travel time and may have
 no polyline coordinates. The alternative 4x4 reference network is evaluated only

@@ -55,7 +55,10 @@ def test_live_incident_on_an_early_warning_asks_for_operator_confirmation(client
                      evidence=[{"signal": "op", "source": "Operator", "kind": "closure", "confidence": "operator"}])
     try:
         eng.snapshot = {"version": 902, "incidents": [warned, confirmed]}
-        res = client.post("/v1/costs/scenario", json={"event_id": "INC-W1", "hours": 12, "draws": 0}).json()
+        res = client.post("/v1/costs/scenario", json={"event_id": "INC-W1", "hours": 12, "draws": 0,
+                                                     "traffic_mode": "road_class_default", "include_brief": True}).json()
+        assert "If they stay open, C1 detour delay falls from" in res["brief"]["narrative"]
+        assert res["brief"]["narrative_bg"] and "Ако останат отворени, C1" in res["brief"]["narrative_bg"]
         ce = res["closure_evidence"]
         assert ce["basis"] == "early_warning" and ce["assumed_crossings"] == ["X027"]
         assert ce["incident"]["evidence"][0]["source"] == "MeteoAlarm" and ce["confidence"] == "assumed"
@@ -67,5 +70,43 @@ def test_live_incident_on_an_early_warning_asks_for_operator_confirmation(client
         assert ok["closure_evidence"]["counts"] == {"observed": 1, "derived": 0, "assumed": 0}
         assert ok["closure_evidence"]["confidence"] == "reported"
         assert not any("rest on an assumption" in g for g in ok["data_gaps"])
+        assert "evidence_only" not in ok["closure_evidence"]
+
+        eo = ce["evidence_only"]
+        c1 = next(m for m in eo["metrics"] if m["key"] == "c1_person_hours")
+        assert eo["method"] == "no_closure" and c1["full"] > 0 and c1["evidence_only"] == 0 and c1["assumed_share"] == 1.0
     finally:
         eng.snapshot = saved
+
+
+def test_evidence_only_rerun_shows_how_much_rests_on_the_buffer(client):
+    res = client.post("/v1/costs/scenario", json={"region": "emsr738", "event_id": "EMSR738",
+                                                 "traffic_mode": "road_class_default", "include_brief": True}).json()
+    eo = res["closure_evidence"]["evidence_only"]
+    rows = {m["key"]: m for m in eo["metrics"]}
+    assert eo["method"] == "zero_buffer" and eo["buffer_m_removed"] == 500
+    assert (rows["isolated_people"]["full"], rows["isolated_people"]["evidence_only"]) == (552, 279)
+    assert rows["isolated_people"]["assumed_share"] == 0.495 and rows["life_critical_people"]["assumed_share"] == 0.682
+    assert (rows["facilities_closed"]["evidence_only"], rows["facilities_closed"]["assumed_share"]) == (0, 1.0)
+    assert res["headline"]["isolation_exposure"]["people_base"] == 552
+
+    assert "Without the buffer, C3 isolation falls from 552 to 279 residents" in res["brief"]["narrative"]
+    assert res["brief"]["narrative_bg"] and "Без буфера C3 изолацията спада от 552 на 279 жители" in res["brief"]["narrative_bg"]
+    cl = review.review_checklist("scenario", res)
+    item = next(i for i in cl["items"] if i["id"] == "closure_evidence")
+    assert "C2 residents losing life-critical access 400 → 127 (68.2% rests on them)" in item["check_en"]
+    assert "(68,2% почива на тях)" in item["check_bg"] and "service_hours" in cl["closure_evidence"]["assumed_shares"]
+
+
+def test_analyst_crossing_list_has_no_evidence_only_rerun(client):
+    res = client.post("/v1/costs/scenario", json={"crossings": ["X027"], "hours": 12, "draws": 0}).json()
+    assert "evidence_only" not in res["closure_evidence"]
+
+
+def test_fewer_closures_raising_a_value_gets_no_share():
+    full = {"headline": {"detour_delay": {"base": 50.0}, "isolation_exposure": {"people_base": 10}}}
+    ev = {"headline": {"detour_delay": {"base": 80.0}, "isolation_exposure": {"people_base": 0}}}
+    rows = {m["key"]: m for m in costs.evidence_only_comparison(full, ev, "zero_buffer", 500)["metrics"]}
+    assert rows["c1_person_hours"]["assumed_share"] is None and rows["c1_person_hours"]["comparable"] is False
+    assert rows["isolated_people"]["assumed_share"] == 1.0
+    assert rows["facilities_closed"]["full"] is None and rows["facilities_closed"]["comparable"] is False

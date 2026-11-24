@@ -127,6 +127,36 @@ the 500 m buffer, so 2 of 3 closed crossings and 6 of 18 closed edges rest on
 the buffer assumption. Cost values are unchanged; this labels the basis of the
 existing estimate.
 
+**How much rests on assumed closures.** Labels alone do not say how much of
+the estimate the assumed closures carry. When some closures are assumed, the
+scenario is rerun on the evidence alone (`closure_evidence.evidence_only`):
+
+- mapped extent with a buffer: the same extent with a 0 m buffer, base values
+  only (no Monte Carlo draws);
+- a live incident resting only on an early warning: nothing is closed, so
+  every value is zero.
+
+The assumed share is `1 − evidence-only / full`. On EMSR738 (S2, 72 h,
+road-class traffic):
+
+| Measure | Full (500 m buffer) | Evidence only (0 m) | Rests on assumed closures |
+|---|---|---|---|
+| C3 isolated residents | 552 | 279 | 49.5% |
+| C3 isolation, people × hours | 39,744 | 20,088 | 49.5% |
+| C2 residents losing life-critical access | 400 | 127 | 68.2% |
+| C4 facilities closed | 3 | 0 | 100% |
+| C4 facility-hours | 216 | 0 | 100% |
+| C5 residents in the footprint | 344 | 50 | 85.5% |
+
+C1 is 0 in both runs. No share is given when the full value is zero or
+unknown, or when the evidence-only value is higher: removing closures can turn
+isolation into detour delay, so C1 may rise rather than fall. Blocked
+journeys are left out for the same reason. The base values themselves are
+unchanged; the brief, the review checklist and the scenario report state the
+shares in English and Bulgarian. Analyst crossing lists get no rerun, because
+every closure in them is a choice rather than evidence. The rerun adds about
+1 s to a cold S2 request.
+
 When supplied traffic includes a closed crossing that no baseline OD path
 uses, the model cannot estimate its disruption: C1 and missed trips are unknown,
 not zero, and no C6 amount is reported. Where other affected flows lack an

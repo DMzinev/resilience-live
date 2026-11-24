@@ -250,6 +250,63 @@ def _deterministic_brief(tool_outputs: dict[str, Any]) -> dict[str, Any]:
                 "C5 не включва населени места с неизвестно население; оценката е частична.",
             )
 
+    ce = scen.get("closure_evidence") if isinstance(scen.get("closure_evidence"), dict) else {}
+    ce_counts = ce.get("counts") or {}
+    eo = ce.get("evidence_only") if isinstance(ce.get("evidence_only"), dict) else {}
+    eo_rows = {m.get("key"): m for m in eo.get("metrics") or [] if isinstance(m, dict)}
+
+    def _num(v: Any) -> str:
+        f = float(v)
+        return str(int(f)) if f.is_integer() else f"{f:.1f}"
+
+    moved = [
+        (en.format(f=_num(r["full"]), e=_num(r["evidence_only"])), bg.format(f=_num(r["full"]), e=_num(r["evidence_only"])))
+        for k, en, bg in (
+            ("c1_person_hours", "C1 detour delay falls from {f} to {e} person-hours",
+             "C1 забавянето по обходи спада от {f} на {e} човекочаса"),
+            ("isolated_people", "C3 isolation falls from {f} to {e} residents",
+             "C3 изолацията спада от {f} на {e} жители"),
+            ("life_critical_people", "C2 life-critical access loss falls from {f} to {e} people",
+             "C2 загубата на жизненоважен достъп спада от {f} на {e} души"),
+            ("residents_in_footprint", "C5 footprint exposure falls from {f} to {e} residents",
+             "C5 експозицията в полигона спада от {f} на {e} жители"),
+        )
+        if (r := eo_rows.get(k)) and r.get("assumed_share")
+    ]
+    buf = f"{float(eo.get('buffer_m_removed') or ce.get('buffer_m') or 0):g}"
+    if ce.get("basis") == "analyst_selected":
+        say(
+            "Closure evidence: the analyst chose these closures; treat the result as a what-if, not an observed event.",
+            "Основание за затварянията: анализаторът е избрал затварянията; третирайте резултата като хипотеза, "
+            "а не като наблюдавано събитие.",
+        )
+    elif moved and eo.get("method") == "zero_buffer":
+        say(
+            f"Closure evidence: {ce_counts.get('derived', 0)} closed crossing(s) lie inside the mapped extent and "
+            f"{ce_counts.get('assumed', 0)} are closed only by the {buf}-metre safety buffer. Without the buffer, "
+            + "; ".join(en for en, _ in moved) + ".",
+            f"Основание за затварянията: {ce_counts.get('derived', 0)} затворени прехода са в картирания обхват, а "
+            f"{ce_counts.get('assumed', 0)} са затворени само заради буферната зона от {buf} метра. Без буфера "
+            + "; ".join(bg for _, bg in moved) + ".",
+        )
+    elif ce.get("assumed_crossings") and ce.get("basis") == "hazard_footprint":
+        say(
+            f"Closure evidence: {ce_counts.get('assumed', 0)} closed crossing(s) are closed only by the safety buffer "
+            "around the mapped extent, not by the mapped hazard itself.",
+            f"Основание за затварянията: {ce_counts.get('assumed', 0)} затворени прехода са затворени само заради "
+            "буферната зона около картирания обхват, а не от самата картирана опасност.",
+        )
+    elif ce.get("assumed_crossings"):
+        say(
+            f"Closure evidence: {ce_counts.get('assumed', 0)} closed crossing(s) rest on an early warning or other "
+            "assumption; confirm them with the road operator before quoting these values as observed."
+            + (" If they stay open, " + "; ".join(en for en, _ in moved) + "." if moved else ""),
+            f"Основание за затварянията: {ce_counts.get('assumed', 0)} затворени прехода почиват на ранно "
+            "предупреждение или друго допускане; потвърдете ги с пътния оператор, преди да представяте тези "
+            "стойности като наблюдавани."
+            + (" Ако останат отворени, " + "; ".join(bg for _, bg in moved) + "." if moved else ""),
+        )
+
     gaps = list(scen.get("data_gaps") or [])
     if gaps:
         say(

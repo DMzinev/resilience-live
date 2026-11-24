@@ -292,6 +292,20 @@ analyst's selection. On EMSR738, 2 of 3 closed crossings are closed only by the
 scenario report shows the split in English and Bulgarian. Cost values are
 unchanged.
 
+### Later follow-up: share of the estimate resting on assumed closures (24 Nov 2026)
+
+Labelling closures does not tell a buyer how much of the number the
+assumptions carry. Scenarios with assumed closures are now rerun on the
+evidence alone (the mapped extent with no buffer, or nothing closed for an
+early-warning-only incident). Each base value is reported next to its
+evidence-only value and the share that rests on the assumed closures. On
+EMSR738, the 500 m buffer carries 49.5% of C3 isolation (552 → 279 residents),
+68.2% of C2 life-critical access loss (400 → 127) and all 3 closed facilities.
+No share is given when fewer closures raise a value, as can happen to C1. The
+brief, review checklist and scenario report state this in English and
+Bulgarian. This goes beyond the baseline proposal, which reported a single
+estimate; base values are unchanged.
+
 ## 0. Baseline and lineage
 
 | Version | Date | Location | Role in this assessment |
