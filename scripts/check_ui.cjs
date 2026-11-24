@@ -49,6 +49,9 @@ async function main() {
     region: "burgas_south", crossings: ["X027", "X045"], hours: 24,
     crossing_traffic: { X027: 2500 }, value_of_time: 12.5, draws: 10,
   });
+  const liveCal = await post("/v1/calibrate/traffic", {
+    region: "burgas_south", crossing_traffic: { X027: 2500, X045: 1000 },
+  });
   const source = fs.readFileSync(path.join(__dirname, "..", "app", "static", "app.js"), "utf8");
   function section(start, end) {
     const i = source.indexOf(start), j = source.indexOf(end, i + start.length);
@@ -529,7 +532,98 @@ async function main() {
       }
     }
 
-    console.log(`PASS ${language}: cost-card, comparison, CSV export, unknown-traffic, stale/retry, S1-phases, E1-why, sources, incidents & log renderers`);
+    // Spatial-data coupling row annotations
+    assert(reconciliationCards.includes('class="spatial-row" data-focus-crossing="X027"'), `${language}: missing spatial-row on traffic reconciliation`);
+    assert(incCards.includes('class="spatial-row" data-focus-crossing="X1"'), `${language}: missing spatial-row on closure-ev row`);
+    assert(crossCards.includes('class="spatial-row" data-focus-place="Edge village" data-action="focusPlace" data-place="Edge village"'), `${language}: missing spatial-row on threshold crossing row`);
+    assert(sheet.includes('data-focus-place="Ahtopol" data-action="focusPlace" data-place="Ahtopol"'), `${language}: missing spatial-row on S1 settlement row`);
+
+    // Evidence Provenance Meter ("Truth Bar") + Top Leverage Action
+    const sampleLedger = {
+      counts: { observed: 1, derived: 2, assumed: 3, unknown: 1 },
+      closure_shares: { observed: 0.25, derived: 0.25, assumed: 0.5 },
+      top_leverage_actions: [{
+        title_bg: "Провери мост <script>",
+        title_en: "Inspect bridge <script>",
+        detail_bg: "Сваля <b>несигурността</b> с 50%",
+        detail_en: "Reduces <b>uncertainty</b> by 50%",
+        crossing_id: "X027",
+      }],
+    };
+    const ledgerHtml = context.evidenceLedgerHtml(sampleLedger);
+    assert(ledgerHtml.includes('class="truth-box"') && ledgerHtml.includes('class="truth-track"'), `${language}: missing truth-box/track`);
+    assert(ledgerHtml.includes('class="truth-seg obs" data-pct="25"') && ledgerHtml.includes('class="truth-seg der" data-pct="25"') && ledgerHtml.includes('class="truth-seg ass" data-pct="50"'), `${language}: wrong truth-seg data-pct`);
+    assert(!ledgerHtml.includes("style="), `${language}: inline style= found in truth-box`);
+    assert(ledgerHtml.includes('class="leverage-item"') && ledgerHtml.includes('data-focus-crossing="X027"'), `${language}: missing leverage-item`);
+    assert(!ledgerHtml.includes("<script>") && !ledgerHtml.includes("<b>несигурността</b>") && ledgerHtml.includes("&lt;script&gt;"), `${language}: evidenceLedgerHtml failed escaping`);
+    if (language === "bg") {
+      for (const leak of ["Evidence ledger", "Observed", "Derived", "Assumed", "Inspect bridge", "Reduces", " obs ", " der ", " ass ", " unknown"]) {
+        assert(!ledgerHtml.includes(leak), `bg: English leaked in evidenceLedgerHtml: ${leak}`);
+      }
+    } else {
+      assert(ledgerHtml.includes("1 obs · 2 der · 3 ass · 1 unknown"), "en: missing counts summary");
+    }
+    const ledgerCost = structuredClone(cost);
+    ledgerCost.evidence_ledger = sampleLedger;
+    assert(context.costCardsHtml(ledgerCost, null, false).includes('class="truth-box"'), `${language}: costCardsHtml missing evidenceLedgerHtml`);
+    const ledgerCompare = structuredClone(comparison);
+    ledgerCompare.evidence_ledger = sampleLedger;
+    context.SCEN_STATE.compare = ledgerCompare;
+    assert(context.slide4SpreadsheetHtml().includes('class="truth-box"'), `${language}: slide4SpreadsheetHtml missing evidenceLedgerHtml`);
+    context.SCEN_STATE.compare = comparison;
+
+    // Review Package Verifier renderer
+    const matchHtml = context.verifyResultHtml({
+      verdict: "match", integrity_ok: true, run_id_match: true, code_version_match: true, network_version_match: true,
+      seal: { status: "valid" }, reason: "The rerun reproduces every stored field exactly.", differences: [],
+    });
+    assert(matchHtml.includes('class="verify-verdict ok') && matchHtml.includes(st("СЪВПАДЕНИЕ", "MATCH")) && matchHtml.includes(st("валиден", "valid")), `${language}: wrong match verifyResultHtml`);
+    if (language === "bg") {
+      for (const leak of ["MATCH", ">valid<", "Integrity:", "Run ID:", "Seal:"]) {
+        assert(!matchHtml.includes(leak), `bg: English leaked in match verifyResultHtml: ${leak}`);
+      }
+    }
+    const mismatchHtml = context.verifyResultHtml({
+      verdict: "mismatch", integrity_ok: true, run_id_match: false, code_version_match: true, network_version_match: true,
+      seal: { status: "invalid" }, reason: "2 field(s) differ",
+      differences: [{ path: "$.options[0].<script>", expected: "<script>bad</script>", actual: "ok" }],
+    });
+    assert(mismatchHtml.includes('class="verify-verdict bad') && mismatchHtml.includes(st("РАЗМИНАВАНЕ", "MISMATCH")) && mismatchHtml.includes(st("невалиден", "invalid")), `${language}: wrong mismatch verifyResultHtml`);
+    assert(!mismatchHtml.includes("<script>") && mismatchHtml.includes("&lt;script&gt;"), `${language}: verifyResultHtml diff not escaped`);
+    const tamperedHtml = context.verifyResultHtml({ verdict: "tampered", integrity_ok: false, seal: { status: "unsealed" }, differences: [] });
+    assert(tamperedHtml.includes('class="verify-verdict bad') && tamperedHtml.includes(st("МАНИПУЛИРАН", "TAMPERED")), `${language}: wrong tampered verifyResultHtml`);
+
+    // Traffic Calibration & Held-Out Validation (LOO) renderer
+    const calHtml = context.calibrationResultHtml({
+      default_beta: 0.05,
+      default_loo_mape_pct: 24.6,
+      best_beta: 0.12,
+      best_loo_mape_pct: 14.2,
+      ipf_feasible: true,
+      ipf_max_residual_pct: 3.4,
+      low_power_warning: true,
+      caveat_bg: "Малък брой участъци <script>bg</script>.",
+      caveat_en: "Small sample caveat <script>en</script>.",
+      loo_rows: [
+        { crossing: "X027", observed: 2500, predicted_default: 2100, predicted_best: 2450, error_pct: 2.0 },
+        { crossing: "X045", observed: 1000, predicted_default: 1320, predicted_best: 1140, error_pct: 14.0 },
+      ],
+    });
+    assert(calHtml.includes('class="cal-grid"') && calHtml.includes('class="cal-stat"'), `${language}: missing cal-grid/cal-stat`);
+    assert(calHtml.includes(`0${dec}12`) && calHtml.includes(`14${dec}2%`), `${language}: missing best_beta or LOO MAPE`);
+    assert(calHtml.includes('class="spatial-row" data-focus-crossing="X027"') && calHtml.includes('data-focus-crossing="X045"'), `${language}: missing spatial-row on LOO table`);
+    assert(!calHtml.includes("<script>") && calHtml.includes("&lt;script&gt;"), `${language}: calibration caveat not escaped`);
+    assert(calHtml.includes(st("Съвместим", "Feasible")) && calHtml.includes(st("Малък брой участъци", "Small sample caveat")), `${language}: calibration caveat/IPF not localized`);
+    if (language === "bg") {
+      for (const leak of ["Feasible", "Small sample", "Default β", "Best β", "Max residual", ">Crossing<", ">Observed<", "Predicted ("]) {
+        assert(!calHtml.includes(leak), `bg: English leaked in calibrationResultHtml: ${leak}`);
+      }
+    }
+    const liveCalHtml = context.calibrationResultHtml(liveCal);
+    assert(liveCalHtml.includes('class="cal-grid"') && liveCalHtml.includes('data-focus-crossing="X027"') && liveCalHtml.includes(st(liveCal.caveat_bg, liveCal.caveat_en).slice(0, 24)), `${language}: live /v1/calibrate/traffic rendering failed`);
+    assert(cards.includes('class="truth-box"') && sheet.includes('class="truth-box"'), `${language}: live scenario/compare responses missing truth-box`);
+
+    console.log(`PASS ${language}: cost-card, comparison, CSV export, unknown-traffic, stale/retry, S1-phases, E1-why, sources, incidents, log, truth-bar, verify & calibration renderers`);
   }
 }
 

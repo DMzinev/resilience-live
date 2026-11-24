@@ -35,7 +35,7 @@ const statusLabel = (st) => ({
 const ROOT_CSS = getComputedStyle(document.documentElement);
 const tok = (name) => ROOT_CSS.getPropertyValue(`--${name}`).trim();
 const C = Object.fromEntries(["bg", "line", "muted", "ok", "normal", "suspected", "reported", "confirmed", "hospital", "hospital-line",
-  "facility", "facility-line", "nach", "track", "off", "accent-bright", "accent-soft", "accent-active-bg"].map((k) => [k, tok(k)]));
+  "facility", "facility-line", "nach", "track", "off", "paper", "accent-bright", "accent-soft", "accent-active-bg"].map((k) => [k, tok(k)]));
 const COLORS = { normal: C.normal, suspected: C.suspected, reported: C.reported, confirmed: C.confirmed };
 const ago = (iso) => {
   if (!iso) return tr("никога", "never");
@@ -87,7 +87,7 @@ const trRule = (r) => {
 
 let NET = null, SNAP = null, SNAP_STALE = false, SNAP_ERROR = null, SNAP_FETCHED_AT = null;
 let S1_PHASES = null, S1_PHASES_ERROR = null;
-let markers = {}, networkLayer = null, settlementLayer = null, scenarioLayer = null, s1VisualLayer = null;
+let markers = {}, networkLayer = null, settlementLayer = null, scenarioLayer = null, s1VisualLayer = null, hoverHaloLayer = null;
 const NET_CACHE = {};
 const SCEN_CACHE = {};
 const COMPARE_CACHE = {};
@@ -172,6 +172,13 @@ let SCEN_STATE = {
   costAt: null,
   loading: false,
   error: null,
+  verifyResult: null,
+  verifyError: null,
+  verifyLoading: false,
+  calResult: null,
+  calError: null,
+  calLoading: false,
+  calText: "X027: 2500, X045: 1000",
 };
 
 const S1_PRESETS = {
@@ -590,8 +597,14 @@ function syncStaticChrome() {
     opKeyLabel: tr("Операторски ключ (X-Operator-Key; празно = само преглед)", "Operator key (X-Operator-Key; empty = view only)"),
     opLockBtn: tr("Стандартен изглед", "Standard view"),
     opUnlockBtn: tr("Включи операторски инструменти", "Enable operator tools"),
+    cmdBtnLabel: tr("Търси", "Search"),
+    cmdModalTitle: tr("Бърз достъп · Сценарии, преходи и селища", "Quick jump · Scenarios, crossings & settlements"),
+    cmdModalClose: tr("Затвори", "Close"),
   };
   Object.entries(modalText).forEach(([id, t]) => { const el = document.getElementById(id); if (el) el.textContent = t; });
+  const cmdBtn = $("#cmdBtn"), cmdIn = $("#cmdInput");
+  if (cmdBtn) cmdBtn.title = tr("Бърз достъп (Ctrl+K / ⌘K)", "Quick jump (Ctrl+K / ⌘K)");
+  if (cmdIn) cmdIn.placeholder = tr("Търси мост (X027), селище, сценарий или команда…", "Search crossing (X027), settlement, scenario or action…");
   if (typeof LIVE_OK !== "undefined") setLive(LIVE_OK);
 
   const ms = $("#mviewSplit"), mm = $("#mviewMap"), mp = $("#mviewPanel");
@@ -608,20 +621,50 @@ function syncStaticChrome() {
   }
   updateLegend();
   syncOperatorUi();
+  if ($("#cmdModal")?.open || $("#cmdModal")?.hasAttribute("open")) renderCmdList();
 }
 
-$("#langBtn")?.addEventListener("click", () => {
+function toggleLanguage() {
   LANG = LANG === "bg" ? "en" : "bg";
   sessionStorage.setItem("rw_lang", LANG);
   syncStaticChrome();
   render();
   renderRepairTab();
   paintS1VisualImpact();
- 
   updateMapBanner();
-});
+}
 
-// ---------------------------------------------------------------- operator mode & modal
+$("#langBtn")?.addEventListener("click", toggleLanguage);
+
+// ---------------------------------------------------------------- modals & command palette
+function showDialog(modal, input) {
+  if (!modal) return;
+  if (typeof modal.showModal === "function") {
+    if (!modal.open) modal.showModal();
+  } else {
+    modal.setAttribute("open", "");
+  }
+  setTimeout(() => input?.focus(), 30);
+}
+function hideDialog(modal) {
+  if (!modal) return;
+  if (typeof modal.close === "function") {
+    if (modal.open) modal.close();
+  } else {
+    modal.removeAttribute("open");
+  }
+}
+function isDialogOpen(modal) {
+  return Boolean(modal && (modal.open || modal.hasAttribute("open")));
+}
+function bindBackdropClose(modal, closeFn) {
+  modal?.addEventListener("click", (e) => {
+    if (e.target !== modal) return;
+    const r = modal.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeFn();
+  });
+}
+
 const key = () => sessionStorage.getItem("opkey") || "";
 const isOpUnlocked = () => sessionStorage.getItem("opmode") === "1" || Boolean(key());
 
@@ -645,31 +688,13 @@ function openOpModal() {
   const modal = $("#opModal"), input = $("#opKeyInput");
   if (!modal) return;
   if (input) input.value = key();
-  if (typeof modal.showModal === "function") {
-    if (!modal.open) modal.showModal();
-  } else {
-    modal.setAttribute("open", "");
-  }
-  setTimeout(() => input?.focus(), 30);
+  showDialog(modal, input);
 }
-function closeOpModal() {
-  const modal = $("#opModal");
-  if (!modal) return;
-  if (typeof modal.close === "function") {
-    if (modal.open) modal.close();
-  } else {
-    modal.removeAttribute("open");
-  }
-}
+function closeOpModal() { hideDialog($("#opModal")); }
 
 $("#keyBtn")?.addEventListener("click", openOpModal);
 $("#opModalClose")?.addEventListener("click", closeOpModal);
-$("#opModal")?.addEventListener("click", (e) => {
-  const modal = $("#opModal");
-  if (!modal || e.target !== modal) return;
-  const r = modal.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeOpModal();
-});
+bindBackdropClose($("#opModal"), closeOpModal);
 $("#opUnlockBtn")?.addEventListener("click", () => {
   const v = ($("#opKeyInput")?.value || "").trim();
   if (v) sessionStorage.setItem("opkey", v);
@@ -679,6 +704,173 @@ $("#opUnlockBtn")?.addEventListener("click", () => {
 $("#opLockBtn")?.addEventListener("click", () => {
   sessionStorage.removeItem("opkey"); sessionStorage.removeItem("opmode");
   closeOpModal(); syncOperatorUi(); render();
+});
+
+let cmdIdx = 0;
+let cmdItems = [];
+function buildCmdItems(query) {
+  const items = [
+    {
+      kind: tr("Сценарий", "Scenario"),
+      label: tr("На живо · Южно Бургаско", "Live · Burgas South"),
+      sub: tr("Поток на живо и мостове", "Live feeds & crossings"),
+      keywords: "live на живо burgas south бургас",
+      run: () => { activateTab("situation"); selectMode("live"); },
+    },
+    {
+      kind: tr("Сценарий", "Scenario"),
+      label: tr("S1 · Царево (Два пътя А/Б)", "S1 · Tsarevo (Two roads A/B)"),
+      sub: tr("Сравнение на ремонтни варианти и изолация", "Repair comparison & hospital access"),
+      keywords: "s1 tsarevo царево ahtopol ахтопол rezovo резово",
+      run: () => { activateTab("situation"); selectMode("s1"); },
+    },
+    {
+      kind: tr("Сценарий", "Scenario"),
+      label: tr("S2 · Пожар EMSR738", "S2 · Wildfire EMSR738"),
+      sub: tr("Copernicus EMSR738 анализ и обходи", "Copernicus EMSR738 impact & detours"),
+      keywords: "s2 fire пожар emsr738 wildfire copernicus",
+      run: () => { activateTab("situation"); selectMode("s2"); },
+    },
+    {
+      kind: tr("Сценарий", "Scenario"),
+      label: tr("Габрово · Приоритет за ремонт (NACH)", "Gabrovo · Repair Priority (NACH)"),
+      sub: tr("Многоекипен график и бюджет", "Multi-crew repair plan & budget"),
+      keywords: "gabrovo габрово nach repair ремонт",
+      run: () => selectMode("repair_jump"),
+    },
+    {
+      kind: tr("Команда", "Action"),
+      label: tr("Смени езика (BG / EN)", "Toggle BG / EN"),
+      sub: LANG === "bg" ? "Switch to English" : "Превключи на български",
+      keywords: "lang language toggle bg en език български английски",
+      run: toggleLanguage,
+    },
+    {
+      kind: tr("Команда", "Action"),
+      label: tr("Експорт CSV", "Export CSV"),
+      sub: ACTIVE_MODE === "repair" ? tr("Приоритетен списък Габрово", "Gabrovo repair plan") : tr("Сравнение S1 и критерии", "S1 comparison & criteria"),
+      keywords: "csv export download изтегли",
+      run: () => {
+        if (ACTIVE_MODE === "repair" || document.querySelector("nav button.on")?.dataset.tab === "repair") downloadRepairPlanCsv();
+        else downloadComparisonCsv();
+      },
+    },
+    {
+      kind: tr("Команда", "Action"),
+      label: tr("Изтегли пакет за проверка (JSON)", "Download Review Package (JSON)"),
+      sub: tr("Независим одитен пакет с SHA-256", "Independent verification bundle with SHA-256"),
+      keywords: "review package json download пакет проверка одит",
+      run: () => {
+        const kind = SCEN_STATE.costRequest && ACTIVE_MODE !== "s1" ? "scenario" : "compare";
+        downloadReviewPackage(null, kind);
+      },
+    },
+    {
+      kind: tr("Команда", "Action"),
+      label: tr("Пробен полигон за наводнение (Царево)", "Sample Flood Polygon (Tsarevo)"),
+      sub: tr("Стартира GeoJSON анализ", "Runs GeoJSON flood upload"),
+      keywords: "sample flood polygon geojson наводнение полигон",
+      run: () => { activateTab("analyst"); runSampleFloodPolygon(); },
+    },
+    {
+      kind: tr("Команда", "Action"),
+      label: tr("Теренна проверка с най-висока стойност (VOI)", "VOI Priority (Field Scout)"),
+      sub: tr("Подреди несигурните мостове по EVPI", "Rank uncertain crossings by EVPI"),
+      keywords: "voi evpi scout priority терен проверка",
+      run: () => {
+        activateTab("situation");
+        if (ACTIVE_MODE !== "live") selectMode("live").then(runVoiPriority);
+        else runVoiPriority();
+      },
+    },
+    {
+      kind: tr("Команда", "Action"),
+      label: tr("Операторски режим", "Operator Mode"),
+      sub: isOpUnlocked() ? tr("Активен · Настройки", "Active · Settings") : tr("Отвори операторски настройки", "Open operator settings"),
+      keywords: "operator mode key audit дневник оператор",
+      run: openOpModal,
+    },
+  ];
+  const crossings = (Array.isArray(NET?.crossings) ? NET.crossings : []).map((c) => ({
+    kind: tr("Мост", "Crossing"),
+    label: `${c.id} · ${c.name || c.id}`,
+    sub: `${c.road ? `${c.road} · ` : ""}${tr("Изолирани", "Cut off")}: ${fmt(c.population_disconnected)}`,
+    keywords: `${c.id} ${c.name || ""} ${c.road || ""}`,
+    run: () => ACTIONS.focusCrossing({ id: c.id }),
+  }));
+  const places = (Array.isArray(NET?.places) ? NET.places : []).map((p) => ({
+    kind: tr("Селище", "Settlement"),
+    label: p.name || "",
+    sub: `${p.population != null ? `${fmt(p.population)} ${tr("жители", "residents")}` : tr("селище", "settlement")}${p.kind ? ` · ${p.kind}` : ""}`,
+    keywords: `${p.name || ""} ${p.kind || ""}`,
+    run: () => focusMapPoint(p.lat, p.lon, p.name),
+  }));
+  const tokens = String(query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) {
+    return [...items, ...crossings.slice(0, 6), ...places.slice(0, 6)];
+  }
+  const all = [...items, ...crossings, ...places];
+  return all.filter((it) => {
+    const hay = `${it.kind} ${it.label} ${it.sub} ${it.keywords}`.toLowerCase();
+    return tokens.every((t) => hay.includes(t));
+  }).slice(0, 30);
+}
+
+function renderCmdList() {
+  const listEl = $("#cmdList");
+  if (!listEl) return;
+  cmdItems = buildCmdItems($("#cmdInput")?.value || "");
+  cmdIdx = cmdItems.length ? Math.max(0, Math.min(cmdIdx, cmdItems.length - 1)) : 0;
+  listEl.innerHTML = cmdItems.length
+    ? cmdItems.map((it, i) => `<button type="button" class="cmd-item${i === cmdIdx ? " is-active" : ""}" data-cmd-idx="${i}" role="option" aria-selected="${i === cmdIdx}"><span class="cmd-main"><b>${esc(it.label)}</b>${it.sub ? ` <small class="muted">${esc(it.sub)}</small>` : ""}</span><span class="cmd-kind">${esc(it.kind)}</span></button>`).join("")
+    : `<div class="muted">${tr("Няма съвпадения.", "No matches.")}</div>`;
+  listEl.querySelector(".cmd-item.is-active")?.scrollIntoView?.({ block: "nearest" });
+}
+
+function openCmdModal() {
+  const modal = $("#cmdModal"), input = $("#cmdInput");
+  if (!modal) return;
+  if (input) input.value = "";
+  cmdIdx = 0;
+  renderCmdList();
+  showDialog(modal, input);
+}
+function closeCmdModal() { hideDialog($("#cmdModal")); }
+
+$("#cmdBtn")?.addEventListener("click", openCmdModal);
+$("#cmdModalClose")?.addEventListener("click", closeCmdModal);
+bindBackdropClose($("#cmdModal"), closeCmdModal);
+$("#cmdInput")?.addEventListener("input", () => { cmdIdx = 0; renderCmdList(); });
+$("#cmdInput")?.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    if (cmdItems.length) { cmdIdx = (cmdIdx + 1) % cmdItems.length; renderCmdList(); }
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (cmdItems.length) { cmdIdx = (cmdIdx - 1 + cmdItems.length) % cmdItems.length; renderCmdList(); }
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    const it = cmdItems[cmdIdx];
+    if (it) { closeCmdModal(); it.run(); }
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    closeCmdModal();
+  }
+});
+$("#cmdList")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-cmd-idx]");
+  if (!btn) return;
+  const it = cmdItems[Number(btn.dataset.cmdIdx)];
+  if (it) { closeCmdModal(); it.run(); }
+});
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    if (isDialogOpen($("#cmdModal"))) closeCmdModal();
+    else openCmdModal();
+  } else if (e.key === "Escape" && isDialogOpen($("#cmdModal"))) {
+    closeCmdModal();
+  }
 });
 
 const CAP_CACHE = {};
@@ -721,11 +913,17 @@ const ACTIONS = {
   retryDynCompare: () => runDynCompare($("#anCmpA")?.value || "X027", $("#anCmpB")?.value || "X045"),
   retryNetwork: () => retryLoadNetwork(),
   focusCrossing: (d) => {
+    const pt = findCrossingCoords(d.id);
+    if (pt) focusMapPoint(pt.lat, pt.lon, pt.label);
     const c = NET?.crossings?.find((x) => x.id === d.id);
     if (c) {
       map.setView([c.lat, c.lon], 13);
       openCrossing(c.id);
     }
+  },
+  focusPlace: (d) => {
+    const pt = findPlaceCoords(d.place);
+    if (pt) focusMapPoint(pt.lat, pt.lon, pt.label);
   },
 };
 
@@ -797,6 +995,103 @@ function syncMapZoomClutter() {
   });
 }
 map.on("zoomend", syncMapZoomClutter);
+
+// ---------------------------------------------------------------- Bidirectional Spatial-Data Coupling ("6th Sense")
+function findCrossingCoords(cid) {
+  if (!cid) return null;
+  const nets = [NET, ...Object.values(NET_CACHE || {})].filter(Boolean);
+  for (const n of nets) {
+    const c = Array.isArray(n.crossings) ? n.crossings.find((x) => x.id === cid) : null;
+    if (c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lon))) {
+      return { lat: Number(c.lat), lon: Number(c.lon), label: c.name ? `${c.id} · ${c.name}` : cid };
+    }
+  }
+  const b = Object.values(S1_BRIDGES || {}).find((x) => x.id === cid);
+  if (b && Number.isFinite(Number(b.lat)) && Number.isFinite(Number(b.lon))) {
+    return { lat: Number(b.lat), lon: Number(b.lon), label: `${b.id} · ${tr(b.bg, b.en)}` };
+  }
+  return null;
+}
+
+function findPlaceCoords(name) {
+  if (!name) return null;
+  const nets = [NET, ...Object.values(NET_CACHE || {})].filter(Boolean);
+  for (const n of nets) {
+    const p = Array.isArray(n.places) ? n.places.find((x) => x.name === name) : null;
+    if (p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon))) {
+      return { lat: Number(p.lat), lon: Number(p.lon), label: name };
+    }
+  }
+  const s1 = (S1_SETTLEMENTS || []).find((s) => s.en === name || s.bg === name || s.id === name);
+  if (s1 && Number.isFinite(Number(s1.lat)) && Number.isFinite(Number(s1.lon))) {
+    return { lat: Number(s1.lat), lon: Number(s1.lon), label: name };
+  }
+  const cmp = (SCEN_STATE.compare?.settlements || []).find((s) => s.name === name || s.name_bg === name);
+  if (cmp && Number.isFinite(Number(cmp.lat)) && Number.isFinite(Number(cmp.lon))) {
+    return { lat: Number(cmp.lat), lon: Number(cmp.lon), label: name };
+  }
+  return null;
+}
+
+function clearMapHighlight() {
+  hoverHaloLayer?.clearLayers?.();
+}
+
+function highlightMapPoint(lat, lon, label) {
+  const la = Number(lat), lo = Number(lon);
+  if (!map || typeof L === "undefined" || typeof L.circleMarker !== "function" || typeof L.layerGroup !== "function") return;
+  if (!Number.isFinite(la) || !Number.isFinite(lo)) return;
+  if (!hoverHaloLayer) hoverHaloLayer = L.layerGroup().addTo(map);
+  else if (typeof map.hasLayer === "function" && !map.hasLayer(hoverHaloLayer)) hoverHaloLayer.addTo(map);
+  hoverHaloLayer.clearLayers();
+  const accent = C["accent-bright"] || "#68a2f8";
+  const paper = C.paper || C.bg || "#eef3f8";
+  L.circleMarker([la, lo], {
+    radius: 18, weight: 2, color: accent, fillColor: accent, fillOpacity: 0.14, interactive: false,
+  }).addTo(hoverHaloLayer);
+  const core = L.circleMarker([la, lo], {
+    radius: 7, weight: 2, color: paper, fillColor: accent, fillOpacity: 0.9, interactive: false,
+  });
+  if (label) core.bindTooltip(esc(label), { sticky: false, direction: "top", offset: [0, -10] });
+  core.addTo(hoverHaloLayer);
+  if (label && typeof core.openTooltip === "function") core.openTooltip();
+}
+
+function focusMapPoint(lat, lon, label) {
+  const la = Number(lat), lo = Number(lon);
+  if (map && Number.isFinite(la) && Number.isFinite(lo)) {
+    const z = typeof map.getZoom === "function" ? map.getZoom() : 10;
+    map.setView([la, lo], Math.max(z, 12));
+    highlightMapPoint(la, lo, label);
+  }
+}
+
+const asideEl = typeof document.querySelector === "function" ? document.querySelector("aside") : null;
+if (asideEl) {
+  const findSpatialTarget = (node) => (node && typeof node.closest === "function"
+    ? node.closest("[data-focus-crossing], [data-focus-place]")
+    : null);
+  const onSpatialEnter = (e) => {
+    const el = findSpatialTarget(e.target);
+    if (!el) return;
+    if (el.dataset.focusCrossing) {
+      const pt = findCrossingCoords(el.dataset.focusCrossing);
+      if (pt) highlightMapPoint(pt.lat, pt.lon, pt.label);
+    } else if (el.dataset.focusPlace) {
+      const pt = findPlaceCoords(el.dataset.focusPlace);
+      if (pt) highlightMapPoint(pt.lat, pt.lon, pt.label);
+    }
+  };
+  const onSpatialLeave = (e) => {
+    const el = findSpatialTarget(e.target);
+    if (!el || (e.relatedTarget && el.contains(e.relatedTarget))) return;
+    clearMapHighlight();
+  };
+  asideEl.addEventListener("mouseover", onSpatialEnter);
+  asideEl.addEventListener("focusin", onSpatialEnter);
+  asideEl.addEventListener("mouseout", onSpatialLeave);
+  asideEl.addEventListener("focusout", onSpatialLeave);
+}
 
 // ---------------------------------------------------------------- S1 Visual Map Demonstration per Option (1, 2, 3)
 function paintS1VisualImpact() {
@@ -1699,6 +1994,7 @@ function slide4SpreadsheetHtml() {
         "Картите, банерът и оценката използват един и същ пълен разход: време, изолация, гориво, CO₂ и логистика. Сравнението е хипотетичен ремонтен план, не исторически разчет. C1 тук е максимален обход × трафик; картите по-долу използват OD допускания — различни методи, не наблюдавани загуби.",
         "Cards, banner and verdict use the same comprehensive cost: time, isolation, fuel, CO₂ and logistics. This is a hypothetical repair plan, not a historical ledger. C1 here uses maximum detour × traffic; the cards below use assumed OD shares — different methods, not observed losses."
       )}</p>
+      ${evidenceLedgerHtml(SCEN_STATE.compare?.evidence_ledger)}
       ${decisionCriteriaHtml(comp)}
       ${rankingStressHtml(comp)}
       ${jointStressHtml(comp)}
@@ -1745,13 +2041,16 @@ function slide4SpreadsheetHtml() {
             </tr>
           </thead>
           <tbody>
-            ${econ.settlements.map((s) => `
-              <tr class="opt-row" data-action="settlement" data-lat="${Number(s.lat)}" data-lon="${Number(s.lon)}" tabindex="0">
+            ${econ.settlements.map((s) => {
+              const placeName = s.en || s.name || s.bg || "";
+              return `
+              <tr class="opt-row spatial-row" data-focus-place="${esc(placeName)}" data-action="focusPlace" data-place="${esc(placeName)}" tabindex="0">
                 <td><b>${esc(tr(s.bg, s.en))}</b></td>
                 <td class="num">${fmt(s.scaledPop)}</td>
                 <td class="num">${s.base} ${tr("мин", "min")}</td>
                 <td>${sRowStatus(s)}</td>
-              </tr>`).join("")}
+              </tr>`;
+            }).join("")}
           </tbody>
         </table>
       </div>
@@ -2276,7 +2575,7 @@ function thresholdCrossingsHtml(tiers) {
       <p class="muted">${tr("Подредени от най-малката промяна. Цялото селище преминава прага наведнъж, затова малка промяна във времето може да премести всички жители в C2.", "Smallest change first. A whole settlement switches at the threshold, so a small travel-time change can move all its residents into C2.")}</p>
       <div class="table-wrap"><table>
         <tr><th>${tr("Населено място", "Settlement")}</th><th>${tr("Ниво (праг)", "Tier (threshold)")}</th><th>${tr("Жители", "Residents")}</th><th>${tr("Преди → след, мин", "Before → after, min")}</th><th>${tr("Промяна, мин", "Change, min")}</th></tr>
-        ${shown.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(trTerm(r.tier.label))} (${r.tier.threshold_min})</td><td>${r.population == null ? esc(tr("неизвестно", "unknown")) : fmt(r.population)}</td><td>${min1(r.before_min)} → ${after(r)}${r.after_facility ? ` <span class="muted">(${esc(r.after_facility)})</span>` : ""}</td><td>${change(r)}</td></tr>`).join("")}
+        ${shown.map((r) => `<tr class="spatial-row" data-focus-place="${esc(r.name)}" data-action="focusPlace" data-place="${esc(r.name)}" tabindex="0"><td>${esc(r.name)}</td><td>${esc(trTerm(r.tier.label))} (${r.tier.threshold_min})</td><td>${r.population == null ? esc(tr("неизвестно", "unknown")) : fmt(r.population)}</td><td>${min1(r.before_min)} → ${after(r)}${r.after_facility ? ` <span class="muted">(${esc(r.after_facility)})</span>` : ""}</td><td>${change(r)}</td></tr>`).join("")}
       </table></div>
       ${rows.length > shown.length ? `<p class="muted">${tr(`Още ${rows.length - shown.length} в API отговора и пакета за проверка.`, `${rows.length - shown.length} more in the API response and review package.`)}</p>` : ""}
     </details>`;
@@ -2314,7 +2613,7 @@ function odCoverageHtml(od) {
       ))}</p>
       <div class="table-wrap"><table>
         <tr><th>${tr("Населено място", "Settlement")}</th><th>${tr("Жители", "Residents")}</th><th>${tr("Преди → след, мин", "Before → after, min")}</th><th>${tr("Промяна, мин", "Change, min")}</th></tr>
-        ${shown.map((r) => `<tr><td>${esc(r.name)}</td><td>${fmt(r.population)}</td><td>${min1(r.before_min)} → ${r.after_min == null ? esc(tr("няма маршрут", "no route")) : min1(r.after_min)}</td><td>${r.delta_min == null ? esc(tr("изолирано", "isolated")) : `+${min1(r.delta_min)}`}</td></tr>`).join("")}
+        ${shown.map((r) => `<tr class="spatial-row" data-focus-place="${esc(r.name)}" data-action="focusPlace" data-place="${esc(r.name)}" tabindex="0"><td>${esc(r.name)}</td><td>${fmt(r.population)}</td><td>${min1(r.before_min)} → ${r.after_min == null ? esc(tr("няма маршрут", "no route")) : min1(r.after_min)}</td><td>${r.delta_min == null ? esc(tr("изолирано", "isolated")) : `+${min1(r.delta_min)}`}</td></tr>`).join("")}
       </table></div>
       ${rows.length > shown.length ? `<p class="muted">${tr(`Още ${rows.length - shown.length} в API отговора и пакета за проверка.`, `${rows.length - shown.length} more in the API response and review package.`)}</p>` : ""}` : ""}
     </details>`;
@@ -2381,8 +2680,8 @@ function closureEvidenceHtml(ce, editable = false) {
       ${inc && Array.isArray(inc.evidence) && inc.evidence.length ? `<p class="muted">${esc(tr(`Инцидент ${inc.id} (${inc.status}), доказателства:`, `Incident ${inc.id} (${inc.status}), evidence:`))} ${inc.evidence.map((e) => esc(`${e.kind || "?"} · ${e.source || "?"}${e.observed_at ? ` · ${e.observed_at}` : ""}`)).join("; ")}</p>` : ""}
       <div class="table-wrap"><table>
         <tr><th>${tr("Преход", "Crossing")}</th><th>${tr("Път", "Road")}</th><th>${tr("Основание", "Basis")}</th>${geo ? `<th>${tr("Положение (разстояние, м)", "Position (distance, m)")}</th>` : ""}${repCol ? `<th>${tr("Доклад от оператора", "Operator report")}</th>` : ""}</tr>
-        ${rows.map((r) => `<tr><td>${esc(r.name || r.id)} <span class="muted">(${esc(r.id)})</span></td><td>${esc(r.road || "—")}</td><td>${pill(r.class)}${r.class_without_confirmation && r.class_without_confirmation !== r.class ? ` <span class="muted">${esc(tr(`без доклада: ${cls[r.class_without_confirmation] || "не е затворен"}`, `without the report: ${cls[r.class_without_confirmation] || "not closed"}`))}</span>` : ""}</td>${geo ? `<td>${esc(pos[r.position] || r.position || "—")}${r.distance_m == null ? "" : ` (${m1(r.distance_m)})`}</td>` : ""}${repCell(r.id, r.confirmation ? "closed" : "", r.confirmation)}</tr>`).join("")}
-        ${reopened.map((r) => `<tr><td>${esc(r.name || r.id)} <span class="muted">(${esc(r.id)})</span></td><td>${esc(r.road || "—")}</td><td><span class="muted">${esc(tr("отворен от оператора", "reopened by operator"))}</span></td>${geo ? "<td>—</td>" : ""}${repCell(r.id, "open", r.confirmation)}</tr>`).join("")}
+        ${rows.map((r) => `<tr class="spatial-row" data-focus-crossing="${esc(r.id)}" tabindex="0"><td>${esc(r.name || r.id)} <span class="muted">(${esc(r.id)})</span></td><td>${esc(r.road || "—")}</td><td>${pill(r.class)}${r.class_without_confirmation && r.class_without_confirmation !== r.class ? ` <span class="muted">${esc(tr(`без доклада: ${cls[r.class_without_confirmation] || "не е затворен"}`, `without the report: ${cls[r.class_without_confirmation] || "not closed"}`))}</span>` : ""}</td>${geo ? `<td>${esc(pos[r.position] || r.position || "—")}${r.distance_m == null ? "" : ` (${m1(r.distance_m)})`}</td>` : ""}${repCell(r.id, r.confirmation ? "closed" : "", r.confirmation)}</tr>`).join("")}
+        ${reopened.map((r) => `<tr class="spatial-row" data-focus-crossing="${esc(r.id)}" tabindex="0"><td>${esc(r.name || r.id)} <span class="muted">(${esc(r.id)})</span></td><td>${esc(r.road || "—")}</td><td><span class="muted">${esc(tr("отворен от оператора", "reopened by operator"))}</span></td>${geo ? "<td>—</td>" : ""}${repCell(r.id, "open", r.confirmation)}</tr>`).join("")}
       </table></div>${formHtml}${eoHtml}
     </details>`;
 }
@@ -2430,6 +2729,51 @@ async function applyClosureReports(el) {
     SCEN_STATE.costAt = new Date().toISOString();
   } catch (err) { if (mySeq === scenReqSeq) SCEN_STATE.error = err.message; }
   finally { if (mySeq === scenReqSeq) { SCEN_STATE.loading = false; paintScenarioOverlay(); renderSituation(); renderAnalystTab(); } }
+}
+
+function evidenceLedgerHtml(ledger) {
+  if (!ledger || !ledger.counts || !ledger.closure_shares) return "";
+  const c = ledger.counts;
+  const s = ledger.closure_shares;
+  const clampPct = (share) => Math.max(0, Math.min(100, Math.round((Number(share) || 0) * 1000) / 10));
+  const pObs = clampPct(s.observed);
+  const pDer = clampPct(s.derived);
+  const pAss = clampPct(s.assumed);
+  const fmtPct = (v) => esc(Number(v).toLocaleString(locale(), { maximumFractionDigits: 1 }));
+  const nObs = Number(c.observed || 0);
+  const nDer = Number(c.derived || 0);
+  const nAss = Number(c.assumed || 0);
+  const nUnk = Number(c.unknown || 0);
+  const summaryTxt = tr(
+    `${fmt(nObs)} набл. · ${fmt(nDer)} изв. · ${fmt(nAss)} доп.${nUnk > 0 ? ` · ${fmt(nUnk)} неизв.` : ""}`,
+    `${fmt(nObs)} obs · ${fmt(nDer)} der · ${fmt(nAss)} ass${nUnk > 0 ? ` · ${fmt(nUnk)} unknown` : ""}`,
+  );
+  const acts = Array.isArray(ledger.top_leverage_actions) ? ledger.top_leverage_actions : [];
+  const act = acts[0] || null;
+  const actTitle = act ? tr(act.title_bg || act.title || "", act.title_en || act.title || "") : "";
+  const actDetail = act ? tr(act.detail_bg || act.detail || "", act.detail_en || act.detail || "") : "";
+  const focusCid = act && (act.crossing_id || act.crossing) ? ` data-focus-crossing="${esc(act.crossing_id || act.crossing)}"` : "";
+  const actHtml = act ? `<div class="leverage-item"${focusCid}>
+    <b>${tr("Проверка с най-голям ефект:", "Highest-leverage verification:")}</b> ${esc(actTitle)}
+    ${actDetail ? `<div class="muted">${esc(actDetail)}</div>` : ""}
+  </div>` : "";
+  return `<div class="truth-box">
+    <div class="truth-head">
+      <b>${tr("Структура на доказателствата", "Evidence ledger")}</b>
+      <span class="muted">${esc(summaryTxt)}</span>
+    </div>
+    <div class="truth-track" role="img" aria-label="${esc(tr("Структура на доказателствата", "Evidence ledger"))}">
+      <div class="truth-seg obs" data-pct="${pObs}"></div>
+      <div class="truth-seg der" data-pct="${pDer}"></div>
+      <div class="truth-seg ass" data-pct="${pAss}"></div>
+    </div>
+    <div class="truth-legend">
+      <span><span class="dot dot-ok" aria-hidden="true"></span>${tr("Наблюдавани", "Observed")} ${fmtPct(pObs)}%</span>
+      <span><span class="dot dot-reported" aria-hidden="true"></span>${tr("Изведени", "Derived")} ${fmtPct(pDer)}%</span>
+      <span><span class="dot dot-suspected" aria-hidden="true"></span>${tr("Допуснати", "Assumed")} ${fmtPct(pAss)}%</span>
+    </div>
+    ${actHtml}
+  </div>`;
 }
 
 function costCardsHtml(cost, brief, compact = true) {
@@ -2515,7 +2859,7 @@ function costCardsHtml(cost, brief, compact = true) {
         <tr><th>${tr("Участък", "Crossing")}</th><th>${tr("Зададено", "Supplied")}</th><th>${tr("Моделно", "Assigned")}</th><th>${tr("Разлика", "Difference")}</th></tr>
         ${reconciliation.map(([cid, row]) => {
           const number = (v) => esc(Number(v).toLocaleString(tr("bg-BG", "en-GB"), { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
-          return `<tr><td>${esc(cid)}${row.note ? ` <span class="muted">(${tr("няма базов OD маршрут", "no baseline OD path")})</span>` : ""}</td><td>${number(row.entered)}</td><td>${number(row.assigned)}</td><td>${number(row.residual)}</td></tr>`;
+          return `<tr class="spatial-row" data-focus-crossing="${esc(cid)}" data-action="focusCrossing" data-id="${esc(cid)}" tabindex="0"><td>${esc(cid)}${row.note ? ` <span class="muted">(${tr("няма базов OD маршрут", "no baseline OD path")})</span>` : ""}</td><td>${number(row.entered)}</td><td>${number(row.assigned)}</td><td>${number(row.residual)}</td></tr>`;
         }).join("")}
       </table></div>
     </div>` : "";
@@ -2556,6 +2900,7 @@ function costCardsHtml(cost, brief, compact = true) {
       <div class="kpi"><b>${fmt(cost.closed_edge_count)}</b><small>${tr("Затворени ребра", "Closed edges")}</small></div>
     </div>
     ${/^c[1-5]$/.test(WHY_KEY || "") ? whyCardHtml(WHY_KEY, cost, null) : ""}
+    ${evidenceLedgerHtml(cost.evidence_ledger)}
     ${closureEvidenceHtml(cost.closure_evidence, !compact && cost === SCEN_STATE.cost && Boolean(SCEN_STATE.costRequest || SCEN_STATE.uploadRequest))}
     ${partialTrafficHtml}${partialPopulationHtml}${unservedBadgeHtml}${odLineHtml}${c1.c1_method === "od_gravity" ? odCoverageHtml(od) : ""}${reconciliationHtml}${methodHtml}${gapsDrawerHtml}
     ${ov.interim_route ? `<div class="card"><b>${tr("Обходен маршрут:", "Interim route:")}</b> ${esc(tr(ov.interim_route.label_bg || ov.interim_route.label, ov.interim_route.label))}</div>` : ""}
@@ -2610,12 +2955,36 @@ function panelFeedShell(innerHtml) {
   return staleNote + innerHtml;
 }
 
+const applyPctWidths = (container) => {
+  container?.querySelectorAll(".bar-fill[data-pct], .truth-seg[data-pct]").forEach((el) => {
+    el.style.width = `${el.dataset.pct}%`;
+  });
+};
+
+async function runVoiPriority() {
+  const mySeq = ++voiReqSeq;
+  SCEN_STATE.voiLoading = true;
+  SCEN_STATE.voiError = null;
+  renderSituation();
+  try {
+    const res = await postJson("/v1/voi/rank", { region: "burgas_south", hours: 24, hospitals_first: true, top_n: 5 });
+    if (mySeq === voiReqSeq) SCEN_STATE.voiResult = res;
+  } catch (err) {
+    if (mySeq === voiReqSeq) SCEN_STATE.voiError = err.message;
+  } finally {
+    if (mySeq === voiReqSeq) {
+      SCEN_STATE.voiLoading = false;
+      renderSituation();
+    }
+  }
+}
+
 function renderSituation() {
   const sitEl = $("#situation");
   const prevScroll = sitEl ? sitEl.scrollTop : 0;
   if (ACTIVE_MODE !== "live") {
     sitEl.innerHTML = scenarioBarHtml() + costCardsHtml(SCEN_STATE.cost, SCEN_STATE.brief, true);
-    sitEl.querySelectorAll(".bar-fill[data-pct]").forEach((el) => { el.style.width = `${el.dataset.pct}%`; });
+    applyPctWidths(sitEl);
     sitEl.scrollTop = prevScroll;
     bindScenarioControls();
     return;
@@ -2702,7 +3071,7 @@ function renderSituation() {
           <table class="sheet-table">
             <tr><th>#</th><th>${tr("Мост", "Crossing")}</th><th class="num">EVPI €</th><th class="num">${tr("Риск", "At risk")}</th></tr>
             ${SCEN_STATE.voiResult.recommendations.map((r, idx) => `
-              <tr class="opt-row" data-action="focusCrossing" data-id="${esc(r.id)}" tabindex="0">
+              <tr class="opt-row spatial-row" data-focus-crossing="${esc(r.id)}" data-action="focusCrossing" data-id="${esc(r.id)}" tabindex="0">
                 <td><b>${idx + 1}</b></td>
                 <td><code>${esc(r.id)}</code> ${esc(r.name)}${r.hospital_priority ? ` <span class="badge-hosp">${tr("Болница", "Hospital")}</span>` : ""}</td>
                 <td class="num">${fmt(r.evpi_eur)} €</td>
@@ -2716,23 +3085,7 @@ function renderSituation() {
   $("#liveToSources")?.addEventListener("click", () => activateTab("sources"));
   $("#openS1FromLive")?.addEventListener("click", () => selectMode("s1"));
   $("#openGabrovoFromLive")?.addEventListener("click", () => selectMode("repair_jump"));
-  $("#runLiveVoi")?.addEventListener("click", async () => {
-    const mySeq = ++voiReqSeq;
-    SCEN_STATE.voiLoading = true;
-    SCEN_STATE.voiError = null;
-    renderSituation();
-    try {
-      const res = await postJson("/v1/voi/rank", { region: "burgas_south", hours: 24, hospitals_first: true, top_n: 5 });
-      if (mySeq === voiReqSeq) SCEN_STATE.voiResult = res;
-    } catch (err) {
-      if (mySeq === voiReqSeq) SCEN_STATE.voiError = err.message;
-    } finally {
-      if (mySeq === voiReqSeq) {
-        SCEN_STATE.voiLoading = false;
-        renderSituation();
-      }
-    }
-  });
+  $("#runLiveVoi")?.addEventListener("click", runVoiPriority);
   tick();
 }
 
@@ -2822,6 +3175,99 @@ function dynCompareHtml() {
   </div>`;
 }
 
+function verifyResultHtml(v) {
+  if (!v) return "";
+  const cls = v.verdict === "match" ? "ok" : (v.verdict === "not_reproducible_offline" ? "warn" : "bad");
+  const pillCls = cls === "ok" ? "st-reopened" : cls === "warn" ? "st-suspected" : "st-confirmed";
+  const verdictLabels = {
+    match: tr("СЪВПАДЕНИЕ", "MATCH"),
+    mismatch: tr("РАЗМИНАВАНЕ", "MISMATCH"),
+    tampered: tr("МАНИПУЛИРАН", "TAMPERED"),
+    not_reproducible_offline: tr("НЕПРОВЕРИМ ОФЛАЙН", "NOT REPRODUCIBLE OFFLINE"),
+  };
+  const sealRaw = v.seal?.status || "unsealed";
+  const sealLabels = {
+    valid: tr("валиден", "valid"),
+    invalid: tr("невалиден", "invalid"),
+    unsealed: tr("неподписан", "unsealed"),
+    key_mismatch: tr("различен ключ", "key_mismatch"),
+    unverifiable: tr("непроверим", "unverifiable"),
+  };
+  const boolTxt = (b) => (b == null ? "—" : (b ? tr("да", "yes") : tr("не", "no")));
+  const diffs = Array.isArray(v.differences) ? v.differences : [];
+  const fmtVal = (val) => (typeof val === "object" && val !== null ? JSON.stringify(val) : String(val ?? "null"));
+  return `<div class="verify-verdict ${cls} mt-8">
+    <div class="top">
+      <span class="pill ${pillCls}">${esc(verdictLabels[v.verdict] || String(v.verdict || ""))}</span>
+      <span class="muted fs-115">${tr("Печат:", "Seal:")} <b>${esc(sealLabels[sealRaw] || sealRaw)}</b></span>
+    </div>
+    <div class="muted fs-115 mt-4">
+      ${tr("Цялост:", "Integrity:")} <b>${esc(boolTxt(v.integrity_ok))}</b> ·
+      ${tr("Изпълнение:", "Run ID:")} <b>${esc(boolTxt(v.run_id_match))}</b> ·
+      ${tr("Код:", "Code:")} <b>${esc(boolTxt(v.code_version_match))}</b> ·
+      ${tr("Мрежа:", "Network:")} <b>${esc(boolTxt(v.network_version_match))}</b>
+    </div>
+    ${v.reason ? `<div class="muted mt-4">${esc(tr(v.reason_bg || v.reason, v.reason))}</div>` : ""}
+    ${diffs.length ? `<div class="table-wrap mt-8"><table class="sheet-table">
+      <tr><th>${tr("Поле", "Path")}</th><th>${tr("Очаквано", "Expected")}</th><th>${tr("Получено", "Actual")}</th></tr>
+      ${diffs.map((d) => `<tr><td><code>${esc(d.path)}</code></td><td>${esc(fmtVal(d.expected))}</td><td>${esc(fmtVal(d.actual))}</td></tr>`).join("")}
+    </table></div>` : ""}
+  </div>`;
+}
+
+function calibrationResultHtml(c) {
+  if (!c) return "";
+  const num = (v, maxD = 1) => (v == null ? "—" : esc(Number(v).toLocaleString(locale(), { maximumFractionDigits: maxD })));
+  const defBeta = c.default_beta ?? 0.05;
+  const defMape = c.default_loo_mape_pct ?? c.default_mape_pct ?? c.default_beta_mape_pct;
+  const bestBeta = c.best_beta;
+  const bestMape = c.best_loo_mape_pct ?? c.best_mape_pct ?? c.best_beta_mape_pct;
+  const ipfFeasible = c.ipf_feasible ?? c.ipf?.feasible;
+  const ipfRes = c.ipf_max_abs_residual ?? c.ipf_max_residual_pct ?? c.ipf?.max_residual_pct ?? c.ipf_max_residual ?? c.ipf?.max_residual;
+  const isPctRes = (c.ipf_max_abs_residual == null) && (c.ipf_max_residual_pct != null || c.ipf?.max_residual_pct != null);
+  const ipfResTxt = ipfRes == null ? "—" : `${num(ipfRes, 1)}${isPctRes ? "%" : ""}`;
+  const caveatTxt = tr(c.caveat_bg || "", c.caveat_en || "") || (c.low_power_warning
+    ? tr("Малък брой участъци — калибрирането е с ниска статистическа мощност.", "Small sample size — low statistical power for calibration.")
+    : "");
+  const rows = Array.isArray(c.loo_rows) ? c.loo_rows : [];
+  return `<div class="mt-8">
+    <div class="cal-grid">
+      <div class="cal-stat">
+        <small>${tr("Базова β", "Default β")} (${num(defBeta, 3)})</small>
+        <b>${defMape == null ? "—" : `${num(defMape, 1)}%`}</b>
+        <span class="muted">${tr("LOO грешка (MAPE)", "LOO MAPE")}</span>
+      </div>
+      <div class="cal-stat">
+        <small>${tr("Най-добра β", "Best β")} (${num(bestBeta, 3)})</small>
+        <b>${bestMape == null ? "—" : `${num(bestMape, 1)}%`}</b>
+        <span class="muted">${tr("LOO грешка (MAPE)", "LOO MAPE")}</span>
+      </div>
+      <div class="cal-stat">
+        <small>${tr("IPF съвместимост", "IPF feasibility")}</small>
+        <b class="${ipfFeasible === false ? "txt-confirmed" : "txt-ok"}">${ipfFeasible == null ? "—" : (ipfFeasible ? tr("Съвместим", "Feasible") : tr("Противоречив", "Infeasible"))}</b>
+        <span class="muted">${tr("Макс. остатък:", "Max residual:")} ${ipfResTxt}</span>
+      </div>
+    </div>
+    ${c.low_power_warning ? `<div class="callout warn mt-8">${esc(caveatTxt)}</div>` : (caveatTxt ? `<div class="econ-note">${esc(caveatTxt)}</div>` : "")}
+    ${rows.length ? `<div class="table-wrap mt-8"><table class="sheet-table">
+      <tr><th>${tr("Участък", "Crossing")}</th><th class="num">${tr("Наблюдавано", "Observed")}</th><th class="num">${tr("Прогноза (базова)", "Predicted (default)")}</th><th class="num">${tr("Прогноза (най-добра)", "Predicted (best)")}</th><th class="num">${tr("Грешка %", "Error %")}</th></tr>
+      ${rows.map((r) => {
+        const obs = r.observed ?? r.observed_vpd;
+        const pDef = r.predicted_default ?? r.default_predicted ?? r.pred_default;
+        const pBest = r.predicted_best ?? r.best_predicted ?? r.pred_best;
+        const errP = r.pct_error_best ?? r.error_pct ?? r.best_error_pct ?? r.ape_pct ?? r.mape_pct;
+        return `<tr class="spatial-row" data-focus-crossing="${esc(r.crossing)}" data-action="focusCrossing" data-id="${esc(r.crossing)}" tabindex="0">
+          <td title="${esc(r.name || r.crossing)}"><code>${esc(r.crossing)}</code></td>
+          <td class="num">${fmt(obs)}</td>
+          <td class="num">${pDef == null ? "—" : fmt(pDef)}</td>
+          <td class="num">${pBest == null ? "—" : fmt(pBest)}</td>
+          <td class="num">${errP == null ? "—" : `${num(errP, 1)}%`}</td>
+        </tr>`;
+      }).join("")}
+    </table></div>` : ""}
+  </div>`;
+}
+
 async function runDynCompare(ca, cb) {
   if (!ca || !cb || ca === cb) {
     SCEN_STATE.dynError = tr("Изберете два различни моста.", "Select two different bridges.");
@@ -2894,6 +3340,59 @@ async function runFloodUpload(geojson, eventId = "uploaded-flood") {
   }, "uploadLoading");
 }
 
+async function runSampleFloodPolygon() {
+  const lat = S1_BRIDGES.B.lat, lon = S1_BRIDGES.B.lon, dLat = 0.006, dLon = 0.008;
+  const ring = [[lon - dLon, lat - dLat], [lon + dLon, lat - dLat], [lon + dLon, lat + dLat], [lon - dLon, lat + dLat], [lon - dLon, lat - dLat]];
+  await runFloodUpload({
+    type: "FeatureCollection",
+    features: [{ type: "Feature", properties: { name: "Tsarevo sample polygon" }, geometry: { type: "Polygon", coordinates: [ring] } }],
+  }, "sample-tsarevo-flood");
+}
+
+function parseCalibrationTraffic(text) {
+  const out = {};
+  const parts = String(text || "").split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean);
+  for (const part of parts) {
+    const m = /^([A-Za-z0-9_-]+)\s*[:=\s]\s*(-?\d+(?:\.\d+)?)$/.exec(part);
+    if (!m) return { error: tr(`Неразпознат запис: „${part}“. Използвайте X027: 2500.`, `Invalid entry: "${part}". Use X027: 2500.`) };
+    const val = Number(m[2]);
+    if (!Number.isFinite(val) || val < 0) return { error: tr(`Невалидна стойност за ${m[1]}.`, `Invalid traffic value for ${m[1]}.`) };
+    const cid = /^x\d+$/i.test(m[1]) ? m[1].toUpperCase() : m[1];
+    out[cid] = val;
+  }
+  if (Object.keys(out).length < 2) {
+    return { error: tr("Въведете поне 2 участъка (напр. X027: 2500, X045: 1000).", "Enter at least 2 crossings (e.g. X027: 2500, X045: 1000).") };
+  }
+  return { crossing_traffic: out };
+}
+
+async function runTrafficCalibration() {
+  const raw = ($("#calInput")?.value ?? SCEN_STATE.calText ?? "").trim();
+  SCEN_STATE.calText = raw;
+  const parsed = parseCalibrationTraffic(raw);
+  if (parsed.error) {
+    SCEN_STATE.calError = parsed.error;
+    SCEN_STATE.calResult = null;
+    renderAnalystTab();
+    return;
+  }
+  SCEN_STATE.calLoading = true;
+  SCEN_STATE.calError = null;
+  renderAnalystTab();
+  try {
+    SCEN_STATE.calResult = await postJson("/v1/calibrate/traffic", {
+      region: "burgas_south",
+      crossing_traffic: parsed.crossing_traffic,
+    });
+  } catch (err) {
+    SCEN_STATE.calResult = null;
+    SCEN_STATE.calError = err.message;
+  } finally {
+    SCEN_STATE.calLoading = false;
+    renderAnalystTab();
+  }
+}
+
 function renderAnalystTab() {
   const anEl = $("#analyst");
   if (!anEl) return;
@@ -2938,8 +3437,30 @@ function renderAnalystTab() {
       </div>
       ${SCEN_STATE.uploadError ? `<div class="callout warn mt-8 mb-0">${esc(SCEN_STATE.uploadError)}</div>` : ""}
     </div>
+    <div class="card">
+      <b>${tr("Калибриране на трафика и LOO проверка", "Traffic Calibration & Held-Out Validation (LOO)")}</b>
+      <div class="form-row mt-8 mb-0">
+        <input id="calInput" class="flex-1" value="${esc(SCEN_STATE.calText || "")}" aria-label="${esc(tr("Наблюдаван трафик по участъци", "Observed crossing traffic"))}">
+        <button type="button" class="ghost" id="calSampleBtn" ${SCEN_STATE.calLoading ? "disabled" : ""}>${tr("Пример", "Sample")}</button>
+        <button type="button" class="ghost" id="calRunBtn" ${SCEN_STATE.calLoading ? "disabled" : ""}>${SCEN_STATE.calLoading ? tr("Калибриране…", "Calibrating…") : tr("Калибрирай и провери", "Calibrate & validate")}</button>
+      </div>
+      ${SCEN_STATE.calError ? `<div class="callout warn mt-8 mb-0">${esc(SCEN_STATE.calError)}</div>` : ""}
+      ${calibrationResultHtml(SCEN_STATE.calResult)}
+    </div>
+    <div class="card">
+      <b>${tr("Независима проверка на пакет за одит (.json)", "Independent Review Package Verifier")}</b>
+      <div class="form-row mt-8 mb-0">
+        <label class="flex-1">${tr("Качи пакет за проверка (.json):", "Upload review package (.json):")}
+          <input type="file" id="verifyPkgInput" accept=".json,application/json">
+        </label>
+      </div>
+      ${SCEN_STATE.verifyLoading ? `<div class="muted mt-8" role="status">${tr("Проверка на пакета и преизчисляване…", "Verifying package digest and rerunning…")}</div>` : ""}
+      ${SCEN_STATE.verifyError ? `<div class="callout warn mt-8 mb-0">${esc(SCEN_STATE.verifyError)}</div>` : ""}
+      ${verifyResultHtml(SCEN_STATE.verifyResult)}
+    </div>
     ${dynCompareHtml()}
     <div id="anOut">${SCEN_STATE.loading || SCEN_STATE.error || SCEN_STATE.cost ? costCardsHtml(SCEN_STATE.cost, SCEN_STATE.brief, false) : `<p class="muted">${tr("Изберете сценарий, единичен мост или двойка мостове горе за подробен отчет.", "Choose a preset scenario, single crossing, or bridge pair above for a detailed briefing.")}</p>`}</div>`;
+  applyPctWidths(anEl);
   $("#anTabS1")?.addEventListener("click", () => selectMode("s1"));
   $("#anTabS2")?.addEventListener("click", () => selectMode("s2"));
   $("#anTabLive")?.addEventListener("click", () => selectMode("live"));
@@ -2957,14 +3478,7 @@ function renderAnalystTab() {
     finally { if (mySeq === scenReqSeq) { SCEN_STATE.loading = false; paintScenarioOverlay(); renderSituation(); renderAnalystTab(); } }
   });
   $("#anCmpRun")?.addEventListener("click", () => runDynCompare($("#anCmpA")?.value, $("#anCmpB")?.value));
-  $("#floodSampleBtn")?.addEventListener("click", () => {
-    const lat = S1_BRIDGES.B.lat, lon = S1_BRIDGES.B.lon, dLat = 0.006, dLon = 0.008;
-    const ring = [[lon - dLon, lat - dLat], [lon + dLon, lat - dLat], [lon + dLon, lat + dLat], [lon - dLon, lat + dLat], [lon - dLon, lat - dLat]];
-    runFloodUpload({
-      type: "FeatureCollection",
-      features: [{ type: "Feature", properties: { name: "Tsarevo sample polygon" }, geometry: { type: "Polygon", coordinates: [ring] } }],
-    }, "sample-tsarevo-flood");
-  });
+  $("#floodSampleBtn")?.addEventListener("click", runSampleFloodPolygon);
   $("#floodFileInput")?.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -2973,6 +3487,31 @@ function renderAnalystTab() {
       await runFloodUpload(parsed, file.name.slice(0, 60));
     } catch (err) {
       SCEN_STATE.uploadError = err.message;
+      renderAnalystTab();
+    }
+  });
+  $("#calInput")?.addEventListener("input", (e) => { SCEN_STATE.calText = e.target.value; });
+  $("#calInput")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runTrafficCalibration(); } });
+  $("#calSampleBtn")?.addEventListener("click", () => {
+    SCEN_STATE.calText = "X027: 2500, X045: 1000";
+    if ($("#calInput")) $("#calInput").value = SCEN_STATE.calText;
+    runTrafficCalibration();
+  });
+  $("#calRunBtn")?.addEventListener("click", runTrafficCalibration);
+  $("#verifyPkgInput")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    SCEN_STATE.verifyLoading = true;
+    SCEN_STATE.verifyError = null;
+    renderAnalystTab();
+    try {
+      const parsed = JSON.parse(await file.text());
+      SCEN_STATE.verifyResult = await postJson("/v1/review/verify", parsed);
+    } catch (err) {
+      SCEN_STATE.verifyResult = null;
+      SCEN_STATE.verifyError = err.message;
+    } finally {
+      SCEN_STATE.verifyLoading = false;
       renderAnalystTab();
     }
   });

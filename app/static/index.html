@@ -6,7 +6,7 @@
 <meta name="description" content="Decision-support console for municipal, national and EU civil protection quantifying indirect flood disruption and hospital access.">
 <title>Resilience Watch: Следващият час, оценка на непреките загуби</title>
 <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css?v=1.9.4-1" integrity="sha256-M3v8pcq9A7OYFbJwD+vis7ft9VkhxZzUn4jssyghIwM=">
-<link rel="stylesheet" href="/static/style.css?v=26">
+<link rel="stylesheet" href="/static/style.css?v=27">
 </head>
 <body>
 <header>
@@ -18,6 +18,7 @@
   <div class="status">
     <span id="live" class="pill off" role="status" aria-live="polite">свързване…</span>
     <span id="updated" class="muted"></span>
+    <button type="button" id="cmdBtn" class="ghost cmd-trigger" title="Бърз достъп и търсене (Ctrl+K) / Quick jump (Ctrl+K)"><span id="cmdBtnLabel">Търси</span> <kbd class="kbd-hint">Ctrl+K</kbd></button>
     <button type="button" id="langBtn" class="ghost lang-btn" title="Switch language / Смяна на езика">BG / EN</button>
     <button type="button" id="keyBtn" class="ghost" title="Enable operator tools and audit log / Операторски режим">Operator mode</button>
   </div>
@@ -69,7 +70,15 @@
     <button type="button" id="opUnlockBtn" class="primary-btn">Включи операторски инструменти / Enable operator tools</button>
   </div>
 </dialog>
+<dialog id="cmdModal" class="modal-card cmd-modal" closedby="any" aria-labelledby="cmdModalTitle">
+  <div class="top">
+    <b id="cmdModalTitle">Бърз достъп · Сценарии, преходи и селища</b>
+    <button type="button" id="cmdModalClose" class="ghost">Затвори</button>
+  </div>
+  <input id="cmdInput" class="cmd-input mt-8" type="search" autocomplete="off" placeholder="Търси мост (X027), селище, сценарий или команда…" aria-label="Quick search">
+  <div id="cmdList" class="cmd-list" role="listbox"></div>
+</dialog>
 <script src="/static/vendor/leaflet/leaflet.js?v=1.9.4" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="></script>
-<script src="/static/app.js?v=37"></script>
+<script src="/static/app.js?v=38"></script>
 </body>
 </html>
